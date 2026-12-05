@@ -94,6 +94,8 @@ void __cdecl on_game_loop() {
     }
 #ifdef GOTHIC_MINIMAP_UNION_BSP
     sample_bsp_once();
+#elif defined(GOTHIC_MINIMAP_UNION_HUD)
+    Gothic_II_Addon::update_union_hud_probe();
 #elif defined(GOTHIC_MINIMAP_UNION_BMP)
     Gothic_II_Addon::capture_union_bmp_once();
 #endif
@@ -111,9 +113,9 @@ auto* const application = can_register ? UnionCore::CApplication::CreateRefAppli
     nullptr, nullptr, &Gothic_II_Addon::remove_union_hud_probe,
     nullptr, &on_game_loop, nullptr, nullptr,
     nullptr, nullptr,
-    &Gothic_II_Addon::remove_union_hud_probe, nullptr,
-    &Gothic_II_Addon::remove_union_hud_probe, nullptr,
-    &Gothic_II_Addon::remove_union_hud_probe, nullptr,
+    &Gothic_II_Addon::begin_union_hud_load, &Gothic_II_Addon::end_union_hud_load,
+    &Gothic_II_Addon::begin_union_hud_load, &Gothic_II_Addon::end_union_hud_load,
+    &Gothic_II_Addon::begin_union_hud_load, &Gothic_II_Addon::end_union_hud_load,
 #else
     nullptr, nullptr, nullptr,
     nullptr, &on_game_loop, nullptr, nullptr,

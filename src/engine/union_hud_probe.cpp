@@ -45,16 +45,16 @@ zCTexture* upload_preview(const minimap::Preview& preview) {
 }
 } // namespace
 
-void show_union_hud_probe(const minimap::Preview& preview) noexcept {
-    if (view || !screen || !zrenderer) {
+bool show_union_hud_probe(const minimap::Preview& preview) noexcept {
+    if (!screen || !zrenderer) {
         log_line("union-hud: screen or renderer unavailable; view not attached");
-        return;
+        return false;
     }
     log_line("union-hud: starting preview texture upload");
     auto* texture = upload_preview(preview);
     if (!texture) {
         log_line("union-hud: preview texture upload failed");
-        return;
+        return false;
     }
     log_line("union-hud: texture uploaded; creating screen view");
     constexpr int edge = 7920;
@@ -72,14 +72,17 @@ void show_union_hud_probe(const minimap::Preview& preview) noexcept {
         panel->SetColor(zCOLOR(255, 255, 255, 255));
         panel->SetTransparency(255);
         panel->SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
+        const bool replacing = view != nullptr;
+        remove_union_hud_probe();
         parent = screen;
         parent->InsertItem(panel);
         view = panel;
-        log_line("union-hud: screen view attached");
+        log_line(replacing ? "union-hud: screen view refreshed" : "union-hud: screen view attached");
     } else {
         log_line("union-hud: could not create screen view");
     }
     texture->Release(); // InsertBack retains its own reference.
+    return panel != nullptr;
 }
 
 void __cdecl remove_union_hud_probe() noexcept {

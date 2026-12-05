@@ -14,6 +14,7 @@
 #include "map/preview.hpp"
 #ifdef GOTHIC_MINIMAP_UNION_HUD
 #include "engine/union_hud_probe.hpp"
+#include "map/hud_layout.hpp"
 #endif
 
 #include <array>
@@ -256,6 +257,65 @@ void update(oCGame& game) {
 } // namespace
 
 #ifdef GOTHIC_MINIMAP_UNION_BMP
+#ifdef GOTHIC_MINIMAP_UNION_HUD
+namespace {
+unsigned union_load_depth{};
+std::optional<Vec3> last_hud_origin;
+Clock::time_point next_hud_attempt{};
+}
+
+void __cdecl begin_union_hud_load() noexcept {
+    if (union_load_depth++ == 0) {
+        remove_union_hud_probe();
+        last_hud_origin.reset();
+        next_hud_attempt = {};
+        log_line("union-hud: world load started");
+    }
+}
+
+void __cdecl end_union_hud_load() noexcept {
+    if (union_load_depth && --union_load_depth == 0) log_line("union-hud: world load finished");
+}
+
+void update_union_hud_probe() noexcept {
+    if (union_load_depth || !ogame || !player || ogame->inLoadSaveGame || ogame->inLevelChange ||
+        ogame->load_screen || ogame->IsOnPause() || !screen || !zrenderer) return;
+    const auto now = Clock::now();
+    if (now < next_hud_attempt) return;
+    const auto* world = ogame->GetGameWorld();
+    if (!world || player->GetHomeWorld() != world) return;
+    const auto& tree = world->bspTree;
+    if (!tree.leafList || tree.numLeafs <= 0) return;
+    const auto origin = copy_vector(player->GetPositionWorld());
+    if (!std::isfinite(origin.x) || !std::isfinite(origin.y) || !std::isfinite(origin.z)) return;
+    if (last_hud_origin && std::hypot(origin.x - last_hud_origin->x, origin.z - last_hud_origin->z) <
+        minimap::recenter_distance) return;
+
+    next_hud_attempt = now + std::chrono::milliseconds(750);
+    const bool refresh = last_hud_origin.has_value();
+    log_line(refresh ? "union-hud: movement refresh started" : "union-hud: initial capture started");
+    try {
+        Capture capture(origin, copy_vector(player->GetAtVectorWorld()), false);
+        capture.step(tree, std::chrono::milliseconds(25));
+        if (!capture.preview.coverage()) {
+            log_line("union-hud: capture empty; keeping current view");
+            return;
+        }
+        capture.preview.mark_origin(capture.forward);
+        if (show_union_hud_probe(capture.preview)) {
+            last_hud_origin = origin;
+            char message[224];
+            std::snprintf(message, sizeof(message),
+                "union-hud: capture at X=%.0f Z=%.0f; %zu covered pixels, %zu textured; scan %.2f ms%s",
+                origin.x, origin.z, capture.preview.coverage(), capture.preview.textured_coverage(), capture.peak_ms,
+                capture.leaf_index < tree.numLeafs ? " (budget truncated)" : "");
+            log_line(message);
+        }
+    } catch (...) {
+        log_line("union-hud: C++ error while building preview");
+    }
+}
+#else
 void capture_union_bmp_once() noexcept {
     static bool attempted{};
     if (attempted || !ogame || !player) return;
@@ -268,9 +328,6 @@ void capture_union_bmp_once() noexcept {
 
     attempted = true;
     const auto direction = copy_vector(player->GetAtVectorWorld());
-#ifdef GOTHIC_MINIMAP_UNION_HUD
-    std::optional<minimap::Preview> hud_preview;
-#endif
     const auto run = [&](bool flat, const wchar_t* prefix) {
         // All engine reads finish in this callback, even when the time budget truncates the scan.
         Capture capture(origin, direction, flat);
@@ -293,9 +350,6 @@ void capture_union_bmp_once() noexcept {
             std::snprintf(message, sizeof(message), "union-bmp: %zu textured pixels; %u/%zu textures decoded (limit %zu)",
                 capture.preview.textured_coverage(), capture.decoded, capture.textures.size(), texture_limit);
             log_line(message);
-#ifdef GOTHIC_MINIMAP_UNION_HUD
-            if (coverage) hud_preview.emplace(std::move(capture.preview));
-#endif
         }
 #endif
     };
@@ -313,10 +367,8 @@ void capture_union_bmp_once() noexcept {
         log_line("union-bmp: C++ error while building textured preview");
     }
 #endif
-#ifdef GOTHIC_MINIMAP_UNION_HUD
-    if (hud_preview) show_union_hud_probe(*hud_preview);
-#endif
 }
+#endif
 #else
 void begin_minimap_load() noexcept {
     if (load_depth++ == 0) invalidate();
