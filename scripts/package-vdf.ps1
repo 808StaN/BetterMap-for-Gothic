@@ -4,7 +4,8 @@ param(
     [Parameter(ParameterSetName='Diagnostic')][switch]$Diagnostic,
     [Parameter(ParameterSetName='UnionLoop')][switch]$UnionLoop,
     [Parameter(ParameterSetName='UnionBsp')][switch]$UnionBsp,
-    [Parameter(ParameterSetName='UnionBmp')][switch]$UnionBmp
+    [Parameter(ParameterSetName='UnionBmp')][switch]$UnionBmp,
+    [Parameter(ParameterSetName='UnionPair')][switch]$UnionPair
 )
 
 . "$PSScriptRoot\common.ps1"
@@ -23,6 +24,9 @@ if ($Diagnostic) {
 } elseif ($UnionBmp) {
     $PluginPath = Join-Path $BuildRoot "union-bmp\Release\$PluginName"
     $volumeName = 'GothicMinimap-UnionBmp.vdf'
+} elseif ($UnionPair) {
+    $PluginPath = Join-Path $BuildRoot "union-pair\Release\$PluginName"
+    $volumeName = 'GothicMinimap-UnionPair.vdf'
 }
 if (-not (Test-Path -LiteralPath $PluginPath -PathType Leaf)) {
     throw "Missing '$PluginPath'. Run build.ps1 first."

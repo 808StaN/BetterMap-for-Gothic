@@ -5,8 +5,11 @@
 #include "engine/bsp_capture.hpp"
 #ifndef GOTHIC_MINIMAP_UNION_BMP
 #include "engine/hud.hpp"
-#include "engine/world_texture.hpp"
 #include "map/hud_layout.hpp"
+#endif
+#if !defined(GOTHIC_MINIMAP_UNION_BMP) || defined(GOTHIC_MINIMAP_UNION_PAIR)
+#include "engine/world_texture.hpp"
+#define GOTHIC_MINIMAP_CAPTURE_TEXTURES
 #endif
 #include "map/preview.hpp"
 
@@ -29,7 +32,9 @@ using Clock = std::chrono::steady_clock;
 constexpr double capture_radius = 4000; // 80 m across in the usual ZenGin centimeter scale.
 constexpr unsigned reference_limit = 250000;
 constexpr std::size_t polygon_limit = 20000;
-#ifndef GOTHIC_MINIMAP_UNION_BMP
+#ifdef GOTHIC_MINIMAP_UNION_PAIR
+constexpr std::size_t texture_limit = 32;
+#elif defined(GOTHIC_MINIMAP_CAPTURE_TEXTURES)
 constexpr std::size_t texture_limit = 256;
 bool flat_map{};
 #endif
@@ -75,17 +80,18 @@ struct Capture {
     minimap::Preview preview;
     Vec3 forward;
     std::unordered_set<std::uintptr_t> seen; // IDs only; never dereferenced or kept through a load.
-#ifndef GOTHIC_MINIMAP_UNION_BMP
+#ifdef GOTHIC_MINIMAP_CAPTURE_TEXTURES
     std::unordered_map<std::uintptr_t, minimap::Texture> textures;
 #endif
+    bool flat;
     int leaf_index = 0, poly_index = 0;
     unsigned work = 0, faces = 0, frames = 0, decoded = 0;
     double peak_ms = 0;
 
-    Capture(Vec3 origin, Vec3 direction)
-        : region{origin.x, origin.z, capture_radius}, preview(region), forward(direction) {}
+    Capture(Vec3 origin, Vec3 direction, bool flat)
+        : region{origin.x, origin.z, capture_radius}, preview(region), forward(direction), flat(flat) {}
 
-#ifndef GOTHIC_MINIMAP_UNION_BMP
+#ifdef GOTHIC_MINIMAP_CAPTURE_TEXTURES
     const minimap::Texture* texture_for(zCTexture* source) {
         if (!source) return nullptr;
         const auto key = reinterpret_cast<std::uintptr_t>(source);
@@ -104,8 +110,8 @@ struct Capture {
             poly.polyNumVert < 3 || poly.polyNumVert > zMAX_POLY_VERTS) return;
         if (!seen.insert(reinterpret_cast<std::uintptr_t>(&poly)).second) return;
         std::array<minimap::MapVertex, zMAX_POLY_VERTS> points;
-#ifndef GOTHIC_MINIMAP_UNION_BMP
-        bool have_uv = poly.feature != nullptr;
+#ifdef GOTHIC_MINIMAP_CAPTURE_TEXTURES
+        bool have_uv = !flat && poly.feature != nullptr;
 #endif
         double min_x{}, min_z{}, max_x{}, max_z{};
         for (int i = 0; i < poly.polyNumVert; ++i) {
@@ -119,7 +125,7 @@ struct Capture {
                 if (p.z < min_z) min_z = p.z;
                 if (p.z > max_z) max_z = p.z;
             }
-#ifdef GOTHIC_MINIMAP_UNION_BMP
+#ifndef GOTHIC_MINIMAP_CAPTURE_TEXTURES
             points[i] = {p, {}};
 #else
             const auto* feature = have_uv ? poly.feature[i] : nullptr;
@@ -131,16 +137,16 @@ struct Capture {
 
         const auto* material = poly.material;
         auto color = palette(material);
-#ifdef GOTHIC_MINIMAP_UNION_BMP
+#ifndef GOTHIC_MINIMAP_CAPTURE_TEXTURES
         for (int i = 1; i + 1 < poly.polyNumVert; ++i)
             preview.add(points[0].position, points[i].position, points[i + 1].position, color);
 #else
-        auto* source = material ? material->texture : nullptr;
-        const auto* texture = !flat_map && have_uv ? texture_for(source) : nullptr;
-        if (!flat_map && material && !source) color = {material->color.r, material->color.g, material->color.b};
+        auto* source = !flat && material ? material->texture : nullptr;
+        const auto* texture = have_uv ? texture_for(source) : nullptr;
+        if (!flat && material && !source) color = {material->color.r, material->color.g, material->color.b};
         const bool cutout = texture && source->hasAlpha && material->matGroup != zMAT_GROUP_WATER;
         for (int i = 1; i + 1 < poly.polyNumVert; ++i) {
-            if (flat_map) preview.add(points[0].position, points[i].position, points[i + 1].position, color);
+            if (flat) preview.add(points[0].position, points[i].position, points[i + 1].position, color);
             else preview.add_surface(points[0], points[i], points[i + 1], color, texture, cutout);
         }
 #endif
@@ -217,7 +223,7 @@ void update(oCGame& game) {
                 pos.x, pos.y, pos.z, forward.x, forward.y, forward.z);
             log_line(message);
         }
-        capture.emplace(pos, forward);
+        capture.emplace(pos, forward, flat_map);
     }
     if (!capture->step(tree)) return;
 
@@ -258,16 +264,16 @@ void capture_union_bmp_once() noexcept {
     if (!std::isfinite(origin.x) || !std::isfinite(origin.y) || !std::isfinite(origin.z)) return;
 
     attempted = true;
-    log_line("union-bmp: starting one-shot flat BSP capture");
-    try {
+    const auto direction = copy_vector(player->GetAtVectorWorld());
+    const auto run = [&](bool flat, const wchar_t* prefix) {
         // All engine reads finish in this callback, even when the time budget truncates the scan.
-        Capture capture(origin, copy_vector(player->GetAtVectorWorld()));
+        Capture capture(origin, direction, flat);
         capture.step(tree, std::chrono::milliseconds(25));
         const auto coverage = capture.preview.coverage();
         bool saved = false;
         if (coverage) {
             capture.preview.mark_origin(capture.forward);
-            saved = write_preview(capture.preview, 1, L"union-bsp");
+            saved = write_preview(capture.preview, 1, prefix);
         }
         char message[256];
         std::snprintf(message, sizeof(message),
@@ -276,9 +282,28 @@ void capture_union_bmp_once() noexcept {
             capture.leaf_index, tree.numLeafs, capture.faces, coverage, capture.peak_ms,
             capture.leaf_index < tree.numLeafs ? " (budget truncated)" : "");
         log_line(message);
+#ifdef GOTHIC_MINIMAP_UNION_PAIR
+        if (!flat) {
+            std::snprintf(message, sizeof(message), "union-bmp: %zu textured pixels; %u/%zu textures decoded (limit %zu)",
+                capture.preview.textured_coverage(), capture.decoded, capture.textures.size(), texture_limit);
+            log_line(message);
+        }
+#endif
+    };
+    log_line("union-bmp: starting one-shot flat BSP capture");
+    try {
+        run(true, L"union-bsp");
     } catch (...) {
-        log_line("union-bmp: C++ error while building preview");
+        log_line("union-bmp: C++ error while building flat preview");
     }
+#ifdef GOTHIC_MINIMAP_UNION_PAIR
+    log_line("union-bmp: starting textured BSP capture");
+    try {
+        run(false, L"union-textured");
+    } catch (...) {
+        log_line("union-bmp: C++ error while building textured preview");
+    }
+#endif
 }
 #else
 void begin_minimap_load() noexcept {

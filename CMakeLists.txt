@@ -76,6 +76,9 @@ add_union_probe(GothicMinimapUnionBsp union-bsp GOTHIC_MINIMAP_UNION_BSP)
 add_union_probe(GothicMinimapUnionBmp union-bmp GOTHIC_MINIMAP_UNION_BMP)
 target_sources(GothicMinimapUnionBmp PRIVATE src/engine/bsp_capture.cpp)
 target_link_libraries(GothicMinimapUnionBmp PRIVATE map_preview)
+add_union_probe(GothicMinimapUnionPair union-pair GOTHIC_MINIMAP_UNION_BMP GOTHIC_MINIMAP_UNION_PAIR)
+target_sources(GothicMinimapUnionPair PRIVATE src/engine/bsp_capture.cpp src/engine/world_texture.cpp)
+target_link_libraries(GothicMinimapUnionPair PRIVATE map_preview)
 
 if(BUILD_TESTING)
     add_test(NAME plugin.pe32_x86 COMMAND "${CMAKE_COMMAND}"
@@ -88,6 +91,8 @@ if(BUILD_TESTING)
         "-DDLL=$<TARGET_FILE:GothicMinimapUnionBsp>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_pe.cmake")
     add_test(NAME union_bmp.pe32_x86 COMMAND "${CMAKE_COMMAND}"
         "-DDLL=$<TARGET_FILE:GothicMinimapUnionBmp>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_pe.cmake")
+    add_test(NAME union_pair.pe32_x86 COMMAND "${CMAKE_COMMAND}"
+        "-DDLL=$<TARGET_FILE:GothicMinimapUnionPair>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_pe.cmake")
     add_executable(map_preview_tests tests/map_preview_tests.cpp)
     target_link_libraries(map_preview_tests PRIVATE map_preview)
     add_test(NAME map.preview COMMAND map_preview_tests)
