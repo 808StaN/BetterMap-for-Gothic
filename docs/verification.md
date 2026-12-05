@@ -33,6 +33,11 @@ All three BMPs decoded at 256 x 256 and had distinct SHA-256 hashes. The game re
 - Diagnostic captures read 34/34 textures at the new-game start, 43/43 in Khorinis at the portal, and 102/116 at the Jharkendar arrival. Every covered pixel in those three captures had a texture. Peak measured scan times were 1.16, 1.52 and 3.34 ms respectively (soft 1 ms frame budget). These are local observations, not a sustained performance benchmark.
 - Engine-independent tests cover UV interpolation and repeat, RGB565 pitch, DXT1/3/5 decoding, alpha cutout, ZTEX mip order and rejection of malformed input. Tilt, outdoor readability comparison, full HUD portal round trip and GD3D11 remain unverified.
 
+## VDF packaging
+
+- `GothicVDFS.exe` built `Data/GothicMinimap.vdf` with a single payload at `SYSTEM/AUTORUN/GOTHICMINIMAP.DLL`. The payload SHA-256 matched the loose v0.4.0 build.
+- In the isolated NoTR copy with Union 1.0m and the original renderer, the loose DLL was outside the game directory. With only the VDF installed, a fresh process logged the v0.4.0 engine callback and displayed the textured HUD after loading Khorinis. The capture logged 43/43 textures read. This verifies VDF loading, not compatibility with Archolos or Returning.
+
 ## Implementation limits and next checks
 
 - `LoadGame`, `LoadSavegame` and `ChangeLevel` clear in-progress work before calling the engine. A nesting counter prevents capture during those calls. Post-render sampling additionally requires a player whose home world matches the session world and a nonempty leaf array. No worker reads engine memory or retains engine objects through loads.

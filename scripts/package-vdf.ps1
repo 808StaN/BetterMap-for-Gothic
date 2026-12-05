@@ -1,0 +1,35 @@
+[CmdletBinding()]
+param([Parameter(Mandatory)][string]$VdfsTool)
+
+. "$PSScriptRoot\common.ps1"
+
+$tool = (Get-Item -LiteralPath $VdfsTool).FullName
+if (-not (Test-Path -LiteralPath $PluginPath -PathType Leaf)) {
+    throw "Missing '$PluginPath'. Run build.ps1 first."
+}
+
+$stage = Join-Path $BuildRoot ('vdf-' + [guid]::NewGuid().ToString('N'))
+try {
+    $autorun = [IO.Directory]::CreateDirectory((Join-Path $stage 'System\Autorun'))
+    [IO.File]::Copy($PluginPath, (Join-Path $autorun.FullName $PluginName))
+    [IO.File]::Copy((Join-Path $PSScriptRoot 'GothicMinimap.vm'), (Join-Path $stage 'GothicMinimap.vm'))
+    $process = Start-Process -FilePath $tool -ArgumentList '/B GothicMinimap.vm' -WorkingDirectory $stage -Wait -PassThru
+    $volume = Join-Path $stage 'GothicMinimap.vdf'
+    if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $volume -PathType Leaf)) {
+        throw "GothicVDFS did not build the archive (exit $($process.ExitCode))."
+    }
+
+    $dist = Join-Path $RepoRoot 'dist'
+    [void][IO.Directory]::CreateDirectory($dist)
+    $target = Join-Path $dist 'GothicMinimap.vdf'
+    Publish-StagedFile $target (Test-Path -LiteralPath $target -PathType Leaf) {
+        param($output)
+        $inputVolume = [IO.File]::OpenRead($volume)
+        try { $inputVolume.CopyTo($output) } finally { $inputVolume.Dispose() }
+    }
+    Write-Host "Packaged: $target"
+} finally {
+    if (Test-Path -LiteralPath $stage -PathType Container) {
+        Remove-Item -LiteralPath $stage -Recurse
+    }
+}
