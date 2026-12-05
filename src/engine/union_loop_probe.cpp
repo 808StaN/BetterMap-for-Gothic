@@ -3,6 +3,9 @@
 
 #include "core/log.hpp"
 
+#ifdef GOTHIC_MINIMAP_UNION_BMP
+#include "engine/bsp_capture.hpp"
+#endif
 #ifdef GOTHIC_MINIMAP_UNION_BSP
 #include <cmath>
 #include <cstdio>
@@ -70,7 +73,9 @@ void sample_bsp_once() {
         valid_polygons ? "readable" : "inconclusive", leaves, tree.numLeafs, references, valid_polygons);
     log_line(message);
 }
+#endif
 
+#if defined(GOTHIC_MINIMAP_UNION_BSP) || defined(GOTHIC_MINIMAP_UNION_BMP)
 bool uses_preferred_base() noexcept {
     const auto* base = reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
@@ -86,12 +91,14 @@ void __cdecl on_game_loop() {
     }
 #ifdef GOTHIC_MINIMAP_UNION_BSP
     sample_bsp_once();
+#elif defined(GOTHIC_MINIMAP_UNION_BMP)
+    Gothic_II_Addon::capture_union_bmp_once();
 #endif
 }
 
 // The Union SDK template registers its application during DLL CRT initialization.
 const bool recognized_engine = GetGameVersion() == Engine_G2A;
-#ifdef GOTHIC_MINIMAP_UNION_BSP
+#if defined(GOTHIC_MINIMAP_UNION_BSP) || defined(GOTHIC_MINIMAP_UNION_BMP)
 const bool can_register = recognized_engine && uses_preferred_base();
 #else
 const bool can_register = recognized_engine;

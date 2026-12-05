@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][string]$VdfsTool,
     [Parameter(ParameterSetName='Diagnostic')][switch]$Diagnostic,
     [Parameter(ParameterSetName='UnionLoop')][switch]$UnionLoop,
-    [Parameter(ParameterSetName='UnionBsp')][switch]$UnionBsp
+    [Parameter(ParameterSetName='UnionBsp')][switch]$UnionBsp,
+    [Parameter(ParameterSetName='UnionBmp')][switch]$UnionBmp
 )
 
 . "$PSScriptRoot\common.ps1"
@@ -19,6 +20,9 @@ if ($Diagnostic) {
 } elseif ($UnionBsp) {
     $PluginPath = Join-Path $BuildRoot "union-bsp\Release\$PluginName"
     $volumeName = 'GothicMinimap-UnionBsp.vdf'
+} elseif ($UnionBmp) {
+    $PluginPath = Join-Path $BuildRoot "union-bmp\Release\$PluginName"
+    $volumeName = 'GothicMinimap-UnionBmp.vdf'
 }
 if (-not (Test-Path -LiteralPath $PluginPath -PathType Leaf)) {
     throw "Missing '$PluginPath'. Run build.ps1 first."

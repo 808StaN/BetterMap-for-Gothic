@@ -27,7 +27,9 @@ void log_line(const char* line) noexcept {
 #endif
 
     wchar_t path[32768];
-#if defined(GOTHIC_MINIMAP_UNION_BSP)
+#if defined(GOTHIC_MINIMAP_UNION_BMP)
+    if (!system_path(path, ARRAYSIZE(path), L"GothicMinimapUnionBmp.log")) return;
+#elif defined(GOTHIC_MINIMAP_UNION_BSP)
     if (!system_path(path, ARRAYSIZE(path), L"GothicMinimapUnionBsp.log")) return;
 #elif defined(GOTHIC_MINIMAP_UNION_LOOP)
     if (!system_path(path, ARRAYSIZE(path), L"GothicMinimapUnionLoop.log")) return;
