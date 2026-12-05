@@ -1,0 +1,50 @@
+cmake_minimum_required(VERSION 3.21)
+project(GothicMinimap VERSION 0.1.0 LANGUAGES C CXX)
+
+if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "X86")
+    message(FATAL_ERROR "Gothic II G2A requires MSVC x86. Use --preset g2a-x86.")
+endif()
+
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5) # For pinned SDK dependencies with older CMake baselines.
+include(CTest)
+include(FetchContent)
+
+# These are the SDK revisions paired by the upstream Union plugin template.
+set(GENERATE_UNION_API_LIB ON CACHE BOOL "Build the SDK's static targets" FORCE)
+set(GENERATE_UNION_API_DLL OFF CACHE BOOL "Do not ship a shared UnionAPI.dll" FORCE)
+set(GENERATE_UNION_API_EXE OFF CACHE BOOL "No SDK tools" FORCE)
+FetchContent_Declare(union_api
+    GIT_REPOSITORY https://gitlab.com/union-framework/union-api.git
+    GIT_TAG 167c5573653a8d89c1fee01865b1ac4502935e3f)
+set(GOTHIC_API_G2A ON CACHE BOOL "Target Night of the Raven only" FORCE)
+FetchContent_Declare(gothic_api
+    GIT_REPOSITORY https://gitlab.com/union-framework/gothic-api.git
+    GIT_TAG 6e554b0acb199c9544037fb7136e07fad44a2fc4)
+FetchContent_MakeAvailable(union_api gothic_api)
+
+# No RTTI crosses the engine boundary. Keep the upstream engine identification
+# and bindings, without its implicit process-wide RTTI patch at DLL load.
+set(api_cpp "${gothic_api_SOURCE_DIR}/ZenGin/zGothicAPI.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${api_cpp}")
+file(READ "${api_cpp}" gothic_binding)
+set(rtti_start "static const char* GothicNamespace = nullptr;")
+string(FIND "${gothic_binding}" "${rtti_start}" rtti_offset)
+if(rtti_offset LESS 0)
+    message(FATAL_ERROR "Review the Gothic API RTTI opt-out for this revision")
+endif()
+string(SUBSTRING "${gothic_binding}" 0 ${rtti_offset} gothic_binding)
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gothic_binding.cpp" CONTENT "${gothic_binding}" @ONLY)
+set_property(TARGET gothic_api PROPERTY INTERFACE_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/gothic_binding.cpp")
+
+add_library(GothicMinimap SHARED src/engine/plugin.cpp src/core/log.cpp)
+target_link_libraries(GothicMinimap PRIVATE gothic_api detours)
+target_include_directories(GothicMinimap PRIVATE src "${gothic_api_SOURCE_DIR}/ZenGin")
+target_compile_features(GothicMinimap PRIVATE cxx_std_20)
+target_compile_definitions(GothicMinimap PRIVATE GOTHIC_MINIMAP_VERSION="${PROJECT_VERSION}")
+target_compile_options(GothicMinimap PRIVATE /W3)
+
+if(BUILD_TESTING)
+    add_test(NAME plugin.pe32_x86 COMMAND "${CMAKE_COMMAND}"
+        "-DDLL=$<TARGET_FILE:GothicMinimap>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_pe.cmake")
+endif()

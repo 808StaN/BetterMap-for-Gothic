@@ -1,0 +1,21 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "g2a-x86",
+      "displayName": "Gothic II Night of the Raven (MSVC Win32)",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "Win32",
+      "binaryDir": "${sourceDir}/build/g2a-x86"
+    }
+  ],
+  "buildPresets": [
+    { "name": "g2a-x86", "configurePreset": "g2a-x86", "configuration": "Release" }
+  ],
+  "testPresets": [
+    {
+      "name": "g2a-x86", "configurePreset": "g2a-x86", "configuration": "Release",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}

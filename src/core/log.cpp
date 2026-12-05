@@ -1,0 +1,35 @@
+#include "core/log.hpp"
+
+#include <Windows.h>
+#include <cstdio>
+#include <cwchar>
+
+bool system_path(wchar_t* out, unsigned capacity, const wchar_t* name) noexcept {
+    const auto length = GetModuleFileNameW(nullptr, out, capacity);
+    if (!length || length >= capacity) return false;
+    auto* slash = std::wcsrchr(out, L'\\');
+    if (!slash) return false;
+    auto* filename = slash + 1;
+    return wcscpy_s(filename, capacity - (filename - out), name) == 0;
+}
+
+void log_line(const char* line) noexcept {
+    SYSTEMTIME time{};
+    GetLocalTime(&time);
+    char record[1536];
+    const int count = std::snprintf(record, sizeof(record),
+        "%04u-%02u-%02u %02u:%02u:%02u [%lu] GothicMinimap: %.1400s\r\n",
+        time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond,
+        GetCurrentProcessId(), line);
+    if (count < 0 || count >= sizeof(record)) return;
+    OutputDebugStringA(record);
+
+    wchar_t path[32768];
+    if (!system_path(path, ARRAYSIZE(path), L"GothicMinimap.log")) return;
+    const auto file = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD written;
+    WriteFile(file, record, static_cast<DWORD>(count), &written, nullptr);
+    CloseHandle(file);
+}
