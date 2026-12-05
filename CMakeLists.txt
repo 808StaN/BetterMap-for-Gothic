@@ -42,17 +42,28 @@ target_include_directories(map_preview PUBLIC src)
 target_compile_features(map_preview PUBLIC cxx_std_20)
 target_compile_options(map_preview PRIVATE /W4)
 
-add_library(GothicMinimap SHARED
-    src/engine/plugin.cpp src/engine/bsp_capture.cpp src/engine/hud.cpp src/engine/world_texture.cpp src/core/log.cpp)
-target_link_libraries(GothicMinimap PRIVATE gothic_api detours map_preview)
-target_include_directories(GothicMinimap PRIVATE src "${gothic_api_SOURCE_DIR}/ZenGin")
-target_compile_features(GothicMinimap PRIVATE cxx_std_20)
-target_compile_definitions(GothicMinimap PRIVATE GOTHIC_MINIMAP_VERSION="${PROJECT_VERSION}")
-target_compile_options(GothicMinimap PRIVATE /W3)
+function(add_minimap target)
+    add_library(${target} SHARED
+        src/engine/plugin.cpp src/engine/bsp_capture.cpp src/engine/hud.cpp src/engine/world_texture.cpp src/core/log.cpp)
+    target_link_libraries(${target} PRIVATE gothic_api detours map_preview)
+    target_include_directories(${target} PRIVATE src "${gothic_api_SOURCE_DIR}/ZenGin")
+    target_compile_features(${target} PRIVATE cxx_std_20)
+    target_compile_definitions(${target} PRIVATE GOTHIC_MINIMAP_VERSION="${PROJECT_VERSION}")
+    target_compile_options(${target} PRIVATE /W3)
+endfunction()
+
+add_minimap(GothicMinimap)
+add_minimap(GothicMinimapDiag)
+target_compile_definitions(GothicMinimapDiag PRIVATE GOTHIC_MINIMAP_DIAG)
+set_target_properties(GothicMinimapDiag PROPERTIES OUTPUT_NAME GothicMinimap
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/diagnostic"
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/diagnostic")
 
 if(BUILD_TESTING)
     add_test(NAME plugin.pe32_x86 COMMAND "${CMAKE_COMMAND}"
         "-DDLL=$<TARGET_FILE:GothicMinimap>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_pe.cmake")
+    add_test(NAME diagnostic.pe32_x86 COMMAND "${CMAKE_COMMAND}"
+        "-DDLL=$<TARGET_FILE:GothicMinimapDiag>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_pe.cmake")
     add_executable(map_preview_tests tests/map_preview_tests.cpp)
     target_link_libraries(map_preview_tests PRIVATE map_preview)
     add_test(NAME map.preview COMMAND map_preview_tests)

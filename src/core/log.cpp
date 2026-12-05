@@ -25,7 +25,11 @@ void log_line(const char* line) noexcept {
     OutputDebugStringA(record);
 
     wchar_t path[32768];
+#ifdef GOTHIC_MINIMAP_DIAG
+    if (!system_path(path, ARRAYSIZE(path), L"GothicMinimapDiag.log")) return;
+#else
     if (!system_path(path, ARRAYSIZE(path), L"GothicMinimap.log")) return;
+#endif
     const auto file = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
         nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) return;

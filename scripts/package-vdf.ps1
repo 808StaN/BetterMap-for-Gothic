@@ -1,9 +1,10 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$VdfsTool)
+param([Parameter(Mandatory)][string]$VdfsTool, [switch]$Diagnostic)
 
 . "$PSScriptRoot\common.ps1"
 
 $tool = (Get-Item -LiteralPath $VdfsTool).FullName
+if ($Diagnostic) { $PluginPath = Join-Path $BuildRoot "diagnostic\Release\$PluginName" }
 if (-not (Test-Path -LiteralPath $PluginPath -PathType Leaf)) {
     throw "Missing '$PluginPath'. Run build.ps1 first."
 }
@@ -21,7 +22,7 @@ try {
 
     $dist = Join-Path $RepoRoot 'dist'
     [void][IO.Directory]::CreateDirectory($dist)
-    $target = Join-Path $dist 'GothicMinimap.vdf'
+    $target = Join-Path $dist $(if ($Diagnostic) { 'GothicMinimap-Diagnostic.vdf' } else { 'GothicMinimap.vdf' })
     Publish-StagedFile $target (Test-Path -LiteralPath $target -PathType Leaf) {
         param($output)
         $inputVolume = [IO.File]::OpenRead($volume)

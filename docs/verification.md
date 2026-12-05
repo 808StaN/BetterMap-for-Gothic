@@ -38,6 +38,10 @@ All three BMPs decoded at 256 x 256 and had distinct SHA-256 hashes. The game re
 - `GothicVDFS.exe` built `Data/GothicMinimap.vdf` with a single payload at `SYSTEM/AUTORUN/GOTHICMINIMAP.DLL`. The payload SHA-256 matched the loose v0.4.0 build.
 - In the isolated NoTR copy with Union 1.0m and the original renderer, the loose DLL was outside the game directory. With only the VDF installed, a fresh process logged the v0.4.0 engine callback and displayed the textured HUD after loading Khorinis. The capture logged 43/43 textures read. This verifies VDF loading, not compatibility with Archolos or Returning.
 
+## Compatibility diagnostics
+
+- CTest verifies both DLLs are PE32 x86. In the isolated NoTR copy with Union 1.0m, only the diagnostic VDF was installed. Mode 0 logged attach with no hooks and entered gameplay without a HUD. Mode 5 logged the hook transaction, save load, rendering, capture and HUD checkpoints, captured 34/34 textures and displayed the HUD. Intermediate modes and the two reported mod failures have not been tested with this build.
+
 ## Implementation limits and next checks
 
 - `LoadGame`, `LoadSavegame` and `ChangeLevel` clear in-progress work before calling the engine. A nesting counter prevents capture during those calls. Post-render sampling additionally requires a player whose home world matches the session world and a nonempty leaf array. No worker reads engine memory or retains engine objects through loads.

@@ -29,3 +29,20 @@ The build output is `build/g2a-x86/Release/GothicMinimap.dll`. Confirm the engin
 Start a new game or load a save. The first valid gameplay frame in each load starts a local capture. Check `System/GothicMinimap.log` for the ZEN name, player position and direction, and scan statistics. Check `System/GothicMinimap/bsp-*.bmp` for a 256 x 256 preview covering an 80 m square around the initial position. Image right is +X and image top is +Z (a coordinate convention, not a claim about geographic north). The gold arrow shows the player's initial heading. No paper map or INI change is needed.
 
 The preview shows the highest static BSP surface in each pixel, using its original compiled texture and fixed slope shading. Missing or unsupported textures use a fallback color. Roofs and terrain can hide the interior, and separately placed VOBs are not rendered. The BMP is written once per load. The HUD scrolls under the live heading arrow and refreshes its local capture as you move. Pass `-GothicMinimapFlat` to compare against the original material-group colors, or `-NoGothicMinimapHud` to hide the HUD while keeping diagnostics.
+
+## Compatibility diagnostics
+
+`package-vdf.ps1 -Diagnostic -VdfsTool <path>` produces `dist/GothicMinimap-Diagnostic.vdf`. It replaces, not supplements, the regular VDF or loose DLL in a test installation. It has the same internal DLL name and logs to `System/GothicMinimapDiag.log`.
+
+Start with mode 0, with no hooks or HUD. The diagnostic build reads `System/GothicMinimapDiag.mode` at process startup. This optional ASCII file contains one digit, with an optional newline. A missing or invalid file selects mode 0. Modes are cumulative:
+
+| Mode | Additional behavior |
+| --- | --- |
+| 0 | Records DLL attach only; does not check the engine or install hooks |
+| 1 | Checks the engine, hooks initialization and world loading |
+| 2 | Hooks `oCGame::Render`, without capturing the map |
+| 3 | Hooks D3D `EndFrame`, without drawing |
+| 4 | Enables BSP capture and cleanup, without drawing |
+| 5 | Enables the full minimap HUD |
+
+Restart the same mod with the same launcher and renderer for each mode and repeat the same menu or world-loading steps. Stop at the first mode that fails and report it with the latest log entries or note that no log was produced. A missing log alone does not distinguish an early crash, loader rejection, and inability to write the log. This is a diagnostic build, not a compatibility fix.
