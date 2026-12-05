@@ -3,6 +3,11 @@
 
 #include "core/log.hpp"
 
+#ifdef GOTHIC_MINIMAP_UNION_BSP
+#include <cmath>
+#include <cstdio>
+#endif
+
 namespace UnionCore {
 
 using TAppFunc = void (__cdecl*)();
@@ -26,16 +31,72 @@ public:
 
 namespace {
 
+#ifdef GOTHIC_MINIMAP_UNION_BSP
+void sample_bsp_once() {
+    using namespace Gothic_II_Addon;
+    static bool attempted{};
+    if (attempted || !ogame || !player) return;
+    const auto* world = ogame->GetGameWorld();
+    if (!world || player->GetHomeWorld() != world) return;
+    const auto& tree = world->bspTree;
+    if (!tree.leafList || tree.numLeafs <= 0) return;
+
+    attempted = true;
+    log_line("union-bsp: starting bounded leaf and polygon sample");
+    constexpr int leaf_limit = 64;
+    constexpr int references_per_leaf = 8;
+    int leaves{}, references{}, valid_polygons{};
+    for (; leaves < tree.numLeafs && leaves < leaf_limit; ++leaves) {
+        const auto& leaf = tree.leafList[leaves];
+        if (!leaf.polyList) continue;
+        for (int i = 0; i < leaf.numPolys && i < references_per_leaf; ++i) {
+            ++references;
+            const auto* poly = leaf.polyList[i];
+            if (!poly || !poly->vertex || poly->polyNumVert < 3 || poly->polyNumVert > zMAX_POLY_VERTS) continue;
+            bool valid = true;
+            for (int j = 0; j < poly->polyNumVert; ++j) {
+                const auto* vertex = poly->vertex[j];
+                if (!vertex || !std::isfinite(vertex->position[0]) ||
+                    !std::isfinite(vertex->position[1]) || !std::isfinite(vertex->position[2])) {
+                    valid = false;
+                    break;
+                }
+            }
+            if (valid) ++valid_polygons;
+        }
+    }
+    char message[192];
+    std::snprintf(message, sizeof(message), "union-bsp: sample %s; leaves=%d/%d references=%d valid_polygon_refs=%d",
+        valid_polygons ? "readable" : "inconclusive", leaves, tree.numLeafs, references, valid_polygons);
+    log_line(message);
+}
+
+bool uses_preferred_base() noexcept {
+    const auto* base = reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    const auto* pe = reinterpret_cast<const IMAGE_NT_HEADERS32*>(base + dos->e_lfanew);
+    return reinterpret_cast<ULONG_PTR>(base) == pe->OptionalHeader.ImageBase;
+}
+#endif
+
 void __cdecl on_game_loop() {
     static LONG seen{};
     if (InterlockedCompareExchange(&seen, 1, 0) == 0) {
         log_line("union-loop: first Game_Loop callback");
     }
+#ifdef GOTHIC_MINIMAP_UNION_BSP
+    sample_bsp_once();
+#endif
 }
 
 // The Union SDK template registers its application during DLL CRT initialization.
 const bool recognized_engine = GetGameVersion() == Engine_G2A;
-auto* const application = recognized_engine ? UnionCore::CApplication::CreateRefApplication(
+#ifdef GOTHIC_MINIMAP_UNION_BSP
+const bool can_register = recognized_engine && uses_preferred_base();
+#else
+const bool can_register = recognized_engine;
+#endif
+auto* const application = can_register ? UnionCore::CApplication::CreateRefApplication(
     nullptr, nullptr, nullptr,
     nullptr, &on_game_loop, nullptr, nullptr,
     nullptr, nullptr,
@@ -51,6 +112,7 @@ BOOL WINAPI DllMain(HMODULE, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         log_line("union-loop: DLL_PROCESS_ATTACH; no plugin detours installed");
         if (!recognized_engine) log_line("union-loop: registration skipped; engine is not recognized as G2A");
+        else if (!can_register) log_line("union-loop: registration skipped; executable relocated");
         else log_line(application ? "union-loop: registration returned an application"
                                   : "union-loop: registration returned null");
     }

@@ -59,15 +59,20 @@ set_target_properties(GothicMinimapDiag PROPERTIES OUTPUT_NAME GothicMinimap
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/diagnostic"
     ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/diagnostic")
 
-add_library(GothicMinimapUnionLoop SHARED src/engine/union_loop_probe.cpp src/core/log.cpp)
-target_link_libraries(GothicMinimapUnionLoop PRIVATE gothic_api)
-target_include_directories(GothicMinimapUnionLoop PRIVATE src "${gothic_api_SOURCE_DIR}/ZenGin")
-target_compile_features(GothicMinimapUnionLoop PRIVATE cxx_std_20)
-target_compile_definitions(GothicMinimapUnionLoop PRIVATE GOTHIC_MINIMAP_UNION_LOOP)
-target_compile_options(GothicMinimapUnionLoop PRIVATE /W3)
-set_target_properties(GothicMinimapUnionLoop PROPERTIES OUTPUT_NAME GothicMinimap
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/union-loop"
-    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/union-loop")
+function(add_union_probe target directory)
+    add_library(${target} SHARED src/engine/union_loop_probe.cpp src/core/log.cpp)
+    target_link_libraries(${target} PRIVATE gothic_api)
+    target_include_directories(${target} PRIVATE src "${gothic_api_SOURCE_DIR}/ZenGin")
+    target_compile_features(${target} PRIVATE cxx_std_20)
+    target_compile_definitions(${target} PRIVATE GOTHIC_MINIMAP_UNION_LOOP ${ARGN})
+    target_compile_options(${target} PRIVATE /W3)
+    set_target_properties(${target} PROPERTIES OUTPUT_NAME GothicMinimap
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${directory}"
+        ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${directory}")
+endfunction()
+
+add_union_probe(GothicMinimapUnionLoop union-loop)
+add_union_probe(GothicMinimapUnionBsp union-bsp GOTHIC_MINIMAP_UNION_BSP)
 
 if(BUILD_TESTING)
     add_test(NAME plugin.pe32_x86 COMMAND "${CMAKE_COMMAND}"
@@ -76,6 +81,8 @@ if(BUILD_TESTING)
         "-DDLL=$<TARGET_FILE:GothicMinimapDiag>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_pe.cmake")
     add_test(NAME union_loop.pe32_x86 COMMAND "${CMAKE_COMMAND}"
         "-DDLL=$<TARGET_FILE:GothicMinimapUnionLoop>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_pe.cmake")
+    add_test(NAME union_bsp.pe32_x86 COMMAND "${CMAKE_COMMAND}"
+        "-DDLL=$<TARGET_FILE:GothicMinimapUnionBsp>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_pe.cmake")
     add_executable(map_preview_tests tests/map_preview_tests.cpp)
     target_link_libraries(map_preview_tests PRIVATE map_preview)
     add_test(NAME map.preview COMMAND map_preview_tests)

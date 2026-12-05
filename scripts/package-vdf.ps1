@@ -1,10 +1,14 @@
-[CmdletBinding()]
-param([Parameter(Mandatory)][string]$VdfsTool, [switch]$Diagnostic, [switch]$UnionLoop)
+[CmdletBinding(DefaultParameterSetName='Regular')]
+param(
+    [Parameter(Mandatory)][string]$VdfsTool,
+    [Parameter(ParameterSetName='Diagnostic')][switch]$Diagnostic,
+    [Parameter(ParameterSetName='UnionLoop')][switch]$UnionLoop,
+    [Parameter(ParameterSetName='UnionBsp')][switch]$UnionBsp
+)
 
 . "$PSScriptRoot\common.ps1"
 
 $tool = (Get-Item -LiteralPath $VdfsTool).FullName
-if ($Diagnostic -and $UnionLoop) { throw 'Select only one diagnostic variant.' }
 $volumeName = 'GothicMinimap.vdf'
 if ($Diagnostic) {
     $PluginPath = Join-Path $BuildRoot "diagnostic\Release\$PluginName"
@@ -12,6 +16,9 @@ if ($Diagnostic) {
 } elseif ($UnionLoop) {
     $PluginPath = Join-Path $BuildRoot "union-loop\Release\$PluginName"
     $volumeName = 'GothicMinimap-UnionLoop.vdf'
+} elseif ($UnionBsp) {
+    $PluginPath = Join-Path $BuildRoot "union-bsp\Release\$PluginName"
+    $volumeName = 'GothicMinimap-UnionBsp.vdf'
 }
 if (-not (Test-Path -LiteralPath $PluginPath -PathType Leaf)) {
     throw "Missing '$PluginPath'. Run build.ps1 first."
