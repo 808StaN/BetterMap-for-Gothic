@@ -21,7 +21,7 @@ bool hooks_installed{};
 bool hud_enabled = true;
 oCGame* rendering_game{};
 
-enum Stage { AttachOnly, Loads, Render, EndFrame, Capture, Hud };
+enum Stage { AttachOnly, Loads, Render, EndFrame, Capture, Hud, EndFrameWithoutRender };
 #ifdef GOTHIC_MINIMAP_DIAG
 Stage stage = AttachOnly;
 constexpr bool diagnostic = true;
@@ -38,7 +38,7 @@ void read_stage() noexcept {
     DWORD size{};
     const bool read = ReadFile(file, text, sizeof(text), &size, nullptr) != FALSE;
     CloseHandle(file);
-    if (read && size > 0 && size < sizeof(text) && text[0] >= '0' && text[0] <= '5') {
+    if (read && size > 0 && size < sizeof(text) && text[0] >= '0' && text[0] <= '6') {
         DWORD i = 1;
         while (i < size && (text[i] == '\r' || text[i] == '\n' || text[i] == ' ' || text[i] == '\t')) ++i;
         if (i == size) { stage = static_cast<Stage>(text[0] - '0'); return; }
@@ -49,6 +49,8 @@ void read_stage() noexcept {
 constexpr Stage stage = Hud;
 constexpr bool diagnostic = false;
 #endif
+
+bool captures_map() noexcept { return stage == Capture || stage == Hud; }
 
 struct Trace {
     const char* after;
@@ -85,7 +87,7 @@ void __fastcall on_render(oCGame* self, void*) {
         Trace trace("Render: before original", "Render: after original", first_call(seen_render));
         game_render(self);
     }
-    if (stage >= Capture && self == ogame) {
+    if (captures_map() && self == ogame) {
         Trace trace("Capture: before", "Capture: after", first_call(seen_capture));
         capture_minimap_frame(*self);
     }
@@ -93,7 +95,7 @@ void __fastcall on_render(oCGame* self, void*) {
 
 void __fastcall on_end_frame(zCRnd_D3D* self, void*) {
     static bool seen_end{}, seen_hud{};
-    if (stage >= Hud && hud_enabled && rendering_game && rendering_game == ogame && !minimap_is_loading()) {
+    if (stage == Hud && hud_enabled && rendering_game && rendering_game == ogame && !minimap_is_loading()) {
         Trace trace("HUD: before first draw check", "HUD: after first draw check", first_call(seen_hud));
         draw_minimap_hud(*rendering_game, *self);
     }
@@ -110,8 +112,8 @@ void __fastcall on_done(oCGame* self, void*) {
 }
 
 struct LoadScope {
-    LoadScope() { if (stage >= Capture) begin_minimap_load(); }
-    ~LoadScope() { if (stage >= Capture) end_minimap_load(); }
+    LoadScope() { if (captures_map()) begin_minimap_load(); }
+    ~LoadScope() { if (captures_map()) end_minimap_load(); }
 };
 
 void __fastcall on_load_new(oCGame* self, void*, int slot, const zSTRING& level) {
@@ -145,8 +147,8 @@ bool configure_hooks(bool install) noexcept {
         status = install ? DetourAttach(target, hook) : DetourDetach(target, hook);
     };
     set_hook(game_init, &on_init);
-    if (stage >= Render) set_hook(game_render, &on_render);
-    if (stage >= Capture) set_hook(game_done, &on_done);
+    if (stage >= Render && stage <= Hud) set_hook(game_render, &on_render);
+    if (captures_map()) set_hook(game_done, &on_done);
     if (stage >= EndFrame) set_hook(end_frame, &on_end_frame);
     set_hook(load_new, &on_load_new);
     set_hook(load_save, &on_load_save);

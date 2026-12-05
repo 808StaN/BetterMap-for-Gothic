@@ -40,6 +40,9 @@ All three BMPs decoded at 256 x 256 and had distinct SHA-256 hashes. The game re
 
 ## Compatibility diagnostics
 
+- Archolos: mode 0 entered gameplay; mode 1 initialized and loaded the same save. Mode 2 logged a completed `LoadSavegame` but crashed before the first `Render` checkpoint. Adding the `oCGame::Render` detour is the observed difference; the exact conflict is not established.
+- The independent mode 6 probe (mode 1 plus D3D `EndFrame`, without `oCGame::Render`) loaded a save on the original NoTR renderer. The log showed `EndFrame` entering and returning, with no render or capture checkpoints; no HUD was drawn. Archolos results for mode 6 are pending.
+
 - CTest verifies both DLLs are PE32 x86. In the isolated NoTR copy with Union 1.0m, only the diagnostic VDF was installed. Mode 0 logged attach with no hooks and entered gameplay without a HUD. Mode 5 logged the hook transaction, save load, rendering, capture and HUD checkpoints, captured 34/34 textures and displayed the HUD. Intermediate modes and the two reported mod failures have not been tested with this build.
 
 ## Implementation limits and next checks
