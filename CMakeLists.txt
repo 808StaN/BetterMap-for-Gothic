@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(GothicMinimap VERSION 0.2.0 LANGUAGES C CXX)
+project(GothicMinimap VERSION 0.3.0 LANGUAGES C CXX)
 
 if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "X86")
     message(FATAL_ERROR "Gothic II G2A requires MSVC x86. Use --preset g2a-x86.")
@@ -37,12 +37,13 @@ string(SUBSTRING "${gothic_binding}" 0 ${rtti_offset} gothic_binding)
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gothic_binding.cpp" CONTENT "${gothic_binding}" @ONLY)
 set_property(TARGET gothic_api PROPERTY INTERFACE_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/gothic_binding.cpp")
 
-add_library(map_preview STATIC src/map/preview.cpp)
+add_library(map_preview STATIC src/map/preview.cpp src/map/hud_layout.cpp)
 target_include_directories(map_preview PUBLIC src)
 target_compile_features(map_preview PUBLIC cxx_std_20)
 target_compile_options(map_preview PRIVATE /W4)
 
-add_library(GothicMinimap SHARED src/engine/plugin.cpp src/engine/bsp_capture.cpp src/core/log.cpp)
+add_library(GothicMinimap SHARED
+    src/engine/plugin.cpp src/engine/bsp_capture.cpp src/engine/hud.cpp src/core/log.cpp)
 target_link_libraries(GothicMinimap PRIVATE gothic_api detours map_preview)
 target_include_directories(GothicMinimap PRIVATE src "${gothic_api_SOURCE_DIR}/ZenGin")
 target_compile_features(GothicMinimap PRIVATE cxx_std_20)

@@ -3,6 +3,8 @@
 
 #include "core/log.hpp"
 #include "engine/bsp_capture.hpp"
+#include "engine/hud.hpp"
+#include "map/hud_layout.hpp"
 #include "map/preview.hpp"
 
 #include <array>
@@ -11,6 +13,7 @@
 #include <cstdio>
 #include <optional>
 #include <unordered_set>
+#include <utility>
 
 namespace Gothic_II_Addon {
 namespace {
@@ -113,9 +116,11 @@ std::uintptr_t world_id{}, leaves_id{};
 int leaf_count{}, load_depth{};
 unsigned capture_number{};
 bool attempted{};
+Vec3 last_origin{};
 
-void invalidate() {
+void invalidate() noexcept {
     capture.reset();
+    clear_minimap_page();
     world_id = leaves_id = 0;
     leaf_count = 0;
     attempted = false;
@@ -136,34 +141,44 @@ void update(oCGame& game) {
     }
 
     char message[512];
-    if (!attempted) {
+    if (!capture) {
         const auto pos = copy_vector(player->GetPositionWorld());
         if (!std::isfinite(pos.x) || !std::isfinite(pos.y) || !std::isfinite(pos.z)) return;
+        if (attempted && std::abs(pos.x - last_origin.x) < minimap::recenter_distance &&
+            std::abs(pos.z - last_origin.z) < minimap::recenter_distance) return;
         const auto forward = copy_vector(player->GetAtVectorWorld());
-        attempted = true;
-        const auto* filename = world->worldFilename.ToChar();
-        if (!filename || !*filename) filename = world->worldName.ToChar();
-        std::snprintf(message, sizeof(message),
-            "BSP capture #%u world=%.180s leaves=%d position=(%.1f, %.1f, %.1f) forward=(%.3f, %.3f, %.3f)",
-            ++capture_number, filename ? filename : "(unnamed)", tree.numLeafs,
-            pos.x, pos.y, pos.z, forward.x, forward.y, forward.z);
-        log_line(message);
+        last_origin = pos;
+        if (!attempted) {
+            const auto* filename = world->worldFilename.ToChar();
+            if (!filename || !*filename) filename = world->worldName.ToChar();
+            std::snprintf(message, sizeof(message),
+                "BSP capture #%u world=%.180s leaves=%d position=(%.1f, %.1f, %.1f) forward=(%.3f, %.3f, %.3f)",
+                ++capture_number, filename ? filename : "(unnamed)", tree.numLeafs,
+                pos.x, pos.y, pos.z, forward.x, forward.y, forward.z);
+            log_line(message);
+        }
         capture.emplace(pos, forward);
     }
-    if (!capture || !capture->step(tree)) return;
+    if (!capture->step(tree)) return;
 
     const auto coverage = capture->preview.coverage();
-    bool saved = false;
-    if (coverage) {
-        capture->preview.mark_origin(capture->forward);
-        saved = write_preview(capture->preview, capture_number);
+    if (!attempted) {
+        // Keep the diagnostic arrow out of the texture used by the live HUD.
+        bool saved = false;
+        if (coverage) {
+            auto diagnostic = capture->preview;
+            diagnostic.mark_origin(capture->forward);
+            saved = write_preview(diagnostic, capture_number);
+        }
+        std::snprintf(message, sizeof(message),
+            "BSP capture #%u %s: %u faces, %zu/%d pixels, %u scan frames, peak scan %.2f ms%s",
+            capture_number, saved ? "BMP written" : coverage ? "could not write BMP" : "empty",
+            capture->faces, coverage, minimap::Preview::size * minimap::Preview::size,
+            capture->frames, capture->peak_ms, capture->leaf_index < tree.numLeafs ? " (budget truncated)" : "");
+        log_line(message);
     }
-    std::snprintf(message, sizeof(message),
-        "BSP capture #%u %s: %u faces, %zu/%d pixels, %u scan frames, peak scan %.2f ms%s",
-        capture_number, saved ? "BMP written" : coverage ? "could not write BMP" : "empty",
-        capture->faces, coverage, minimap::Preview::size * minimap::Preview::size,
-        capture->frames, capture->peak_ms, capture->leaf_index < tree.numLeafs ? " (budget truncated)" : "");
-    log_line(message);
+    if (coverage) set_minimap_page(std::move(capture->preview), capture->region);
+    attempted = true;
     capture.reset();
 }
 
@@ -174,6 +189,8 @@ void begin_minimap_load() noexcept {
 }
 
 void end_minimap_load() noexcept { --load_depth; }
+bool minimap_is_loading() noexcept { return load_depth != 0; }
+void reset_minimap_capture() noexcept { invalidate(); }
 
 void capture_minimap_frame(oCGame& game) noexcept {
     if (load_depth != 0) return;

@@ -20,6 +20,12 @@ Loaded the `test_jarkendar` save in Khorinis, walked through the portal to Jhark
 
 All three BMPs decoded at 256 x 256 and had distinct SHA-256 hashes. The game remained responsive on return. The files in the original save slot had unchanged SHA-256 hashes before and after the test.
 
+## First HUD (v0.3.0)
+
+- On the original renderer, the circular HUD rendered in Khorinis and Jharkendar, scrolled under the player arrow and disappeared during dialogue and loading. The corrected build remained responsive for over two minutes. The test covered entering Jharkendar and separately loading a Khorinis save, not returning through the portal.
+- The prototype uploads RGB565 for the opaque map and ARGB4444 for the bezel and arrow. The stock `DrawPolySimple` scratch capacity is enforced at compile time. The corrected fan has 38 vertices instead of the earlier 66 that exceeded the 42-vertex limit.
+- Layout, UV, heading math and masks are covered by engine-independent tests. Pause and inventory visibility, heading during live turns and a portal round trip with the HUD still require in-game verification for this milestone.
+
 ## Implementation limits and next checks
 
 - `LoadGame`, `LoadSavegame` and `ChangeLevel` clear in-progress work before calling the engine. A nesting counter prevents capture during those calls. Post-render sampling additionally requires a player whose home world matches the session world and a nonempty leaf array. No worker reads engine memory or retains engine objects through loads.
