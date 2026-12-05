@@ -1,10 +1,18 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$VdfsTool, [switch]$Diagnostic)
+param([Parameter(Mandatory)][string]$VdfsTool, [switch]$Diagnostic, [switch]$UnionLoop)
 
 . "$PSScriptRoot\common.ps1"
 
 $tool = (Get-Item -LiteralPath $VdfsTool).FullName
-if ($Diagnostic) { $PluginPath = Join-Path $BuildRoot "diagnostic\Release\$PluginName" }
+if ($Diagnostic -and $UnionLoop) { throw 'Select only one diagnostic variant.' }
+$volumeName = 'GothicMinimap.vdf'
+if ($Diagnostic) {
+    $PluginPath = Join-Path $BuildRoot "diagnostic\Release\$PluginName"
+    $volumeName = 'GothicMinimap-Diagnostic.vdf'
+} elseif ($UnionLoop) {
+    $PluginPath = Join-Path $BuildRoot "union-loop\Release\$PluginName"
+    $volumeName = 'GothicMinimap-UnionLoop.vdf'
+}
 if (-not (Test-Path -LiteralPath $PluginPath -PathType Leaf)) {
     throw "Missing '$PluginPath'. Run build.ps1 first."
 }
@@ -22,7 +30,7 @@ try {
 
     $dist = Join-Path $RepoRoot 'dist'
     [void][IO.Directory]::CreateDirectory($dist)
-    $target = Join-Path $dist $(if ($Diagnostic) { 'GothicMinimap-Diagnostic.vdf' } else { 'GothicMinimap.vdf' })
+    $target = Join-Path $dist $volumeName
     Publish-StagedFile $target (Test-Path -LiteralPath $target -PathType Leaf) {
         param($output)
         $inputVolume = [IO.File]::OpenRead($volume)

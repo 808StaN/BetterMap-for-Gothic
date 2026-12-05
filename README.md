@@ -47,3 +47,5 @@ Start with mode 0, with no hooks or HUD. The diagnostic build reads `System/Goth
 | 6 | Mode 1 plus the D3D `EndFrame` hook only; no `oCGame::Render` hook, capture or HUD |
 
 Restart the same mod with the same launcher and renderer for each mode and repeat the same menu or world-loading steps. Stop at the first mode that fails and report it with the latest log entries or note that no log was produced. A missing log alone does not distinguish an early crash, loader rejection, and inability to write the log. This is a diagnostic build, not a compatibility fix.
+
+`package-vdf.ps1 -UnionLoop -VdfsTool <path>` produces `dist/GothicMinimap-UnionLoop.vdf`, a separate Union 1.0m probe. Use it instead of the regular plugin or mode-based diagnostic VDF. It does not read a mode file or install any plugin detours. Load a save, check `System/GothicMinimapUnionLoop.log` for `first Game_Loop callback` in the current process, and exit normally. This checks callback delivery only; there is no BSP capture or HUD.

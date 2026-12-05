@@ -22,10 +22,14 @@ void log_line(const char* line) noexcept {
         time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond,
         GetCurrentProcessId(), line);
     if (count < 0 || count >= sizeof(record)) return;
+#ifndef GOTHIC_MINIMAP_UNION_LOOP
     OutputDebugStringA(record);
+#endif
 
     wchar_t path[32768];
-#ifdef GOTHIC_MINIMAP_DIAG
+#if defined(GOTHIC_MINIMAP_UNION_LOOP)
+    if (!system_path(path, ARRAYSIZE(path), L"GothicMinimapUnionLoop.log")) return;
+#elif defined(GOTHIC_MINIMAP_DIAG)
     if (!system_path(path, ARRAYSIZE(path), L"GothicMinimapDiag.log")) return;
 #else
     if (!system_path(path, ARRAYSIZE(path), L"GothicMinimap.log")) return;
