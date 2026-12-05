@@ -1,6 +1,7 @@
 #include "map/preview.hpp"
 #include "map/hud_layout.hpp"
 
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -46,6 +47,59 @@ int main() {
     check(bmp.size() == 54 + 256 * 256 * 3 && bmp[0] == 'B' && bmp[1] == 'M', "BMP header and size");
     check(bmp[22] == 0 && bmp[23] == 255 && bmp[24] == 255 && bmp[25] == 255, "top-down BMP height");
     check(bmp[54] == red.b && bmp[55] == red.g && bmp[56] == red.r, "BMP encodes BGR");
+
+    constexpr std::array<std::uint8_t, 12> rgb565{
+        0x00, 0xf8, 0xe0, 0x07, 0xca, 0xfe, 0x1f, 0x00, 0xff, 0xff, 0xca, 0xfe};
+    const auto texture = Texture::decode(TextureFormat::rgb565, 2, 2, 6, rgb565);
+    check(texture.sample_repeat(-0.75, 1.25).color == Rgb{255, 0, 0}, "repeat UV wraps negative coordinates");
+    check(texture.sample_repeat(0.25, 0.75).color == Rgb{0, 0, 255}, "RGB565 honors padded pitch");
+    check(texture.sample_repeat(0.5, 0.25).color == Rgb{128, 128, 0}, "bilinear filter at a texel boundary");
+    check(Texture::decode(TextureFormat::rgb565, 2, 2, 3, rgb565).empty() &&
+        Texture::decode(TextureFormat::rgb565, 2, 2, 6, std::span(rgb565).first(9)).empty(),
+        "bad pitch and truncated rows rejected");
+    constexpr std::array<std::uint8_t, 8> bc1{0, 0, 0xff, 0xff, 0x07, 0, 0, 0};
+    const auto cutout = Texture::decode(TextureFormat::dxt1, 4, 4, 8, bc1);
+    check(cutout.sample_repeat(0.125, 0.125).alpha == 0 &&
+        cutout.sample_repeat(0.375, 0.125).color == Rgb{255, 255, 255}, "DXT1 punch-through and color indices");
+    constexpr std::array<std::uint8_t, 16> bc2{0xf0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0xff, 0xff, 0xff, 0, 0, 0};
+    const auto dxt3 = Texture::decode(TextureFormat::dxt3, 4, 4, 16, bc2);
+    check(dxt3.sample_repeat(0.125, 0.125).alpha == 0 && dxt3.sample_repeat(0.375, 0.125).alpha == 255 &&
+        dxt3.sample_repeat(0.375, 0.125).color == Rgb{170, 170, 170}, "DXT3 alpha and four-color mode");
+    constexpr std::array<std::uint8_t, 16> bc3{0, 200, 0x3e, 0, 0, 0, 0, 0,
+        0, 0, 0xff, 0xff, 0, 0, 0, 0};
+    const auto dxt5 = Texture::decode(TextureFormat::dxt5, 2, 1, 16, bc3);
+    check(dxt5.sample_repeat(0.25, 0.5).alpha == 0 && dxt5.sample_repeat(0.75, 0.5).alpha == 255,
+        "DXT5 alpha endpoints and partial block");
+
+    // Two RGB565 levels: a 1x1 green mip followed by a 2x2 red mip.
+    std::array<std::uint8_t, 46> ztex{'Z', 'T', 'E', 'X'};
+    ztex[8] = 8; ztex[12] = 2; ztex[16] = 2; ztex[20] = 2;
+    ztex[36] = 0xe0; ztex[37] = 0x07;
+    for (int i = 39; i < int(ztex.size()); i += 2) ztex[i] = 0xf8;
+    check(Texture::decode_ztex(ztex).sample_repeat(0.25, 0.25).color == Rgb{255, 0, 0},
+        "ZTEX skips the smaller mip before decoding the selected mip");
+    check(Texture::decode_ztex(std::span(ztex).first(45)).empty(), "ZTEX rejects truncated mip data");
+    ztex[4] = 1;
+    check(Texture::decode_ztex(ztex).empty(), "ZTEX rejects an unsupported header version");
+
+    Preview textured({0, 0, 10});
+    const MapVertex a{{-8, 5, 8}, {0, 0.25}}, b{{8, 5, 8}, {1, 0.25}}, c{{-8, 5, -8}, {0, 0.25}};
+    textured.add_surface(a, c, b, blue, &texture, false);
+    check(textured.pixel(77, 50).r > 240 && textured.pixel(179, 50).g > 240 &&
+        textured.coverage() == textured.textured_coverage(), "corner UVs interpolate with reversed winding");
+    const auto before_cutout = textured.pixel(77, 50);
+    auto transparent = [](MapVertex v) {
+        v.position.y += 1;
+        v.uv = {0.125, 0.125};
+        return v;
+    };
+    textured.add_surface(transparent(a), transparent(b), transparent(c), blue, &cutout, true);
+    check(textured.pixel(77, 50) == before_cutout, "cutout does not write color or depth");
+    auto invalid_uv = transparent(a);
+    invalid_uv.uv.x = std::numeric_limits<double>::quiet_NaN();
+    textured.add_surface(invalid_uv, transparent(b), transparent(c), blue, &texture, false);
+    check(textured.pixel(77, 50).b > 230 && !textured.textured_coverage(), "invalid UV uses fallback and updates coverage");
 
     const auto standard = hud_layout(1920, 1080), wide = hud_layout(3440, 1080);
     check(standard.half == wide.half && standard.center.y == wide.center.y &&

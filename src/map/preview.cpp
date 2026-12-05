@@ -18,6 +18,17 @@ bool finite(Vec3 p) {
     return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
 }
 
+double slope_shade(Vec3 a, Vec3 b, Vec3 c) {
+    const double ux = double(b.x) - a.x, uy = double(b.y) - a.y, uz = double(b.z) - a.z;
+    const double vx = double(c.x) - a.x, vy = double(c.y) - a.y, vz = double(c.z) - a.z;
+    const double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const double length = std::hypot(nx, ny, nz);
+    if (length == 0) return 1;
+    // Fixed light from the upper left on the map, independent of game time and winding.
+    const double light = (-0.45 * nx + 0.79 * ny + 0.42 * nz) * (ny < 0 ? -1 : 1) / length;
+    return 0.64 + 0.46 * std::clamp(light, 0.0, 1.0);
+}
+
 } // namespace
 
 bool Region::overlaps(double min_x, double min_z, double max_x, double max_z) const {
@@ -30,7 +41,7 @@ Point Region::project(Vec3 point, int size) const {
 }
 
 Preview::Preview(Region region)
-    : region_(region), pixels_(size * size, {25, 27, 24}), height_(size * size, empty) {
+    : region_(region), pixels_(size * size, {25, 27, 24}), height_(size * size, empty), textured_(size * size) {
     if (!std::isfinite(region.x) || !std::isfinite(region.z) ||
         !std::isfinite(region.radius) || region.radius <= 0) {
         throw std::invalid_argument("invalid map region");
@@ -38,10 +49,23 @@ Preview::Preview(Region region)
 }
 
 void Preview::add(Vec3 a, Vec3 b, Vec3 c, Rgb color) {
-    if (!finite(a) || !finite(b) || !finite(c)) return;
-    const auto pa = region_.project(a, size);
-    auto pb = region_.project(b, size);
-    auto pc = region_.project(c, size);
+    rasterize({a, {}}, {b, {}}, {c, {}}, color, nullptr, false, 1);
+}
+
+void Preview::add_surface(MapVertex a, MapVertex b, MapVertex c, Rgb fallback,
+    const Texture* texture, bool cutout) {
+    if (!finite(a.position) || !finite(b.position) || !finite(c.position)) return;
+    const auto finite_uv = [](Point p) { return std::isfinite(p.x) && std::isfinite(p.y); };
+    if (texture && (texture->empty() || !finite_uv(a.uv) || !finite_uv(b.uv) || !finite_uv(c.uv))) texture = nullptr;
+    rasterize(a, b, c, fallback, texture, cutout, slope_shade(a.position, b.position, c.position));
+}
+
+void Preview::rasterize(MapVertex a, MapVertex b, MapVertex c, Rgb color,
+    const Texture* texture, bool cutout, double shade) {
+    if (!finite(a.position) || !finite(b.position) || !finite(c.position)) return;
+    const auto pa = region_.project(a.position, size);
+    auto pb = region_.project(b.position, size);
+    auto pc = region_.project(c.position, size);
     auto area = edge(pa, pb, pc);
     if (!std::isfinite(area) || std::abs(area) < 1e-9) return;
     if (area < 0) {
@@ -55,17 +79,35 @@ void Preview::add(Vec3 a, Vec3 b, Vec3 c, Rgb color) {
     const double right = std::min(double(size - 1), std::floor(std::max({pa.x, pb.x, pc.x})));
     const double bottom = std::min(double(size - 1), std::floor(std::max({pa.y, pb.y, pc.y})));
     if (left > right || top > bottom) return;
+    const auto shaded = [shade](Rgb rgb) {
+        const auto channel = [shade](std::uint8_t c) { return std::uint8_t(std::min(255.0, c * shade + 0.5)); };
+        return Rgb{channel(rgb.r), channel(rgb.g), channel(rgb.b)};
+    };
+    const double inverse_area = 1 / area;
+    const auto fallback = shaded(color);
     for (int y = static_cast<int>(top); y <= bottom; ++y) {
         for (int x = static_cast<int>(left); x <= right; ++x) {
             const Point p{x + 0.5, y + 0.5};
             const double wa = edge(pb, pc, p), wb = edge(pc, pa, p), wc = edge(pa, pb, p);
             if (wa < 0 || wb < 0 || wc < 0) continue;
-            const double h = (wa * a.y + wb * b.y + wc * c.y) / area;
+            const double h = (wa * a.position.y + wb * b.position.y + wc * c.position.y) * inverse_area;
             const auto idx = y * size + x;
             if (h <= height_[idx]) continue;
+            auto pixel = fallback;
+            if (texture) {
+                const double u = (wa * a.uv.x + wb * b.uv.x + wc * c.uv.x) * inverse_area;
+                const double v = (wa * a.uv.y + wb * b.uv.y + wc * c.uv.y) * inverse_area;
+                const auto texel = texture->sample_repeat(u, v);
+                if (cutout && texel.alpha < 128) continue;
+                pixel = shaded(texel.color);
+                if (!textured_[idx]) ++textured_coverage_;
+            } else if (textured_[idx]) {
+                --textured_coverage_;
+            }
+            textured_[idx] = texture != nullptr;
             if (height_[idx] == empty) ++coverage_;
             height_[idx] = h;
-            pixels_[idx] = color;
+            pixels_[idx] = pixel;
         }
     }
 }

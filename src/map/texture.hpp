@@ -1,0 +1,34 @@
+#pragma once
+
+#include <cstdint>
+#include <span>
+#include <vector>
+
+namespace minimap {
+
+struct Rgb {
+    std::uint8_t r, g, b;
+    bool operator==(const Rgb&) const = default;
+};
+
+struct Texel { Rgb color; std::uint8_t alpha; };
+
+enum class TextureFormat {
+    bgra8, rgba8, abgr8, argb8, bgr8, rgb8, argb4444, argb1555, rgb565, pal8, dxt1, dxt3, dxt5
+};
+
+class Texture {
+public:
+    static constexpr int max_side = 128;
+    static Texture decode(TextureFormat format, int width, int height, int pitch,
+        std::span<const std::uint8_t> data, std::span<const std::uint8_t> palette = {});
+    static Texture decode_ztex(std::span<const std::uint8_t> data);
+    bool empty() const { return pixels_.empty(); }
+    Texel sample_repeat(double u, double v) const;
+
+private:
+    int width_{}, height_{};
+    std::vector<Texel> pixels_;
+};
+
+} // namespace minimap

@@ -2,7 +2,7 @@
 
 Native Union plugin for Gothic II: Night of the Raven 2.6 (fix), MSVC Win32. The project is developing a minimap based on the loaded world's geometry, without using inventory maps or hand-authored world coordinates.
 
-**Current scope:** An experimental circular HUD and diagnostic map generated from the loaded BSP. See the [implementation plan](docs/plan.md), [engine research](docs/research.md), and [verification record](docs/verification.md).
+**Current scope:** An experimental circular HUD with a textured, orthographic view of the loaded world's static BSP. See the [implementation plan](docs/plan.md), [engine research](docs/research.md), and [verification record](docs/verification.md).
 
 ## Build and deploy
 
@@ -25,4 +25,4 @@ The build output is `build/g2a-x86/Release/GothicMinimap.dll`. Confirm the engin
 
 Start a new game or load a save. The first valid gameplay frame in each load starts a local capture. Check `System/GothicMinimap.log` for the ZEN name, player position and direction, and scan statistics. Check `System/GothicMinimap/bsp-*.bmp` for a 256 x 256 preview covering an 80 m square around the initial position. Image right is +X and image top is +Z (a coordinate convention, not a claim about geographic north). The gold arrow shows the player's initial heading. No paper map or INI change is needed.
 
-The preview shows the highest static BSP surface in each pixel, colored by material group. Roofs and terrain can hide the interior; separate placed VOBs and vertical faces are not captured as a floor plan. The BMP is written once per load. The HUD scrolls under the live heading arrow and refreshes its local capture as you move. Pass `-NoGothicMinimapHud` to hide the HUD while keeping diagnostics.
+The preview shows the highest static BSP surface in each pixel, using its original compiled texture and fixed slope shading. Missing or unsupported textures use a fallback color. Roofs and terrain can hide the interior, and separately placed VOBs are not rendered. The BMP is written once per load. The HUD scrolls under the live heading arrow and refreshes its local capture as you move. Pass `-GothicMinimapFlat` to compare against the original material-group colors, or `-NoGothicMinimapHud` to hide the HUD while keeping diagnostics.

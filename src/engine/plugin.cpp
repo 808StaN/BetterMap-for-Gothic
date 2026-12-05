@@ -23,6 +23,7 @@ void __fastcall on_init(oCGame* self, void*) {
     game_init(self);
     log_line("v" GOTHIC_MINIMAP_VERSION " active: G2A oCGame::Init returned");
     hud_enabled = !zoptions || !zoptions->Parm(zSTRING("NoGothicMinimapHud"));
+    set_flat_minimap(zoptions && zoptions->Parm(zSTRING("GothicMinimapFlat")));
     if (!hud_enabled) log_line("HUD disabled on the command line; BSP diagnostics remain active");
 }
 

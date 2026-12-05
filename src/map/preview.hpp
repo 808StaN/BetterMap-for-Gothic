@@ -1,5 +1,7 @@
 #pragma once
 
+#include "map/texture.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -8,10 +10,7 @@ namespace minimap {
 
 struct Vec3 { float x, y, z; };
 struct Point { double x, y; };
-struct Rgb {
-    std::uint8_t r, g, b;
-    bool operator==(const Rgb&) const = default;
-};
+struct MapVertex { Vec3 position; Point uv; };
 
 // ZenGin uses Y as elevation. This diagnostic orientation is +Z up, +X right.
 struct Region {
@@ -25,16 +24,22 @@ public:
     static constexpr int size = 256;
     explicit Preview(Region region);
     void add(Vec3 a, Vec3 b, Vec3 c, Rgb color);
+    void add_surface(MapVertex a, MapVertex b, MapVertex c, Rgb fallback,
+        const Texture* texture, bool cutout);
     void mark_origin(Vec3 forward);
     std::vector<std::uint8_t> bmp() const;
     std::size_t coverage() const { return coverage_; }
+    std::size_t textured_coverage() const { return textured_coverage_; }
     Rgb pixel(int x, int y) const { return pixels_[y * size + x]; }
 
 private:
+    void rasterize(MapVertex a, MapVertex b, MapVertex c, Rgb color,
+        const Texture* texture, bool cutout, double shade);
     Region region_;
     std::vector<Rgb> pixels_;
     std::vector<double> height_;
-    std::size_t coverage_{};
+    std::vector<std::uint8_t> textured_;
+    std::size_t coverage_{}, textured_coverage_{};
 };
 
 } // namespace minimap

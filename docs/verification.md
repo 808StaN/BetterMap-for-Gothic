@@ -26,6 +26,13 @@ All three BMPs decoded at 256 x 256 and had distinct SHA-256 hashes. The game re
 - The prototype uploads RGB565 for the opaque map and ARGB4444 for the bezel and arrow. The stock `DrawPolySimple` scratch capacity is enforced at compile time. The corrected fan has 38 vertices instead of the earlier 66 that exceeded the 42-vertex limit.
 - Layout, UV, heading math and masks are covered by engine-independent tests. Pause and inventory visibility, heading during live turns and a portal round trip with the HUD still require in-game verification for this milestone.
 
+## Textured HUD (v0.4.0)
+
+- The first implementation failed to read resident renderer textures. An intermediate `zFILE_VDFS::Open` implementation resolved a compiled texture against `TEXTURES\DESKTOP` and blocked loading with a modal VFILE error. The replacement uses the mounted `Vdfs32g.dll` file API without an engine directory change or a renderer texture lock. The CPU decoder follows the [ZTEX format reference](https://zk.gothickit.dev/engine/formats/texture/). Missing and unsupported assets fall back to color.
+- Original renderer, Union 1.0m: started a new game, loaded `test_jarkendar` in Khorinis and entered Jharkendar in the same process, without the VFILE popup. The HUD displayed textures in both worlds and was absent when paused. SHA-256 hashes of all ten files in the sandbox's `test_jarkendar` slot matched the pre-test hashes.
+- Diagnostic captures read 34/34 textures at the new-game start, 43/43 in Khorinis at the portal, and 102/116 at the Jharkendar arrival. Every covered pixel in those three captures had a texture. Peak measured scan times were 1.16, 1.52 and 3.34 ms respectively (soft 1 ms frame budget). These are local observations, not a sustained performance benchmark.
+- Engine-independent tests cover UV interpolation and repeat, RGB565 pitch, DXT1/3/5 decoding, alpha cutout, ZTEX mip order and rejection of malformed input. Tilt, outdoor readability comparison, full HUD portal round trip and GD3D11 remain unverified.
+
 ## Implementation limits and next checks
 
 - `LoadGame`, `LoadSavegame` and `ChangeLevel` clear in-progress work before calling the engine. A nesting counter prevents capture during those calls. Post-render sampling additionally requires a player whose home world matches the session world and a nonempty leaf array. No worker reads engine memory or retains engine objects through loads.

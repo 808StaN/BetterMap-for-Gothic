@@ -4,6 +4,7 @@
 #include "core/log.hpp"
 #include "engine/bsp_capture.hpp"
 #include "engine/hud.hpp"
+#include "engine/world_texture.hpp"
 #include "map/hud_layout.hpp"
 #include "map/preview.hpp"
 
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <optional>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -25,6 +27,8 @@ using Clock = std::chrono::steady_clock;
 constexpr double capture_radius = 4000; // 80 m across in the usual ZenGin centimeter scale.
 constexpr unsigned reference_limit = 250000;
 constexpr std::size_t polygon_limit = 20000;
+constexpr std::size_t texture_limit = 256;
+bool flat_map{};
 
 Vec3 copy_vector(const zVEC3& v) { return {v[0], v[1], v[2]}; }
 
@@ -67,24 +71,60 @@ struct Capture {
     minimap::Preview preview;
     Vec3 forward;
     std::unordered_set<std::uintptr_t> seen; // IDs only; never dereferenced or kept through a load.
+    std::unordered_map<std::uintptr_t, minimap::Texture> textures;
     int leaf_index = 0, poly_index = 0;
-    unsigned work = 0, faces = 0, frames = 0;
+    unsigned work = 0, faces = 0, frames = 0, decoded = 0;
     double peak_ms = 0;
 
     Capture(Vec3 origin, Vec3 direction)
         : region{origin.x, origin.z, capture_radius}, preview(region), forward(direction) {}
 
+    const minimap::Texture* texture_for(zCTexture* source) {
+        if (!source) return nullptr;
+        const auto key = reinterpret_cast<std::uintptr_t>(source);
+        auto entry = textures.find(key);
+        if (entry == textures.end()) {
+            if (textures.size() >= texture_limit) return nullptr;
+            entry = textures.emplace(key, read_world_texture(*source)).first;
+            if (!entry->second.empty()) ++decoded;
+        }
+        return entry->second.empty() ? nullptr : &entry->second;
+    }
+
     void add(const zCPolygon& poly) {
         if (poly.flags.portalPoly || poly.flags.ghostOccluder || !poly.vertex ||
             poly.polyNumVert < 3 || poly.polyNumVert > zMAX_POLY_VERTS) return;
-        std::array<Vec3, zMAX_POLY_VERTS> points;
+        if (!seen.insert(reinterpret_cast<std::uintptr_t>(&poly)).second) return;
+        std::array<minimap::MapVertex, zMAX_POLY_VERTS> points;
+        bool have_uv = poly.feature != nullptr;
+        double min_x{}, min_z{}, max_x{}, max_z{};
         for (int i = 0; i < poly.polyNumVert; ++i) {
             if (!poly.vertex[i]) return;
-            points[i] = copy_vector(poly.vertex[i]->position);
+            const auto p = copy_vector(poly.vertex[i]->position);
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return;
+            if (i == 0) { min_x = max_x = p.x; min_z = max_z = p.z; }
+            else {
+                if (p.x < min_x) min_x = p.x;
+                if (p.x > max_x) max_x = p.x;
+                if (p.z < min_z) min_z = p.z;
+                if (p.z > max_z) max_z = p.z;
+            }
+            const auto* feature = have_uv ? poly.feature[i] : nullptr;
+            if (!feature || !std::isfinite(feature->texu) || !std::isfinite(feature->texv)) have_uv = false;
+            points[i] = {p, have_uv ? minimap::Point{feature->texu, feature->texv} : minimap::Point{}};
         }
-        if (!seen.insert(reinterpret_cast<std::uintptr_t>(&poly)).second) return;
-        const auto color = palette(poly.material);
-        for (int i = 1; i + 1 < poly.polyNumVert; ++i) preview.add(points[0], points[i], points[i + 1], color);
+        if (!region.overlaps(min_x, min_z, max_x, max_z)) return;
+
+        const auto* material = poly.material;
+        auto color = palette(material);
+        auto* source = material ? material->texture : nullptr;
+        const auto* texture = !flat_map && have_uv ? texture_for(source) : nullptr;
+        if (!flat_map && material && !source) color = {material->color.r, material->color.g, material->color.b};
+        const bool cutout = texture && source->hasAlpha && material->matGroup != zMAT_GROUP_WATER;
+        for (int i = 1; i + 1 < poly.polyNumVert; ++i) {
+            if (flat_map) preview.add(points[0].position, points[i].position, points[i + 1].position, color);
+            else preview.add_surface(points[0], points[i], points[i + 1], color, texture, cutout);
+        }
         ++faces;
     }
 
@@ -171,9 +211,10 @@ void update(oCGame& game) {
             saved = write_preview(diagnostic, capture_number);
         }
         std::snprintf(message, sizeof(message),
-            "BSP capture #%u %s: %u faces, %zu/%d pixels, %u scan frames, peak scan %.2f ms%s",
+            "BSP capture #%u %s: %u faces, %zu/%d pixels (%zu textured, %u/%zu textures read), %u scan frames, peak scan %.2f ms%s",
             capture_number, saved ? "BMP written" : coverage ? "could not write BMP" : "empty",
             capture->faces, coverage, minimap::Preview::size * minimap::Preview::size,
+            capture->preview.textured_coverage(), capture->decoded, capture->textures.size(),
             capture->frames, capture->peak_ms, capture->leaf_index < tree.numLeafs ? " (budget truncated)" : "");
         log_line(message);
     }
@@ -191,6 +232,7 @@ void begin_minimap_load() noexcept {
 void end_minimap_load() noexcept { --load_depth; }
 bool minimap_is_loading() noexcept { return load_depth != 0; }
 void reset_minimap_capture() noexcept { invalidate(); }
+void set_flat_minimap(bool flat) noexcept { flat_map = flat; }
 
 void capture_minimap_frame(oCGame& game) noexcept {
     if (load_depth != 0) return;
