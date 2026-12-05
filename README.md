@@ -2,7 +2,7 @@
 
 Native Union plugin for Gothic II: Night of the Raven 2.6 (fix), MSVC Win32. The project is developing a minimap based on the loaded world's geometry, without using inventory maps or hand-authored world coordinates.
 
-**Current scope:** bootstrap DLL, G2A ABI guard, and startup logging. There is no HUD yet. See the [implementation plan](docs/plan.md) and [engine research](docs/research.md).
+**Current scope:** Union bootstrap and a diagnostic map generated from the loaded BSP. There is no minimap HUD yet. See the [implementation plan](docs/plan.md), [engine research](docs/research.md), and [verification record](docs/verification.md).
 
 ## Build and deploy
 
@@ -21,4 +21,8 @@ If discovery cannot pick one Union installation, pass `-GamePath` (the game root
 
 The build output is `build/g2a-x86/Release/GothicMinimap.dll`. Confirm the engine callback via a fresh `active: G2A oCGame::Init returned` entry in `System/GothicMinimap.log`. To uninstall, close Gothic and remove only the project's DLL and any project logs or map previews. No GD3D11 or mod support is claimed until tested separately.
 
-The bootstrap was loaded and `oCGame::Init` logged in a local test copy with the official NoTR Primary Patch, Union 1.0m, and the original renderer. This is a startup smoke test, not a compatibility guarantee.
+## Geometry proof
+
+Start a new game or load a save. The first valid gameplay frame in each load starts a local capture. Check `System/GothicMinimap.log` for the ZEN name, player position and direction, and scan statistics. Check `System/GothicMinimap/bsp-*.bmp` for a 256 x 256 preview covering an 80 m square around the initial position. Image right is +X and image top is +Z (a coordinate convention, not a claim about geographic north). The gold arrow shows the player's initial heading. No paper map or INI change is needed.
+
+The preview shows the highest static BSP surface in each pixel, colored by material group. Roofs and terrain can hide the interior; separate placed VOBs and vertical faces are not captured as a floor plan. Moving does not refresh the preview. It is an output file, not a persistent map cache, and can be deleted after inspection.

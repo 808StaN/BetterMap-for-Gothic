@@ -11,6 +11,9 @@ if (-not (Test-Path -LiteralPath $notices -PathType Leaf)) {
 $files = [ordered]@{
     "System/Autorun/$PluginName" = $PluginPath
     'README.md' = Join-Path $RepoRoot 'README.md'
+    'docs/plan.md' = Join-Path $RepoRoot 'docs\plan.md'
+    'docs/research.md' = Join-Path $RepoRoot 'docs\research.md'
+    'docs/verification.md' = Join-Path $RepoRoot 'docs\verification.md'
     ([IO.Path]::GetFileName($notices)) = $notices
     'licenses/union_api-LICENSE' = Join-Path $BuildRoot '_deps\union_api-src\LICENSE'
     'licenses/gothic_api-LICENSE' = Join-Path $BuildRoot '_deps\gothic_api-src\LICENSE'
