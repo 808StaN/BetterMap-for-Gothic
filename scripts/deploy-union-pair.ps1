@@ -3,8 +3,9 @@ param(
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$GamePath,
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$VdfsTool,
     [switch]$Plugins,
+    [switch]$UnionHud,
     [ValidateSet('GothicMinimap.vdf', 'GothicMinimap-Diagnostic.vdf', 'GothicMinimap-UnionLoop.vdf',
-        'GothicMinimap-UnionBsp.vdf', 'GothicMinimap-UnionBmp.vdf', 'GothicMinimap-UnionPair.vdf')]
+        'GothicMinimap-UnionBsp.vdf', 'GothicMinimap-UnionBmp.vdf', 'GothicMinimap-UnionPair.vdf', 'GothicMinimap-UnionHud.vdf')]
     [string]$PreviousVdf,
     [ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$PreviousSha256
 )
@@ -64,7 +65,8 @@ $data = Join-Path $root 'Data'
 $pluginsDir = Join-Path $data 'Plugins'
 $autorun = Join-Path $root 'System\Autorun'
 $destination = if ($Plugins) { $pluginsDir } else { $data }
-$name = 'GothicMinimap-UnionPair.vdf'
+$variant = if ($UnionHud) { 'UnionHud' } else { 'UnionPair' }
+$name = "GothicMinimap-$variant.vdf"
 $target = Join-Path $destination $name
 $artifact = Join-Path $RepoRoot "dist\$name"
 $gamePrefix = $root.TrimEnd('\') + '\'
@@ -77,16 +79,18 @@ foreach ($path in @($BuildRoot, $artifact)) {
 
 $previous = Get-VerifiedPrevious
 Assert-GameStopped
-if (-not $PSCmdlet.ShouldProcess($target, 'Build and test, package, and deploy UnionPair')) { return }
+if (-not $PSCmdlet.ShouldProcess($target, "Build and test, package, and deploy $variant")) { return }
 
 $package = Join-Path $PSScriptRoot 'package-vdf.ps1'
-if (-not (Get-Command -Name $package).Parameters.ContainsKey('UnionPair')) {
-    throw 'This checkout of package-vdf.ps1 does not support -UnionPair.'
+if (-not (Get-Command -Name $package).Parameters.ContainsKey($variant)) {
+    throw "This checkout of package-vdf.ps1 does not support -$variant."
 }
 $tool = Get-Item -LiteralPath $VdfsTool
 if ($tool -isnot [IO.FileInfo]) { throw "Expected a VDFS tool file: '$VdfsTool'." }
 & "$PSScriptRoot\build.ps1"
-& $package -UnionPair -VdfsTool $tool.FullName
+$packageArgs = @{ VdfsTool = $tool.FullName }
+$packageArgs[$variant] = $true
+& $package @packageArgs
 
 Assert-PlainPath $artifact
 Assert-PlainPath $BuildRoot

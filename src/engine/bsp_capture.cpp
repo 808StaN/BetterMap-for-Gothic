@@ -12,6 +12,9 @@
 #define GOTHIC_MINIMAP_CAPTURE_TEXTURES
 #endif
 #include "map/preview.hpp"
+#ifdef GOTHIC_MINIMAP_UNION_HUD
+#include "engine/union_hud_probe.hpp"
+#endif
 
 #include <array>
 #include <chrono>
@@ -265,6 +268,9 @@ void capture_union_bmp_once() noexcept {
 
     attempted = true;
     const auto direction = copy_vector(player->GetAtVectorWorld());
+#ifdef GOTHIC_MINIMAP_UNION_HUD
+    std::optional<minimap::Preview> hud_preview;
+#endif
     const auto run = [&](bool flat, const wchar_t* prefix) {
         // All engine reads finish in this callback, even when the time budget truncates the scan.
         Capture capture(origin, direction, flat);
@@ -287,6 +293,9 @@ void capture_union_bmp_once() noexcept {
             std::snprintf(message, sizeof(message), "union-bmp: %zu textured pixels; %u/%zu textures decoded (limit %zu)",
                 capture.preview.textured_coverage(), capture.decoded, capture.textures.size(), texture_limit);
             log_line(message);
+#ifdef GOTHIC_MINIMAP_UNION_HUD
+            if (coverage) hud_preview.emplace(std::move(capture.preview));
+#endif
         }
 #endif
     };
@@ -303,6 +312,9 @@ void capture_union_bmp_once() noexcept {
     } catch (...) {
         log_line("union-bmp: C++ error while building textured preview");
     }
+#endif
+#ifdef GOTHIC_MINIMAP_UNION_HUD
+    if (hud_preview) show_union_hud_probe(*hud_preview);
 #endif
 }
 #else

@@ -2,6 +2,9 @@
 #include <ZenGin/zGothicAPI.h>
 
 #include "core/log.hpp"
+#ifdef GOTHIC_MINIMAP_UNION_HUD
+#include "engine/union_hud_probe.hpp"
+#endif
 
 #ifdef GOTHIC_MINIMAP_UNION_BMP
 #include "engine/bsp_capture.hpp"
@@ -104,12 +107,21 @@ const bool can_register = recognized_engine && uses_preferred_base();
 const bool can_register = recognized_engine;
 #endif
 auto* const application = can_register ? UnionCore::CApplication::CreateRefApplication(
+#ifdef GOTHIC_MINIMAP_UNION_HUD
+    nullptr, nullptr, &Gothic_II_Addon::remove_union_hud_probe,
+    nullptr, &on_game_loop, nullptr, nullptr,
+    nullptr, nullptr,
+    &Gothic_II_Addon::remove_union_hud_probe, nullptr,
+    &Gothic_II_Addon::remove_union_hud_probe, nullptr,
+    &Gothic_II_Addon::remove_union_hud_probe, nullptr,
+#else
     nullptr, nullptr, nullptr,
     nullptr, &on_game_loop, nullptr, nullptr,
     nullptr, nullptr,
     nullptr, nullptr,
     nullptr, nullptr,
     nullptr, nullptr,
+#endif
     nullptr, nullptr,
     nullptr, nullptr, nullptr, nullptr) : nullptr;
 
