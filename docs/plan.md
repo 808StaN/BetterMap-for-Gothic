@@ -1,7 +1,7 @@
 # Technical implementation plan
 
 1. Done: pinned Win32 build, safe deployment, and startup smoke test on Union 1.0m.
-2. Diagnostic BSP extraction, X/Z projection, height buffer and player marker are implemented and tested with synthetic geometry and a real world. Finish different-ZEN transition testing before building the HUD.
+2. Done: diagnostic BSP extraction, X/Z projection, height buffer, and player heading marker. Verified same-world reload and a round trip between Khorinis and Jharkendar on Union 1.0m.
 3. Prototype a 2D engine HUD that consumes CPU map tiles, independently of map generation. Verify dynamic texture upload, alpha masking, clipping, view lifetime, round aspect ratio, hide conditions and input on the original renderer and GD3D11 before committing to a render path.
 4. Grow the local proof into cached outdoor tiles with an index and bounded CPU/texture memory. Budget extraction over frames, copy plain vertices/material classifications, and use workers only for owned data. Key persistent tiles by installation and mod namespace, effective loaded geometry fingerprint, generator/settings version, and tile coordinates. Test invalidation and corrupt/missing cache data. Do not reuse the world filename alone as a cache key.
 5. Add floor-aware local maps: sector/portal hints, slope classification, local floor and ceiling samples, and connectivity from the player's floor. Test slopes, overlapping corridors, custom worlds without portals and explicit fallback behavior.
