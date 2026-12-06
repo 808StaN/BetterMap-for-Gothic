@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace minimap {
@@ -31,6 +32,8 @@ public:
     std::size_t coverage() const { return coverage_; }
     std::size_t textured_coverage() const { return textured_coverage_; }
     Rgb pixel(int x, int y) const { return pixels_[y * size + x]; }
+    // A completed HUD tile only needs colors; rasterization data stays in Preview.
+    std::vector<Rgb> take_pixels() && noexcept { return std::move(pixels_); }
 
 private:
     void rasterize(MapVertex a, MapVertex b, MapVertex c, Rgb color,

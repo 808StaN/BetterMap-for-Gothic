@@ -328,6 +328,7 @@ void reset_tile_capture() noexcept {
 
 void __cdecl begin_union_hud_load() noexcept {
     if (union_load_depth++ == 0) {
+        update_union_hud_zoom_input(false);
         reset_tile_capture();
         log_line("union-hud: world load started");
     }
@@ -338,10 +339,12 @@ void __cdecl end_union_hud_load() noexcept {
 }
 
 void update_union_hud_probe() noexcept {
-    if (union_load_depth || !ogame || !player || ogame->inLoadSaveGame || ogame->inLevelChange ||
-        ogame->load_screen || !screen || !zrenderer) return;
-    const auto* world = ogame->GetGameWorld();
-    if (!world || player->GetHomeWorld() != world) return;
+    const bool can_update = !union_load_depth && ogame && player && !ogame->inLoadSaveGame &&
+        !ogame->inLevelChange && !ogame->load_screen && screen && zrenderer;
+    const auto* world = can_update ? ogame->GetGameWorld() : nullptr;
+    const bool in_world = world && player->GetHomeWorld() == world;
+    update_union_hud_zoom_input(in_world);
+    if (!in_world) return;
     if (!refresh_union_hud_presentation() || ogame->IsOnPause()) return;
     const auto& tree = world->bspTree;
     if (!tree.leafList || tree.numLeafs <= 0) return;
@@ -360,25 +363,23 @@ void update_union_hud_probe() noexcept {
 
     const auto capture_start = Clock::now();
     const auto center = minimap::hud_tile_at(origin.x, origin.z);
-    trim_union_hud_tiles(center);
     try {
-        if (tile_job && (std::abs(job_key.x - center.x) > 2 || std::abs(job_key.z - center.z) > 2)) tile_job.reset();
+        const double radius = union_hud_capture_radius();
+        const double reach = (std::min)(radius + minimap::hud_tile_side,
+            double(minimap::hud_tile_cache_radius * minimap::hud_tile_side));
+        trim_union_hud_tiles(center, reach);
+        const auto [first, last] = minimap::hud_tile_bounds(origin, reach);
+        if (tile_job && (job_key.x < first.x || job_key.x > last.x ||
+                job_key.z < first.z || job_key.z > last.z)) tile_job.reset();
         const auto deadline = Clock::now() + std::chrono::milliseconds(2);
         if (!tile_job) {
-            constexpr auto radius = minimap::union_hud_radius_world;
-            constexpr auto reach = radius + minimap::hud_tile_side;
-            const auto first = minimap::hud_tile_at(origin.x - reach, origin.z - reach);
-            const auto last = minimap::hud_tile_at(origin.x + reach, origin.z + reach);
             std::optional<minimap::TileKey> best;
             double best_score{};
             for (int z = first.z; z <= last.z; ++z) {
                 for (int x = first.x; x <= last.x; ++x) {
                     const minimap::TileKey key{x, z};
                     if (has_union_hud_tile(key)) continue;
-                    const auto region = minimap::hud_tile_region(key);
-                    const auto dx = std::abs(region.x - origin.x), dz = std::abs(region.z - origin.z);
-                    const bool visible = dx <= radius + region.radius && dz <= radius + region.radius;
-                    const double score = dx * dx + dz * dz + (visible ? 0 : 1e9);
+                    const double score = minimap::hud_distance_to_tile(origin, key);
                     if (!best || score < best_score) { best = key; best_score = score; }
                 }
             }

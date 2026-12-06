@@ -18,17 +18,22 @@
 #include <optional>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace Gothic_II_Addon {
 namespace {
 zCView* view{};
 zCView* bezel{};
 zCView* parent{};
+zCView* zoom_notice{};
+ULONGLONG zoom_notice_until{};
+int zoom_notice_percent{};
 zCTexture* front_texture{};
 zCTexture* spare_texture{};
 zCRenderer* texture_renderer{};
 bool reuse_texture{};
-std::map<minimap::TileKey, std::shared_ptr<const minimap::Preview>> tiles;
+using TerrainPixels = std::vector<minimap::Rgb>;
+std::map<minimap::TileKey, std::shared_ptr<const TerrainPixels>> tiles;
 minimap::Vec3 last_position{};
 minimap::Point last_heading{};
 bool tiles_changed{};
@@ -45,6 +50,16 @@ bool show_during_dialogue{};
 bool hud_visible = true;
 bool hud_on_left{};
 int hud_size_percent = 100;
+double requested_zoom = minimap::hud_default_zoom_percent;
+double terrain_zoom = minimap::hud_default_zoom_percent;
+bool zoom_changed_since_save{};
+ULONGLONG last_zoom_input{};
+// Keep in the same order as the choice boxes in GothicMinimapMenu.d.
+constexpr std::array zoom_keys{KEY_PGUP, KEY_PGDN, KEY_HOME, KEY_END, KEY_INSERT, KEY_DELETE, KEY_ADD, KEY_SUBTRACT, 0};
+int zoom_out_key = zoom_keys[0];
+int zoom_in_key = zoom_keys[1];
+bool zoom_out_blocked{}, zoom_in_blocked{}, zoom_input_active{};
+bool zoom_adjusting{};
 
 using Clock = std::chrono::steady_clock;
 double elapsed_ms(Clock::time_point start, Clock::time_point end) {
@@ -71,6 +86,21 @@ constexpr int screen_extent = 8192;
 constexpr int hud_margin = 272;
 constexpr int hud_height = 2304;
 constexpr minimap::HudDial minimum_dial{0.25};
+constexpr int terrain_filter_radius(int size) { return size >= 512 ? 1 : size == 256 ? 2 : 3; }
+
+constexpr double terrain_radius(double zoom, double window_scale) {
+    return minimap::hud_world_radius(zoom) * window_scale;
+}
+
+constexpr double terrain_reach(double radius, int texture_size) {
+    return radius + terrain_filter_radius(texture_size) * minimap::tile_texel_world;
+}
+
+constexpr auto max_terrain_reach = terrain_reach(
+    terrain_radius(minimap::hud_min_zoom_percent, minimum_dial.terrain_window_scale()), 128);
+// The interval can start just before a tile boundary and straddle both ends.
+constexpr int terrain_tile_span = int(2 * max_terrain_reach / minimap::hud_tile_side) + 2;
+static_assert(max_terrain_reach <= minimap::hud_tile_cache_radius * minimap::hud_tile_side);
 
 struct HudDimensions {
     int width{}, height{}, texture_size{};
@@ -100,6 +130,56 @@ int hud_x(int width) {
     // Virtual X and Y units scale with different screen dimensions.
     const int horizontal_margin = screen->anx(screen->nay(hud_margin));
     return hud_on_left ? horizontal_margin : screen_extent - horizontal_margin - width;
+}
+
+void clear_zoom_notice() noexcept {
+    auto* notice = std::exchange(zoom_notice, nullptr);
+    if (!notice || !parent || parent != screen) return;
+    parent->RemoveItem(notice);
+    delete notice;
+}
+
+void show_zoom_notice(double zoom, ULONGLONG now) noexcept {
+    if (!view || !hud_visible || parent != screen) return;
+    zoom_notice_until = now + 1500;
+    const int percent = int(std::lround(zoom));
+    if (zoom_notice && zoom_notice_percent == percent) return;
+    if (!zoom_notice) {
+        try {
+            zoom_notice = new zCView(0, 0, screen_extent, screen_extent);
+        } catch (...) {
+            return;
+        }
+        if (!zoom_notice) return;
+        zoom_notice->SetFont(zSTRING("font_old_10_white.tga"));
+        zoom_notice->SetFontColor(zCOLOR(255, 242, 207));
+        parent->InsertItem(zoom_notice);
+    }
+
+    char label[32];
+    std::snprintf(label, sizeof(label), "Zoom: %d%%", percent);
+    const zSTRING text(label);
+    auto* font = zoom_notice->GetFont();
+    if (!font) {
+        clear_zoom_notice();
+        return;
+    }
+    const int width = (std::min)(screen_extent, screen->anx(font->GetFontX(text) + 8));
+    const int map_center = hud_x(attached_dimensions.width) + attached_dimensions.width / 2;
+    const int x = std::clamp(map_center - width / 2, 0, screen_extent - width);
+    const int y = hud_margin + attached_dimensions.height + screen->any(6);
+    zoom_notice->SetSize(width, screen->any(font->GetFontY() + 4));
+    zoom_notice->SetPos(x, y);
+    zoom_notice->ClrPrintwin();
+    zoom_notice->PrintCX(0, text);
+    zoom_notice_percent = percent;
+}
+
+void save_zoom_option() noexcept {
+    if (!zoom_changed_since_save || !zoptions) return;
+    const int hundredths = int(std::lround(requested_zoom * 100));
+    zoptions->WriteInt(zSTRING("GothicMinimap"), "ZoomPercentHundredths", hundredths, 0);
+    zoom_changed_since_save = false;
 }
 
 void set_panel_visibility() {
@@ -136,23 +216,20 @@ struct TerrainRequest {
     int size;
     double radius;
     minimap::TileKey first;
-    std::shared_ptr<const minimap::Preview> visible[4][4];
+    std::shared_ptr<const TerrainPixels> visible[terrain_tile_span][terrain_tile_span];
 };
 
 TerrainRequest terrain_request(minimap::Vec3 position, minimap::Point heading,
         HudFormat mode, minimap::HudDial dial, int size) {
     // The face keeps the same world span. Only the space behind the fixed-width rim changes.
-    const double radius = minimap::union_hud_radius_world *
-        (mode == HudFormat::square ? 1.0 : dial.terrain_window_scale());
-    const int filter_radius = size >= 512 ? 1 : size == 256 ? 2 : 3;
-    const auto padding = filter_radius * minimap::tile_texel_world;
-    const auto first = minimap::hud_tile_at(position.x - radius - padding, position.z - radius - padding);
+    const double radius = terrain_radius(terrain_zoom, mode == HudFormat::square ? 1.0 : dial.terrain_window_scale());
+    const auto [first, last] = minimap::hud_tile_bounds(position, terrain_reach(radius, size));
     TerrainRequest request{position, heading, mode, dial, size, radius, first, {}};
     // Take ownership of the visible CPU tiles without making copies of their pixels.
-    for (int z = 0; z < 4; ++z) {
-        for (int x = 0; x < 4; ++x) {
-            const auto it = tiles.find({first.x + x, first.z + z});
-            if (it != tiles.end()) request.visible[z][x] = it->second;
+    for (int z = first.z; z <= last.z; ++z) {
+        for (int x = first.x; x <= last.x; ++x) {
+            const auto it = tiles.find({x, z});
+            if (it != tiles.end()) request.visible[z - first.z][x - first.x] = it->second;
         }
     }
     return request;
@@ -167,14 +244,12 @@ void write_terrain(void* buffer, int pitch, const TerrainRequest& request) {
     const double marker_half = 18 * (0.85 * Size * marker_scale) / 128.0;
     const int marker_start = int(std::floor(Size / 2.0 - marker_half));
     const int marker_end = Size - marker_start;
-    constexpr int filter_radius = Size >= 512 ? 1 : Size == 256 ? 2 : 3;
-    constexpr auto padding = filter_radius * minimap::tile_texel_world;
-    static_assert(2 * (minimap::union_hud_radius_world * minimum_dial.terrain_window_scale() + padding)
-        < 3 * minimap::hud_tile_side);
+    constexpr int filter_radius = terrain_filter_radius(Size);
     const auto fetch = [&](minimap::TileKey key, int x, int y) {
         const int tx = key.x - first.x, tz = key.z - first.z;
-        const auto* tile = tx >= 0 && tx < 4 && tz >= 0 && tz < 4 ? visible[tz][tx].get() : nullptr;
-        return tile ? tile->pixel(x, y) : minimap::Rgb{22, 23, 24};
+        const auto* tile = tx >= 0 && tx < terrain_tile_span && tz >= 0 && tz < terrain_tile_span ?
+            visible[tz][tx].get() : nullptr;
+        return tile ? (*tile)[y * minimap::Preview::size + x] : minimap::Rgb{22, 23, 24};
     };
 
     std::array<std::array<minimap::TileTap, 2 * filter_radius + 1>, Size> x_taps;
@@ -370,6 +445,7 @@ zCTexture* upload_preview(minimap::Vec3 position, minimap::Point heading, HudFor
 
 void release_panel() noexcept {
     if (terrain_worker) terrain_worker->discard();
+    clear_zoom_notice();
     auto* panel = std::exchange(view, nullptr);
     auto* overlay = std::exchange(bezel, nullptr);
     auto* root = std::exchange(parent, nullptr);
@@ -470,14 +546,23 @@ bool has_union_hud_tile(minimap::TileKey key) noexcept { return tiles.contains(k
 
 void set_union_hud_tile(minimap::TileKey key, minimap::Preview&& preview) {
     if (tiles.contains(key)) return;
-    tiles.emplace(key, std::make_shared<const minimap::Preview>(std::move(preview)));
+    tiles.emplace(key, std::make_shared<const TerrainPixels>(std::move(preview).take_pixels()));
     tiles_changed = true;
 }
 
-void trim_union_hud_tiles(minimap::TileKey center) noexcept {
+void trim_union_hud_tiles(minimap::TileKey center, double reach) noexcept {
+    const int cache_radius = (std::max)(3, int(std::ceil(reach / minimap::hud_tile_side)));
     tiles_changed |= std::erase_if(tiles, [&](const auto& entry) {
-        return std::abs(entry.first.x - center.x) > 3 || std::abs(entry.first.z - center.z) > 3;
+        return std::abs(entry.first.x - center.x) > cache_radius ||
+            std::abs(entry.first.z - center.z) > cache_radius;
     }) != 0;
+}
+
+double union_hud_capture_radius() noexcept {
+    const auto dimensions = attached_dimensions.width ? attached_dimensions : hud_dimensions();
+    const auto scale = dimensions.width ? (std::max)(1.0, dimensions.dial().terrain_window_scale()) :
+        minimum_dial.terrain_window_scale();
+    return terrain_reach(terrain_radius((std::min)(terrain_zoom, requested_zoom), scale), 128);
 }
 
 bool refresh_union_hud_presentation() noexcept {
@@ -512,6 +597,7 @@ bool refresh_union_hud_presentation() noexcept {
 
 void read_union_hud_options(bool menu_preview) {
     if (!zoptions) return;
+    if (!menu_preview) save_zoom_option();
     const zSTRING section("GothicMinimap");
     // The menu edits the temporary values; gameplay uses the committed ones.
     const int previous_read_mode = std::exchange(zoptions->m_bReadTemp, menu_preview ? 1 : 0);
@@ -520,6 +606,19 @@ void read_union_hud_options(bool menu_preview) {
     const int inventory = zoptions->ReadInt(section, "InventoryBehavior", 0);
     show_during_dialogue = zoptions->ReadInt(section, "DialogueBehavior", 0) == 1;
     const int size_index = zoptions->ReadInt(section, "MinimapSize", 2);
+    if (!menu_preview) {
+        const auto read_key = [&](const char* option, int fallback) {
+            const int index = zoptions->ReadInt(section, option, fallback);
+            return zoom_keys[index >= 0 && index < int(zoom_keys.size()) ? index : fallback];
+        };
+        zoom_out_key = read_key("ZoomOutKey", 0);
+        zoom_in_key = read_key("ZoomInKey", 1);
+        const char* zoom_option = "ZoomPercentHundredths";
+        const double saved_zoom = zoptions->EntryExists(section, zoom_option) ?
+            zoptions->ReadInt(section, zoom_option, 0) / 100.0 : 0;
+        requested_zoom = saved_zoom >= minimap::hud_min_zoom_percent && saved_zoom <= minimap::hud_max_zoom_percent ?
+            saved_zoom : minimap::legacy_hud_zoom_percent(zoptions->ReadInt(section, "ZoomLevel", 2));
+    }
     zoptions->m_bReadTemp = previous_read_mode;
 
     hud_size_percent = size_index >= 0 && size_index <= 6 ? 50 + 25 * size_index : 100;
@@ -532,6 +631,45 @@ void read_union_hud_options(bool menu_preview) {
     if (menu_preview && view && parent == screen) refresh_union_hud_presentation();
 }
 
+void update_union_hud_zoom_input(bool gameplay) noexcept {
+    const bool focused = hWndApp && GetForegroundWindow() == hWndApp;
+    const bool out = focused && zinput && zoom_out_key && zinput->KeyPressed(zoom_out_key);
+    const bool in = focused && zinput && zoom_in_key && zinput->KeyPressed(zoom_in_key);
+    const bool active = gameplay && focused && hud_enabled && !ogame->IsOnPause() &&
+        !zCMenu::GetActive() && !player->inventory2.IsOpen() &&
+        oCInformationManager::GetInformationManager().HasFinished();
+    const auto now = GetTickCount64();
+    const auto elapsed = now - std::exchange(last_zoom_input, now);
+    const bool was_active = std::exchange(zoom_input_active, active);
+    if (!active || !was_active) {
+        // A key held while returning from a menu or regaining focus needs a fresh press.
+        zoom_out_blocked = out;
+        zoom_in_blocked = in;
+        zoom_adjusting = false;
+        clear_zoom_notice();
+        save_zoom_option();
+        return;
+    }
+
+    zoom_out_blocked &= out;
+    zoom_in_blocked &= in;
+    const int direction = int(in && !zoom_in_blocked) - int(out && !zoom_out_blocked);
+    if (direction == 0) {
+        if (std::exchange(zoom_adjusting, false)) zoom_notice_until = now + 1500;
+        if (zoom_notice && now >= zoom_notice_until) clear_zoom_notice();
+        save_zoom_option();
+        return;
+    }
+
+    zoom_adjusting = true;
+    // Avoid a large zoom jump if the game stops updating briefly.
+    const double seconds = (std::min)(elapsed, ULONGLONG{100}) / 1000.0;
+    const double zoom = minimap::hud_zoom_after_hold(requested_zoom, direction, seconds);
+    zoom_changed_since_save |= zoom != requested_zoom;
+    requested_zoom = zoom;
+    show_zoom_notice(zoom, now);
+}
+
 void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double capture_ms) noexcept {
     if (tiles.empty() || !screen || !zrenderer) return;
     if (view && parent != screen) release_panel();
@@ -539,6 +677,37 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
     if (dimensions.width <= 0) return;
     const bool rebuild = !view || dimensions != attached_dimensions || texture_renderer != zrenderer;
     const auto now = GetTickCount64();
+    // Follow the latest requested zoom at the terrain refresh rate. Let in-flight
+    // frames finish so a held key cannot continually invalidate the worker.
+    if (now >= next_upload && requested_zoom != terrain_zoom) {
+        const double scale = rebuild ? (std::max)(1.0, dimensions.dial().terrain_window_scale()) :
+            format == HudFormat::square ? 1.0 : dimensions.dial().terrain_window_scale();
+        const int size = rebuild ? 128 : terrain_size;
+        const double reach = terrain_reach(terrain_radius(requested_zoom, scale), size);
+        const auto [first, last] = minimap::hud_tile_bounds(position, reach);
+        // Widen up to the nearest missing tile while the rest of the terrain loads.
+        double ready_reach = reach;
+        for (int z = first.z; z <= last.z; ++z) {
+            for (int x = first.x; x <= last.x; ++x) {
+                if (!has_union_hud_tile({x, z})) {
+                    // The filter must stop just inside the tile boundary.
+                    ready_reach = (std::min)(ready_reach, minimap::hud_distance_to_tile(position, {x, z}) - 0.01);
+                }
+            }
+        }
+        double next_zoom = terrain_zoom;
+        if (ready_reach == reach) {
+            next_zoom = requested_zoom;
+        } else if (requested_zoom < terrain_zoom && ready_reach > terrain_reach(0, size)) {
+            const double radius = ready_reach - terrain_reach(0, size);
+            next_zoom = std::clamp(minimap::hud_default_zoom_percent *
+                terrain_radius(minimap::hud_default_zoom_percent, scale) / radius, requested_zoom, terrain_zoom);
+        }
+        if (next_zoom != terrain_zoom) {
+            terrain_zoom = next_zoom;
+            tiles_changed = true;
+        }
+    }
     if (!timing.since) timing.since = now;
     timing.capture.add(capture_ms);
     const auto heading = minimap::heading_on_map(direction);
@@ -639,6 +808,8 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
 
 void __cdecl remove_union_hud_probe() noexcept {
     tiles.clear();
+    attached_dimensions = {};
+    terrain_zoom = requested_zoom;
     tiles_changed = false;
     next_upload = 0;
     upload_failed = false;
@@ -646,6 +817,7 @@ void __cdecl remove_union_hud_probe() noexcept {
 }
 
 void __cdecl shutdown_union_hud() noexcept {
+    save_zoom_option();
     delete std::exchange(terrain_worker, nullptr);
     terrain_frame = {};
     remove_union_hud_probe();
