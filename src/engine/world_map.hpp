@@ -26,6 +26,8 @@ struct WorldMapNavigation {
 WorldMapNavigation world_map_navigation() noexcept;
 const minimap::WorldMapPyramid& world_map_pyramid() noexcept;
 std::uint64_t world_map_identity() noexcept;
+inline constexpr int world_map_cache_failed = -2;
+inline constexpr int world_map_generation_failed = -3;
 void set_world_map_progress(int percent) noexcept;
 void clear_world_map_tiles() noexcept;
 bool update_world_map(oCWorld& world, minimap::Vec3 position, minimap::Vec3 heading);

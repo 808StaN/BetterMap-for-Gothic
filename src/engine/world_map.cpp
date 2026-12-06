@@ -567,7 +567,8 @@ public:
         char progress[96];
         std::snprintf(progress, sizeof(progress), "Preparing world map: %d%%  (first visit only)", bake_percent);
         const char* status = autorun_start_failed ? "Autorun cannot start from here." :
-            bake_percent == -2 ? "World map cache is unavailable." :
+            bake_percent == world_map_cache_failed ? "Could not read or write the world map cache." :
+            bake_percent == world_map_generation_failed ? "Could not generate the world map." :
             bake_percent == -1 ? "Checking world map cache..." : bake_percent < 100 ? progress :
             !have_terrain ? "Loading world map..." : pin_save_failed ? "Destination could not be saved." :
             !destination ? "Double-click the map to set a destination." : route.points.empty() ? "No route to this pin." :

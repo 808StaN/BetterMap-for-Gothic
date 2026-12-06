@@ -530,10 +530,11 @@ struct TileModels {
         return true;
     }
 
-    bool step(Capture& capture, const zCBspTree& tree, Clock::time_point deadline, bool overview = false) {
-        const auto work_limit = overview ? overview_work_limit : tile_work_limit;
-        const auto face_limit = overview ? overview_polygon_limit : tile_polygon_limit;
-        while (leaf_index < tree.numLeafs && work < work_limit && capture.faces < face_limit) {
+    bool step(Capture& capture, const zCBspTree& tree, Clock::time_point deadline, bool atlas = false) {
+        while (leaf_index < tree.numLeafs) {
+            // Atlas tiles must finish before they are cached. The deadline still
+            // slices dense tiles across frames; the HUD keeps its total limits.
+            if (!atlas && (work >= tile_work_limit || capture.faces >= tile_polygon_limit)) return true;
             if (Clock::now() >= deadline) return false;
             ++work;
             const auto& leaf = tree.leafList[leaf_index];
@@ -914,9 +915,7 @@ struct AtlasCapture {
             terrain_done = true;
             capture.faces = 0;
         }
-        if (!models.step(capture, tree, deadline, true)) return false;
-        if (models.leaf_index < tree.numLeafs) throw std::runtime_error("atlas decoration work limit");
-        return true;
+        return models.step(capture, tree, deadline, true);
     }
 };
 
@@ -970,7 +969,7 @@ struct AtlasBake {
         open_atlas_archive(identity, revision, order.size());
     }
 
-    void fail() {
+    void fail(int status) {
         state = State::failed;
         disk_busy = false;
         leaf.reset();
@@ -978,8 +977,9 @@ struct AtlasBake {
         local_capture.reset();
         parents.clear();
         discard_atlas_disk_work();
-        set_world_map_progress(-2);
-        log_line("world-map: could not prepare atlas");
+        set_world_map_progress(status);
+        log_line(status == world_map_cache_failed ? "world-map: atlas cache operation failed" :
+            "world-map: atlas generation failed");
     }
 
     void finish_disk(AtlasDiskResult result) {
@@ -1008,7 +1008,7 @@ struct AtlasBake {
                 local_capture.reset();
                 open_atlas_archive(identity, revision, order.size(), true);
             } else {
-                fail();
+                fail(world_map_cache_failed);
             }
             return;
         }
@@ -1151,10 +1151,10 @@ void prepare_atlas(oCWorld& world, Vec3 origin, Clock::time_point deadline) noex
         atlas_bake->step(world.bspTree, origin, deadline);
     } catch (const std::exception& error) {
         log_line(error.what());
-        if (atlas_bake) atlas_bake->fail();
+        if (atlas_bake) atlas_bake->fail(world_map_generation_failed);
         else {
             atlas_start_failed = true;
-            set_world_map_progress(-2);
+            set_world_map_progress(world_map_generation_failed);
         }
     }
 }
