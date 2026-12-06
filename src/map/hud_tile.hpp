@@ -14,6 +14,8 @@ inline constexpr double union_hud_radius_world = 3600;
 inline constexpr double hud_min_zoom_percent = 25;
 inline constexpr double hud_default_zoom_percent = 100;
 inline constexpr double hud_max_zoom_percent = 250;
+inline constexpr double hud_detail_zoom_percent = 175;
+inline constexpr double hud_full_detail_zoom_percent = 215;
 inline constexpr int hud_tile_cache_radius = 6;
 
 inline unsigned hud_fade_weight(std::uint64_t elapsed, std::uint64_t duration) {
@@ -83,12 +85,18 @@ inline double hud_distance_to_tile(Vec3 position, TileKey key) {
 struct TileTap { int tile, local; double weight; };
 inline constexpr double tile_texel_world = double(hud_tile_side) / Preview::size;
 
-template<int Radius>
+// Keep at least a one-texel reconstruction footprint when enlarging the map.
+inline constexpr double hud_filter_scale = 0.8;
+constexpr double hud_filter_radius(double world_step, int tile_size = Preview::size) {
+    return (std::max)(1.0, hud_filter_scale * world_step * tile_size / hud_tile_side);
+}
+
+template<int Radius, int TileSize = Preview::size>
 std::array<TileTap, 2 * Radius + 1> hud_filter_axis(double world_center, double radius = Radius) {
     // Integrate a triangular kernel over each source texel. The weights change
     // smoothly as the HUD moves, including across world tile boundaries.
-    const double center = world_center / tile_texel_world;
-    const int first = int(std::floor(center)) - Radius;
+    const double center = world_center * TileSize / hud_tile_side;
+    const int first = int(std::floor(center - radius));
     const auto integral = [radius](double offset) {
         const double tail = std::clamp(1 - std::abs(offset) / radius, 0.0, 1.0);
         const double area = 0.5 * tail * tail;
@@ -96,24 +104,28 @@ std::array<TileTap, 2 * Radius + 1> hud_filter_axis(double world_center, double 
     };
     std::array<TileTap, 2 * Radius + 1> taps{};
     double previous = integral(first - center);
+    std::size_t count{};
     for (int i = 0; i < int(taps.size()); ++i) {
         const int index = first + i;
-        const int tile = (index < 0 ? index - (Preview::size - 1) : index) / Preview::size;
         const double next = integral(index + 1 - center);
-        taps[i] = {tile, index - tile * Preview::size, next - previous};
+        if (next > previous) {
+            const int tile = (index < 0 ? index - (TileSize - 1) : index) / TileSize;
+            taps[count++] = {tile, index - tile * TileSize, next - previous};
+        }
+        if (next == 1) break;
         previous = next;
     }
     return taps;
 }
 
-template<std::size_t Count, class Fetch>
+template<int TileSize = Preview::size, std::size_t Count, class Fetch>
 Rgb hud_filter_pixel(const std::array<TileTap, Count>& xs, const std::array<TileTap, Count>& zs, Fetch fetch) {
     double r{}, g{}, b{};
     for (const auto& z : zs) {
         for (const auto& x : xs) {
             const double area = x.weight * z.weight;
             if (area == 0) continue;
-            const auto color = fetch(TileKey{x.tile, z.tile}, x.local, Preview::size - 1 - z.local);
+            const auto color = fetch(TileKey{x.tile, z.tile}, x.local, TileSize - 1 - z.local);
             r += area * color.r;
             g += area * color.g;
             b += area * color.b;
@@ -124,7 +136,7 @@ Rgb hud_filter_pixel(const std::array<TileTap, Count>& xs, const std::array<Tile
 
 // The triangular kernel is separable. Keep unrounded horizontal results for
 // the source rows in the current vertical footprint, reusing them as it moves.
-template<int Size, std::size_t Count>
+template<int Size, std::size_t Count, int TileSize = Preview::size>
 class HudRowFilter {
     using Channels = std::array<double, 3>;
     using Row = std::array<Channels, Size>;
@@ -136,7 +148,7 @@ public:
 
     template<class Fetch>
     const Row& horizontal(const std::array<std::array<TileTap, Count>, Size>& xs, TileTap z, Fetch fetch) {
-        const int source = z.tile * Preview::size + z.local;
+        const int source = z.tile * TileSize + z.local;
         const int count = static_cast<int>(Count);
         const int slot = (source % count + count) % count;
         auto& row = rows[slot];
@@ -145,8 +157,8 @@ public:
         for (int x = 0; x < Size; ++x) {
             Channels sum{};
             for (const auto& tap : xs[x]) {
-                if (tap.weight == 0) continue;
-                const auto color = fetch(TileKey{tap.tile, z.tile}, tap.local, Preview::size - 1 - z.local);
+                if (tap.weight == 0) break;
+                const auto color = fetch(TileKey{tap.tile, z.tile}, tap.local, TileSize - 1 - z.local);
                 sum[0] += tap.weight * color.r;
                 sum[1] += tap.weight * color.g;
                 sum[2] += tap.weight * color.b;
@@ -161,7 +173,8 @@ public:
             const std::array<TileTap, Count>& zs, Fetch fetch) {
         std::array<const Row*, Count> active{};
         for (std::size_t i = 0; i < Count; ++i) {
-            if (zs[i].weight != 0) active[i] = &horizontal(xs, zs[i], fetch);
+            if (zs[i].weight == 0) break;
+            active[i] = &horizontal(xs, zs[i], fetch);
         }
         return active;
     }
@@ -169,7 +182,7 @@ public:
     static Rgb pixel(const std::array<const Row*, Count>& active, const std::array<TileTap, Count>& zs, int x) {
         Channels sum{};
         for (std::size_t i = 0; i < Count; ++i) {
-            if (!active[i]) continue;
+            if (!active[i]) break;
             const auto& color = (*active[i])[x];
             sum[0] += zs[i].weight * color[0];
             sum[1] += zs[i].weight * color[1];

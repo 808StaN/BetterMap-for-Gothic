@@ -22,7 +22,7 @@ public:
     static constexpr int max_side = 128;
     static Texture decode(TextureFormat format, int width, int height, int pitch,
         std::span<const std::uint8_t> data, std::span<const std::uint8_t> palette = {});
-    static Texture decode_ztex(std::span<const std::uint8_t> data);
+    static Texture decode_ztex(std::span<const std::uint8_t> data, bool detailed = false);
     bool empty() const { return pixels_.empty(); }
     bool has_transparency() const { return has_transparency_; }
     int alpha_cutoff() const { return alpha_cutoff_; }

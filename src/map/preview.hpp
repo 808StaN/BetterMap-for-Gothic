@@ -26,7 +26,8 @@ class InteriorPlan;
 class Preview {
 public:
     static constexpr int size = 256;
-    explicit Preview(Region region, const InteriorPlan* interior = nullptr);
+    static constexpr int detail_size = 512;
+    explicit Preview(Region region, const InteriorPlan* interior = nullptr, bool detailed = false);
     static constexpr float interior_below_floor = 95;
     static constexpr float interior_above_floor = 53;
     static constexpr float prop_floor_tolerance = 45;
@@ -38,7 +39,7 @@ public:
     std::vector<std::uint8_t> bmp() const;
     std::size_t coverage() const { return coverage_; }
     std::size_t textured_coverage() const { return textured_coverage_; }
-    Rgb pixel(int x, int y) const { return pixels_[y * size + x]; }
+    Rgb pixel(int x, int y) const { return pixels_[y * side_ + x]; }
     // A completed HUD tile only needs colors; rasterization data stays in Preview.
     std::vector<Rgb> take_pixels() && noexcept { return std::move(pixels_); }
     // Coverage comes from rasterization, independent of the surface color.
@@ -48,6 +49,7 @@ private:
     void rasterize(MapVertex a, MapVertex b, MapVertex c, Rgb color,
         const Texture* texture, bool cutout, double shade, bool occlude = false, std::optional<float> prop_base = {});
     Region region_;
+    int side_;
     std::vector<Rgb> pixels_;
     std::vector<double> height_;
     std::vector<float> floor_;

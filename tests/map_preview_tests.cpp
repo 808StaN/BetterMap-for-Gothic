@@ -41,6 +41,10 @@ int main() {
     check(map.pixel(128, 120) == Rgb{241, 202, 115} && map.pixel(128, 136) != Rgb{241, 202, 115},
         "forward +Z points toward top, not bottom");
     check(map.coverage() == covered, "marker does not count as geometry");
+    Preview detailed_map({0, 0, 10}, nullptr, true);
+    detailed_map.add({-8, 10, 8}, {8, 10, 8}, {-8, 10, -8}, red);
+    check(detailed_map.pixel(300, 100) == red && detailed_map.pixel(405, 405) != red &&
+        detailed_map.overlay_pixels().size() == 512 * 512, "detailed tiles rasterize on a 512-pixel grid over the same region");
 
     const auto stacked_corridors = [](Vec3 from, Vec3 to) -> std::optional<float> {
         if (to.x < -60 || to.x > 240 || to.z < -60 || to.z > 60) return {};
@@ -154,8 +158,8 @@ int main() {
         const Vec3 origin{position, 0, -position};
         const auto center = hud_tile_at(origin.x, origin.z);
         constexpr auto widest_radius = hud_world_radius(hud_min_zoom_percent);
-        const auto [first, last] = hud_tile_bounds(origin, widest_radius * HudDial{0.25}.terrain_window_scale() +
-            3 * tile_texel_world);
+        const double radius = widest_radius * HudDial{0.25}.terrain_window_scale();
+        const auto [first, last] = hud_tile_bounds(origin, radius + hud_filter_radius(2 * radius / 128) * tile_texel_world);
         check(first.x >= center.x - hud_tile_cache_radius && last.x <= center.x + hud_tile_cache_radius &&
             first.z >= center.z - hud_tile_cache_radius && last.z <= center.z + hud_tile_cache_radius,
             "widest zoom and filter fit in the tile cache on both sides of world seams");
@@ -194,25 +198,28 @@ int main() {
     const auto after_pan = hud_filter_pixel(wide_after, wide_after, edge);
     check(before_pan.r < 100 && after_pan.r > 100 && after_pan.r - before_pan.r < 10,
         "the zoomed-out filter blends an edge smoothly as the view pans across it");
-    const auto check_row_filter = [&]<int Radius>() {
+    check(hud_filter_radius(tile_texel_world / 2) == 1 &&
+        hud_filter_radius(8 * tile_texel_world) > 6, "filter support grows with the world area of an output pixel");
+    const auto check_row_filter = [&]<int Radius, int TileSize = Preview::size>() {
         constexpr int width = 24;
+        constexpr double texel_world = double(hud_tile_side) / TileSize;
         std::array<std::array<TileTap, 2 * Radius + 1>, width> xs;
-        for (int x = 0; x < width; ++x) xs[x] = hud_filter_axis<Radius>((x - 11.6) * tile_texel_world);
+        for (int x = 0; x < width; ++x) xs[x] = hud_filter_axis<Radius, TileSize>((x - 11.6) * texel_world);
         unsigned cached_reads{}, reference_reads{};
         const auto color_at = [](TileKey tile, int x, int y) {
             return Rgb{std::uint8_t(x), std::uint8_t(y), std::uint8_t((tile.x + tile.z + 2) * 63)};
         };
-        HudRowFilter<width, 2 * Radius + 1> filter;
+        HudRowFilter<width, 2 * Radius + 1, TileSize> filter;
         bool matches = true;
         for (int y = 0; y < width; ++y) {
-            const auto zs = hud_filter_axis<Radius>((11.3 - y) * tile_texel_world);
+            const auto zs = hud_filter_axis<Radius, TileSize>((11.3 - y) * texel_world);
             const auto active = filter.prepare(xs, zs, [&](TileKey key, int x, int row) {
                 ++cached_reads;
                 return color_at(key, x, row);
             });
             for (int x = 0; x < width; ++x) {
                 const auto actual = filter.pixel(active, zs, x);
-                const auto expected = hud_filter_pixel(xs[x], zs, [&](TileKey key, int column, int row) {
+                const auto expected = hud_filter_pixel<TileSize>(xs[x], zs, [&](TileKey key, int column, int row) {
                     ++reference_reads;
                     return color_at(key, column, row);
                 });
@@ -224,6 +231,7 @@ int main() {
             "separable HUD filter preserves colors across tile seams while reusing source rows");
     };
     check_row_filter.operator()<1>();
+    check_row_filter.operator()<2, Preview::detail_size>();
     check_row_filter.operator()<2>();
     check_row_filter.operator()<3>();
     check(hud_dial_pixel(red, 64, 64, 128) == 0xfff00214u, "dial center preserves the opaque map");
@@ -341,6 +349,14 @@ int main() {
     check(Texture::decode_ztex(std::span(ztex).first(45)).empty(), "ZTEX rejects truncated mip data");
     ztex[4] = 1;
     check(Texture::decode_ztex(ztex).empty(), "ZTEX rejects an unsupported header version");
+
+    std::vector<std::uint8_t> zoom_mips(36 + (32 * 32 + 64 * 64) * 2);
+    std::copy_n("ZTEX", 4, zoom_mips.begin());
+    zoom_mips[8] = 8; zoom_mips[12] = 64; zoom_mips[16] = 64; zoom_mips[20] = 2;
+    for (std::size_t i = 36 + 32 * 32 * 2; i < zoom_mips.size(); i += 2) zoom_mips[i + 1] = 0xf8;
+    check(Texture::decode_ztex(zoom_mips).sample_repeat(0.5, 0.5).color == Rgb{} &&
+        Texture::decode_ztex(zoom_mips, true).sample_repeat(0.5, 0.5).color == Rgb{255, 0, 0},
+        "normal and detailed tiles choose the 32px and 64px material mips respectively");
 
     // Same dimensions, format and single-mip layout as a shipped palm texture.
     std::vector<std::uint8_t> palm_ztex(36 + 512 * 512, 0);

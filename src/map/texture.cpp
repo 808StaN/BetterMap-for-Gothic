@@ -179,7 +179,7 @@ Texel Texture::sample_repeat(double u, double v) const {
         blend(a.color.b, b.color.b, c.color.b, d.color.b)}, blend(a.alpha, b.alpha, c.alpha, d.alpha)};
 }
 
-Texture Texture::decode_ztex(std::span<const Byte> data) {
+Texture Texture::decode_ztex(std::span<const Byte> data, bool detailed) {
     constexpr int header = 36;
     if (data.size() < header || data[0] != 'Z' || data[1] != 'T' || data[2] != 'E' || data[3] != 'X') return {};
     const auto field = [&](int pos) {
@@ -208,10 +208,11 @@ Texture Texture::decode_ztex(std::span<const Byte> data) {
         }
         offset += 256 * 4;
     }
-    // ZTEX stores the smallest mip first. Prefer a stored mip up to 32px.
+    // ZTEX stores the smallest mip first. The detailed map uses the next larger mip.
     // If even the smallest mip is oversized, reduce it while decoding.
     int selected = 0;
-    while (selected + 1 < int(levels) && (std::max(width, height) >> selected) > 32) ++selected;
+    const unsigned preferred_side = detailed ? 64 : 32;
+    while (selected + 1 < int(levels) && (std::max(width, height) >> selected) > preferred_side) ++selected;
     std::span<const Byte> pixels;
     int selected_w = 0, selected_h = 0, selected_pitch = 0;
     for (int mip = int(levels) - 1; mip >= 0; --mip) {
