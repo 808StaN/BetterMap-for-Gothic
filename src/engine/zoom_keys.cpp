@@ -18,14 +18,13 @@ struct Binding {
     const char* scan_code_option;
     const char* label_item;
     const char* value_item;
-    const char* label;
     int default_index;
 };
 constexpr Binding bindings[]{
     {"ZoomOutKey", "ZoomOutScanCode", "GOTHICMINIMAP:MENUITEM_SETTINGS_ZOOMOUT",
-        "GOTHICMINIMAP:MENUITEM_SETTINGS_ZOOMOUTVALUE", "Zoom out key", 0},
+        "GOTHICMINIMAP:MENUITEM_SETTINGS_ZOOMOUTVALUE", 0},
     {"ZoomInKey", "ZoomInScanCode", "GOTHICMINIMAP:MENUITEM_SETTINGS_ZOOMIN",
-        "GOTHICMINIMAP:MENUITEM_SETTINGS_ZOOMINVALUE", "Zoom in key", 1},
+        "GOTHICMINIMAP:MENUITEM_SETTINGS_ZOOMINVALUE", 1},
 };
 // Choice indices used before direct key assignment, including Off.
 struct LegacyKey { int code; const char* name; };
@@ -67,10 +66,7 @@ zSTRING key_name(int key) {
 }
 
 void show_binding(std::size_t index, int key, const char* prompt = nullptr) {
-    const auto& binding = bindings[index];
-    if (auto* label = zCMenuItem::GetByName(zSTRING(binding.label_item)))
-        label->SetText(zSTRING(editing == index ? "Esc: cancel / Backspace: off" : binding.label), 0, 1);
-    if (auto* value = zCMenuItem::GetByName(zSTRING(binding.value_item)))
+    if (auto* value = zCMenuItem::GetByName(zSTRING(bindings[index].value_item)))
         value->SetText(prompt ? zSTRING(prompt) : key_name(key), 0, 1);
 }
 
