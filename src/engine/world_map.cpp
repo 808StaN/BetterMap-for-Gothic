@@ -16,6 +16,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <string>
 
 namespace Gothic_II_Addon {
 namespace {
@@ -67,9 +68,9 @@ bool animations_enabled = true;
 int toggle_key = KEY_F7;
 bool toggle_held = true;
 int wheel_steps{};
-bool recenter_requested{};
 std::optional<minimap::WorldMapPyramid> pyramid;
 int overview_level{}, bake_percent{-1};
+std::string world_map_title;
 WorldMapCamera camera;
 std::optional<Point> destination;
 WorldMapRoute route;
@@ -172,11 +173,6 @@ void read_pointer(int width, int height) {
     const Point previous = std::exchange(cursor, cursor_position(width, height));
     const bool left = GetAsyncKeyState(VK_LBUTTON) < 0;
     const bool right = GetAsyncKeyState(VK_RBUTTON) < 0;
-    if (std::exchange(recenter_requested, false)) {
-        first_click.reset();
-        camera.zoom = 1;
-        camera.constrain();
-    }
     const auto wheel = std::exchange(wheel_steps, 0);
     if (wheel && camera.viewport.contains(cursor)) {
         first_click.reset();
@@ -423,7 +419,6 @@ public:
     int HandleEvent(int key) override {
         if (this != view) return 0;
         if (key == KEY_ESCAPE) close_requested = true;
-        if (key == KEY_HOME) recenter_requested = true;
         if (key == MOUSE_WHEELUP) wheel_steps = (std::min)(8, wheel_steps + 1);
         if (key == MOUSE_WHEELDOWN) wheel_steps = (std::max)(-8, wheel_steps - 1);
         return 1;
@@ -517,7 +512,7 @@ public:
 
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
         auto* font = GetFont();
-        draw_text(font, int(port.left), 12, "WORLD MAP", gold, psizex);
+        draw_text(font, int(port.left), 12, world_map_title.c_str(), gold, int(port.right));
         char progress[96];
         std::snprintf(progress, sizeof(progress), "Preparing world map: %d%%  (first visit only)", bake_percent);
         const char* status = bake_percent == -2 ? "World map cache is unavailable." :
@@ -527,7 +522,7 @@ public:
             route.reaches_pin ? "Route to selected pin" : "Route ends at the hollow marker. The pin is off the route.";
         draw_text(font, int(port.left), int(port.bottom) + 3, status, gold, int(port.right));
         const int help_y = int(port.bottom) + 24;
-        draw_text(font, int(port.left), help_y, "2x LMB: Route   Drag: Move   Wheel: Zoom   RMB: Clear   Home: Overview   Esc: Close",
+        draw_text(font, int(port.left), help_y, "2x LMB: Route   Drag: Move   Wheel: Zoom   RMB: Clear   Esc: Close",
             ivory, int(port.right));
         if (MapRect{0, 0, double(psizex - 1), double(psizey - 1)}.contains(cursor)) {
             constexpr Point heading{-0.5, -0.8660254037844386};
@@ -674,12 +669,16 @@ bool prepare_textures() {
     return true;
 }
 
-std::uint64_t pin_world_identity(const oCWorld& world) {
+std::string_view world_file_basename(const oCWorld& world) {
     const auto* name = world.worldName.ToChar();
     if (!name || !*name) name = world.worldFilename.ToChar();
     std::string_view filename = name ? name : "";
     if (const auto slash = filename.find_last_of("/\\"); slash != std::string_view::npos)
         filename.remove_prefix(slash + 1);
+    return filename;
+}
+
+std::uint64_t pin_world_identity(std::string_view filename) {
     if (const auto dot = filename.find_last_of('.'); dot != std::string_view::npos)
         filename = filename.substr(0, dot);
     // World files may use a different suffix or casing after loading a save.
@@ -709,7 +708,17 @@ bool init_world(oCWorld& world) {
     pyramid.emplace(camera.bounds, overview_level);
     world_top = box.maxs[1] + 150;
     world_bottom = box.mins[1] - 150;
-    world_identity = pin_world_identity(world);
+    auto filename = world_file_basename(world);
+    world_identity = pin_world_identity(filename);
+    if (filename.size() >= 4) {
+        const auto* suffix = filename.data() + filename.size() - 4;
+        if (_strnicmp(suffix, ".zen", 4) == 0 || _strnicmp(suffix, ".sav", 4) == 0) filename.remove_suffix(4);
+    }
+    world_map_title = "World Map";
+    if (!filename.empty()) {
+        world_map_title += ": ";
+        world_map_title += filename;
+    }
     world_ready = true;
     return true;
 }
@@ -737,7 +746,7 @@ void close_world_map() noexcept {
         if (screen) game->SetShowPlayerStatus(previous_status_visibility);
     }
     if (panel) toggle_held = true;
-    close_requested = recenter_requested = false;
+    close_requested = false;
     wheel_steps = 0;
     first_click.reset();
     release_route_textures();
@@ -750,6 +759,7 @@ void reset_world_map() noexcept {
     unavailable_detail.clear();
     pyramid.reset();
     bake_percent = -1;
+    world_map_title.clear();
     destination.reset();
     route = {};
     route_line.clear();
