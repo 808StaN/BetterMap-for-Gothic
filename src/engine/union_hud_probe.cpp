@@ -32,7 +32,9 @@ constexpr int hud_margin = 272;
 constexpr int hud_height = 2304;
 
 int hud_x(int width) {
-    return hud_on_left ? hud_margin : screen_extent - hud_margin - width;
+    // Virtual X and Y units scale with different screen dimensions.
+    const int horizontal_margin = screen->anx(screen->nay(hud_margin));
+    return hud_on_left ? horizontal_margin : screen_extent - horizontal_margin - width;
 }
 
 void set_panel_visibility() {
@@ -241,7 +243,7 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction) noexcept 
         zCView* panel{};
         zCView* overlay{};
         try {
-            if (width > 0 && width <= screen_extent - 2 * hud_margin) {
+            if (width > 0 && x >= 0 && x + width <= screen_extent) {
                 panel = new zCView(x, hud_margin, x + width, hud_margin + hud_height);
             }
             if (panel && rim_texture) overlay = new zCView(0, 0, screen_extent, screen_extent);
