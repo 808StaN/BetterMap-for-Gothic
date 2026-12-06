@@ -41,26 +41,27 @@ Point Region::project(Vec3 point, int size) const {
     return {half + (point.x - x) / radius * half, half - (point.z - z) / radius * half};
 }
 
-Preview::Preview(Region region, const InteriorPlan* interior)
-    : region_(region), pixels_(size * size, interior ? Rgb{22, 23, 24} : Rgb{25, 27, 24}),
-      height_(size * size, empty), textured_(size * size) {
+Preview::Preview(Region region, const InteriorPlan* interior, bool detailed)
+    : region_(region), side_(detailed ? detail_size : size),
+      pixels_(side_ * side_, interior ? Rgb{22, 23, 24} : Rgb{25, 27, 24}),
+      height_(side_ * side_, empty), textured_(side_ * side_) {
     if (!std::isfinite(region.x) || !std::isfinite(region.z) ||
         !std::isfinite(region.radius) || region.radius <= 0) {
         throw std::invalid_argument("invalid map region");
     }
     if (interior) {
-        floor_.resize(size * size, float(empty));
+        floor_.resize(side_ * side_, float(empty));
         constexpr float cell_half = InteriorPlan::spacing * 0.5f;
         const auto min = interior->mins(), max = interior->maxs();
-        const auto top_left = region.project({min.x - cell_half, 0, max.z + cell_half}, size);
-        const auto bottom_right = region.project({max.x + cell_half, 0, min.z - cell_half}, size);
-        const auto limit = [](double coordinate) { return int(std::clamp(coordinate, 0.0, double(size))); };
+        const auto top_left = region.project({min.x - cell_half, 0, max.z + cell_half}, side_);
+        const auto bottom_right = region.project({max.x + cell_half, 0, min.z - cell_half}, side_);
+        const auto limit = [this](double coordinate) { return int(std::clamp(coordinate, 0.0, double(side_))); };
         const int first_x = limit(top_left.x), end_x = limit(std::ceil(bottom_right.x));
         const int first_z = limit(top_left.y), end_z = limit(std::ceil(bottom_right.y));
-        const double step = 2 * region.radius / size;
+        const double step = 2 * region.radius / side_;
         for (int z = first_z; z < end_z; ++z) {
             for (int x = first_x; x < end_x; ++x) {
-                floor_[z * size + x] = interior->floor_at(float(region.x - region.radius + (x + 0.5) * step),
+                floor_[z * side_ + x] = interior->floor_at(float(region.x - region.radius + (x + 0.5) * step),
                     float(region.z + region.radius - (z + 0.5) * step)).value_or(float(empty));
             }
         }
@@ -88,11 +89,11 @@ void Preview::add_surface(MapVertex a, MapVertex b, MapVertex c, Rgb fallback,
 }
 
 void Preview::rasterize(MapVertex a, MapVertex b, MapVertex c, Rgb color,
-    const Texture* texture, bool cutout, double shade, bool occlude, std::optional<float> prop_base) {
+        const Texture* texture, bool cutout, double shade, bool occlude, std::optional<float> prop_base) {
     if (!finite(a.position) || !finite(b.position) || !finite(c.position)) return;
-    const auto pa = region_.project(a.position, size);
-    auto pb = region_.project(b.position, size);
-    auto pc = region_.project(c.position, size);
+    const auto pa = region_.project(a.position, side_);
+    auto pb = region_.project(b.position, side_);
+    auto pc = region_.project(c.position, side_);
     auto area = edge(pa, pb, pc);
     if (!std::isfinite(area) || std::abs(area) < 1e-9) return;
     if (area < 0) {
@@ -103,8 +104,8 @@ void Preview::rasterize(MapVertex a, MapVertex b, MapVertex c, Rgb color,
 
     const double left = std::max(0.0, std::floor(std::min({pa.x, pb.x, pc.x})));
     const double top = std::max(0.0, std::floor(std::min({pa.y, pb.y, pc.y})));
-    const double right = std::min(double(size - 1), std::floor(std::max({pa.x, pb.x, pc.x})));
-    const double bottom = std::min(double(size - 1), std::floor(std::max({pa.y, pb.y, pc.y})));
+    const double right = std::min(double(side_ - 1), std::floor(std::max({pa.x, pb.x, pc.x})));
+    const double bottom = std::min(double(side_ - 1), std::floor(std::max({pa.y, pb.y, pc.y})));
     if (left > right || top > bottom) return;
     const auto shaded = [shade](Rgb rgb) {
         const auto channel = [shade](std::uint8_t c) { return std::uint8_t(std::min(255.0, c * shade + 0.5)); };
@@ -118,7 +119,7 @@ void Preview::rasterize(MapVertex a, MapVertex b, MapVertex c, Rgb color,
             const double wa = edge(pb, pc, p), wb = edge(pc, pa, p), wc = edge(pa, pb, p);
             if (wa < 0 || wb < 0 || wc < 0) continue;
             const double h = (wa * a.position.y + wb * b.position.y + wc * c.position.y) * inverse_area;
-            const auto idx = y * size + x;
+            const auto idx = y * side_ + x;
             double priority = h;
             if (!floor_.empty()) {
                 const auto floor = floor_[idx];
@@ -164,13 +165,13 @@ void Preview::mark_origin(Vec3 forward) {
     const double length = std::hypot(double(forward.x), double(forward.z));
     if (length < 1e-6) return;
     const double dx = forward.x / length, dy = -forward.z / length;
-    const int center = size / 2;
+    const int center = side_ / 2;
     for (int y = -10; y <= 10; ++y) {
         for (int x = -10; x <= 10; ++x) {
             const double along = x * dx + y * dy;
             const double across = x * -dy + y * dx;
             if (along >= -5 && along <= 9 && std::abs(across) <= (9 - along) * 0.35) {
-                pixels_[(center + y) * size + center + x] = {241, 202, 115};
+                pixels_[(center + y) * side_ + center + x] = {241, 202, 115};
             }
         }
     }
@@ -178,8 +179,8 @@ void Preview::mark_origin(Vec3 forward) {
 
 std::vector<std::uint8_t> Preview::bmp() const {
     constexpr int header = 54;
-    constexpr int stride = (size * 3 + 3) & ~3;
-    std::vector<std::uint8_t> image(header + stride * size);
+    const int stride = (side_ * 3 + 3) & ~3;
+    std::vector<std::uint8_t> image(header + stride * side_);
     const auto put = [&image](int offset, std::uint32_t value, int bytes = 4) {
         for (int i = 0; i < bytes; ++i) image[offset + i] = static_cast<std::uint8_t>(value >> (i * 8));
     };
@@ -187,13 +188,13 @@ std::vector<std::uint8_t> Preview::bmp() const {
     put(2, static_cast<std::uint32_t>(image.size()));
     put(10, header);
     put(14, 40);
-    put(18, size);
-    put(22, static_cast<std::uint32_t>(-size)); // Top-down rows.
+    put(18, side_);
+    put(22, static_cast<std::uint32_t>(-side_)); // Top-down rows.
     put(26, 1, 2);
     put(28, 24, 2);
-    put(34, stride * size);
-    for (int y = 0; y < size; ++y) {
-        for (int x = 0; x < size; ++x) {
+    put(34, stride * side_);
+    for (int y = 0; y < side_; ++y) {
+        for (int x = 0; x < side_; ++x) {
             const auto [r, g, b] = pixel(x, y);
             const auto offset = header + y * stride + x * 3;
             image[offset] = b;

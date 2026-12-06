@@ -46,10 +46,12 @@ constexpr std::size_t polygon_limit = 20000;
 #ifdef GOTHIC_MINIMAP_UNION_HUD
 constexpr unsigned tile_work_limit = 1000000;
 constexpr unsigned tile_polygon_limit = 80000;
-// Decoded mips are at most 128 x 128 x four bytes; 512 entries cap pixel data at 32 MiB.
-constexpr std::size_t cache_limit = 512;
-std::unordered_map<std::string, minimap::Texture> world_textures;
-std::deque<std::string> texture_order;
+// Keep the two mip selections independent, with a combined worst-case 40 MiB of pixels.
+struct WorldTextureCache {
+    std::unordered_map<std::string, minimap::Texture> textures;
+    std::deque<std::string> order;
+};
+WorldTextureCache world_textures, detail_textures;
 #elif defined(GOTHIC_MINIMAP_UNION_PAIR)
 constexpr std::size_t texture_limit = 32;
 #elif defined(GOTHIC_MINIMAP_CAPTURE_TEXTURES)
@@ -185,9 +187,11 @@ struct Capture {
     int leaf_index = 0, poly_index = 0;
     unsigned work = 0, faces = 0, frames = 0, decoded = 0;
     double peak_ms = 0;
+    bool detailed;
 
-    Capture(Vec3 origin, Vec3 direction, bool flat, double radius = capture_radius)
-        : region{origin.x, origin.z, radius}, preview(region), forward(direction), flat(flat) {}
+    Capture(Vec3 origin, Vec3 direction, bool flat, double radius = capture_radius, bool detailed = false)
+        : region{origin.x, origin.z, radius}, preview(region, nullptr, detailed), forward(direction), flat(flat),
+          detailed(detailed) {}
 
 #ifdef GOTHIC_MINIMAP_UNION_HUD
     TileFingerprint geometry;
@@ -195,8 +199,8 @@ struct Capture {
     unsigned reads{}, unavailable{}, cutouts_before_cache_in{};
     bool missing_texture{};
     bool occlude_models{};
-    Capture(minimap::Region region, const minimap::InteriorPlan& plan)
-        : region(region), preview(region, &plan), forward{}, flat(false),
+    Capture(minimap::Region region, const minimap::InteriorPlan& plan, bool detailed = false)
+        : region(region), preview(region, &plan, detailed), forward{}, flat(false), detailed(detailed),
           floor_band{{plan.mins().y - minimap::Preview::interior_below_floor,
               plan.maxs().y + minimap::Preview::interior_above_floor}} {}
 
@@ -209,14 +213,16 @@ struct Capture {
         if (!source) return nullptr;
         auto name = compiled_world_texture_name(*source);
         if (name.empty()) return nullptr;
-        auto entry = world_textures.find(name);
-        if (entry == world_textures.end()) {
-            if (world_textures.size() >= cache_limit) {
-                world_textures.erase(texture_order.front());
-                texture_order.pop_front();
+        auto& [textures, order] = detailed ? detail_textures : world_textures;
+        auto entry = textures.find(name);
+        if (entry == textures.end()) {
+            const std::size_t limit = detailed ? 128 : 512;
+            if (textures.size() >= limit) {
+                textures.erase(order.front());
+                order.pop_front();
             }
             const char* failure = nullptr;
-            auto texture = read_compiled_world_texture(name, &failure);
+            auto texture = read_compiled_world_texture(name, &failure, detailed);
             ++reads;
             if (failure) {
                 ++unavailable;
@@ -225,9 +231,9 @@ struct Capture {
                     name.c_str(), failure);
                 log_line(message);
             }
-            texture_order.push_back(name);
-            try { entry = world_textures.emplace(std::move(name), std::move(texture)).first; }
-            catch (...) { texture_order.pop_back(); throw; }
+            order.push_back(name);
+            try { entry = textures.emplace(std::move(name), std::move(texture)).first; }
+            catch (...) { order.pop_back(); throw; }
         }
         if (entry->second.empty()) {
             missing_texture = true;
@@ -815,9 +821,11 @@ struct DecorationCapture {
     Capture capture;
     TileModels models;
     bool models_done{};
+    bool complete{};
+    DecorationTilePixels pixels;
 
-    explicit DecorationCapture(minimap::TileKey key, minimap::Region region)
-        : key(key), capture({float(region.x), 0, float(region.z)}, {}, false, region.radius) {}
+    explicit DecorationCapture(minimap::TileKey key, minimap::Region region, bool detailed = false)
+        : key(key), capture({float(region.x), 0, float(region.z)}, {}, false, region.radius, detailed) {}
 
     bool step(const zCBspTree& tree, Clock::time_point deadline) {
         if (!models_done) {
@@ -828,12 +836,10 @@ struct DecorationCapture {
         }
         const auto* stop = capture.preview.coverage() ? capture.step_tile(tree, deadline) : "complete";
         if (!stop) return false;
-        const bool complete = std::string_view(stop) == "complete";
-        DecorationTilePixels pixels;
+        complete = std::string_view(stop) == "complete";
         if (complete && capture.preview.coverage())
             pixels = std::make_shared<const std::vector<minimap::Texel>>(capture.preview.overlay_pixels());
-        set_union_hud_decorations(key, std::move(pixels));
-        if (models.supported || models.unsupported || !complete) {
+        if (!capture.detailed && (models.supported || models.unsupported || !complete)) {
             char message[320];
             std::snprintf(message, sizeof(message),
                 "union-hud: decorations tile=%d,%d models=%u unsupported=%u excluded=%u example=%.95s "
@@ -870,14 +876,111 @@ void update_decoration_tiles(const zCBspTree& tree, Vec3 origin, double reach, C
         }
         if (best) decoration_job.emplace(*best, minimap::hud_tile_region(*best));
     }
-    if (decoration_job && decoration_job->step(tree, deadline)) decoration_job.reset();
+    if (decoration_job && decoration_job->step(tree, deadline)) {
+        set_union_hud_decorations(decoration_job->key, std::move(decoration_job->pixels));
+        decoration_job.reset();
+    }
+}
+
+struct DetailCapture {
+    minimap::TileKey key;
+    InteriorTilePixels floor;
+    std::optional<Capture> capture;
+    HudTilePixels terrain;
+    std::optional<DecorationCapture> decorations;
+    TileModels floor_models;
+    bool bsp_done{};
+
+    explicit DetailCapture(minimap::TileKey key) : key(key) {
+        const auto region = minimap::hud_tile_region(key);
+        capture.emplace(Vec3{float(region.x), 0, float(region.z)}, Vec3{}, false, region.radius, true);
+    }
+
+    DetailCapture(minimap::TileKey key, InteriorTilePixels floor, const minimap::InteriorPlan& plan)
+        : key(key), floor(std::move(floor)), capture(std::in_place, minimap::hud_tile_region(key), plan, true) {}
+
+    bool needed() const noexcept {
+        return floor ? needs_union_hud_floor_detail(key, floor) : needs_union_hud_detail(key);
+    }
+
+    bool step(const zCBspTree& tree, Clock::time_point deadline) {
+        if (!bsp_done) {
+            const auto* stop = capture->step_tile(tree, deadline);
+            if (!stop) return false;
+            if (std::string_view(stop) != "complete" || !capture->preview.coverage()) {
+                if (floor) set_union_hud_floor_detail(key, floor, {});
+                else set_union_hud_detail(key, {}, {});
+                return true;
+            }
+            bsp_done = true;
+        }
+        if (Clock::now() >= deadline) return false;
+        if (floor) {
+            if (!floor_models.step(*capture, tree, deadline)) return false;
+            auto pixels = std::make_shared<const std::vector<minimap::Texel>>(capture->preview.overlay_pixels());
+            set_union_hud_floor_detail(key, floor, std::move(pixels));
+        } else {
+            if (!decorations) {
+                terrain = std::make_shared<const std::vector<Rgb>>(std::move(capture->preview).take_pixels());
+                capture.reset();
+                decorations.emplace(key, minimap::hud_tile_region(key), true);
+            }
+            if (!decorations->step(tree, deadline)) return false;
+            if (!decorations->complete) terrain.reset();
+            set_union_hud_detail(key, std::move(terrain), std::move(decorations->pixels));
+        }
+        return true;
+    }
+};
+
+std::optional<DetailCapture> detail_job;
+
+void update_detail_tiles(const zCBspTree& tree, Vec3 origin, double reach, Clock::time_point deadline) {
+    if (!reach) {
+        detail_job.reset();
+        return;
+    }
+    if (Clock::now() >= deadline) return;
+    const auto [first, last] = minimap::hud_tile_bounds(origin, reach);
+    if (detail_job) {
+        const auto [x, z] = detail_job->key;
+        if (x < first.x || x > last.x || z < first.z || z > last.z || !detail_job->needed())
+            detail_job.reset();
+    }
+    if (!detail_job) {
+        std::optional<minimap::TileKey> best;
+        const InteriorTileEntry* best_floor = nullptr;
+        double best_score{};
+        for (int z = first.z; z <= last.z; ++z) {
+            for (int x = first.x; x <= last.x; ++x) {
+                const minimap::TileKey key{x, z};
+                const double score = minimap::hud_distance_to_tile(origin, key);
+                if (best && score >= best_score) continue;
+                const auto floor = interior_cache.find(key);
+                if (interior_job && floor != interior_cache.end() && needs_union_hud_floor_detail(key, floor->second.pixels) &&
+                        floor->second.stamp.hash == interior_stamp(*interior_job->snapshot.plan, minimap::hud_tile_region(key)).hash) {
+                    best_floor = &floor->second;
+                } else if (needs_union_hud_detail(key)) {
+                    best_floor = nullptr;
+                } else continue;
+                best = key;
+                best_score = score;
+            }
+        }
+        if (best_floor) detail_job.emplace(*best, best_floor->pixels, *interior_job->snapshot.plan);
+        else if (best) detail_job.emplace(*best);
+    }
+    if (detail_job && detail_job->step(tree, deadline)) detail_job.reset();
 }
 
 void reset_tile_capture() noexcept {
     tile_job.reset();
     decoration_job.reset();
-    world_textures.clear();
-    texture_order.clear();
+    detail_job.reset();
+    world_textures.textures.clear();
+    world_textures.order.clear();
+    detail_textures.textures.clear();
+    detail_textures.order.clear();
     world_token = leaf_token = 0;
     world_leaf_count = 0;
     world_locator.reset();
@@ -1030,6 +1133,17 @@ void update_union_hud_probe() noexcept {
                 tile_validation.reset();
             }
         }
+        try {
+            const auto detail_deadline = Clock::now() + std::chrono::microseconds(500);
+            update_detail_tiles(tree, origin, union_hud_detail_radius(), (std::min)(deadline, detail_deadline));
+        } catch (...) {
+            if (detail_job) {
+                if (detail_job->floor) set_union_hud_floor_detail(detail_job->key, detail_job->floor, {});
+                else set_union_hud_detail(detail_job->key, {}, {});
+            }
+            detail_job.reset();
+            log_line("union-hud: C++ error while building detailed tile");
+        }
         if (tile_job && (job_key.x < first.x || job_key.x > last.x ||
                 job_key.z < first.z || job_key.z > last.z || has_union_hud_tile(job_key))) tile_job.reset();
         if (!tile_job) {
@@ -1060,7 +1174,7 @@ void update_union_hud_probe() noexcept {
                      "texture_reads=%u unavailable=%u cutouts_without_engine_alpha=%u cached=%zu stop=%s",
                     job_key.x, job_key.z, filename ? filename : "(unnamed)", capture.preview.coverage(),
                     capture.preview.textured_coverage(), capture.work, capture.faces,
-                     capture.reads, capture.unavailable, capture.cutouts_before_cache_in, world_textures.size(), stop);
+                     capture.reads, capture.unavailable, capture.cutouts_before_cache_in, world_textures.textures.size(), stop);
                 const bool cacheable = !capture.missing_texture && std::string_view(stop) == "complete";
                 const auto geometry = capture.geometry.value;
                 HudTile tile{job_key, std::make_shared<const std::vector<Rgb>>(std::move(capture.preview).take_pixels())};

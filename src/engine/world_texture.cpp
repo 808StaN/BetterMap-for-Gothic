@@ -23,7 +23,7 @@ minimap::Texture read_world_texture(const zCTexture& source) {
     return read_compiled_world_texture(compiled_world_texture_name(source));
 }
 
-minimap::Texture read_compiled_world_texture(const std::string& compiled, const char** failure) {
+minimap::Texture read_compiled_world_texture(const std::string& compiled, const char** failure, bool detailed) {
     if (failure) *failure = nullptr;
     const auto fail = [failure](const char* reason) {
         if (failure) *failure = reason;
@@ -52,7 +52,7 @@ minimap::Texture read_compiled_world_texture(const std::string& compiled, const 
     if (bytes < 36 || bytes > 4 * 1024 * 1024) return fail("compiled size out of range");
     std::vector<std::uint8_t> data(bytes);
     if (read(handle, data.data(), bytes) != bytes) return fail("VDFS short read");
-    auto texture = minimap::Texture::decode_ztex(data);
+    auto texture = minimap::Texture::decode_ztex(data, detailed);
     if (texture.empty()) return fail("ZTEX decode failed");
     return texture;
 }
