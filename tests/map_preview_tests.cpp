@@ -202,10 +202,6 @@ int main() {
     const auto screen_offset = diagonal_up.to_screen(diagonal_up.to_world({3, -4}));
     check(std::abs(screen_offset.x - 3) < 1e-6 && std::abs(screen_offset.y + 4) < 1e-6,
         "diagonal rotation preserves terrain scale and uses the inverse transform for compass labels");
-    const std::array<Rgb, 4> ramp{{{0, 0, 0}, {200, 0, 0}, {0, 200, 0}, {200, 200, 0}}};
-    check(sample_hud_raster(ramp.data(), 2, {0.25, 0.75}) == Rgb{50, 150, 0} &&
-        sample_hud_raster(ramp.data(), 2, {1, 1}) == ramp.back(),
-        "rotated terrain interpolates between texels and reads the outermost texel safely");
 
     Preview clipped({0, 0, 10});
     clipped.add({-30, -5, 30}, {30, -5, 30}, {-30, -5, -30}, red);

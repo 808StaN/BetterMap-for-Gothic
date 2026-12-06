@@ -2,8 +2,6 @@
 
 #include "map/preview.hpp"
 
-#include <algorithm>
-
 namespace minimap {
 
 inline constexpr double hud_radius_world = 2400;
@@ -28,20 +26,6 @@ struct HudRotation {
         return {cosine * world.x + sine * world.y, -sine * world.x + cosine * world.y};
     }
 };
-
-inline Rgb sample_hud_raster(const Rgb* pixels, int size, Point source) {
-    const double x = std::clamp(source.x, 0.0, double(size - 1));
-    const double y = std::clamp(source.y, 0.0, double(size - 1));
-    const int left = (std::min)(int(x), size - 2), top = (std::min)(int(y), size - 2);
-    const int fx = int((x - left) * 256), fy = int((y - top) * 256);
-    const auto* row = pixels + top * size + left;
-    const auto blend = [&](auto channel) {
-        const int a = row[0].*channel * (256 - fx) + row[1].*channel * fx;
-        const int b = row[size].*channel * (256 - fx) + row[size + 1].*channel * fx;
-        return static_cast<std::uint8_t>((a * (256 - fy) + b * fy + 32768) / 65536);
-    };
-    return {blend(&Rgb::r), blend(&Rgb::g), blend(&Rgb::b)};
-}
 
 struct HudLayout { Point center; float half; };
 struct TextureWindow { Point center; float radius; };
