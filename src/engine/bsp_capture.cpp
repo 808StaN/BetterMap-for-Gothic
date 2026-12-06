@@ -149,6 +149,15 @@ bool read_polygon_surface(const zCPolygon& poly, bool flat, PolygonSurface& surf
 }
 
 #ifdef GOTHIC_MINIMAP_UNION_HUD
+bool is_baked_canopy_backface(const zCPolygon& poly) {
+    if (poly.polyPlane.normal[1] >= 0 || !poly.material || !poly.material->texture) return false;
+    const auto* name = poly.material->GetName().ToChar();
+    // Some instances of the large tree were compiled into the world mesh.
+    // Match their canopy material, leaving the branches and other trees alone.
+    return name && _stricmp(name, "NW_NATURE_TREE_04") == 0 &&
+        compiled_world_texture_name(*poly.material->texture) == "NW_NATURE_TREE_04-C.TEX";
+}
+
 std::uint64_t fingerprint_polygon(const zCPolygon& poly, const PolygonSurface& surface) {
     TileFingerprint hash;
     const auto* material = poly.material;
@@ -265,6 +274,9 @@ struct Capture {
     void add(const zCPolygon& poly) {
         if (!map_polygon(poly)) return;
         if (!seen.insert(reinterpret_cast<std::uintptr_t>(&poly)).second) return;
+#ifdef GOTHIC_MINIMAP_UNION_HUD
+        if (is_baked_canopy_backface(poly)) return;
+#endif
         PolygonSurface surface;
         if (!read_polygon_surface(poly, flat, surface) || !surface.bounds.overlaps(region)) return;
         const auto points = std::span(surface.points).first(poly.polyNumVert);
@@ -671,7 +683,7 @@ struct TileValidation {
         auto& stamp = entry->second;
         if (inserted) {
             PolygonSurface surface;
-            if (read_polygon_surface(poly, false, surface)) {
+            if (!is_baked_canopy_backface(poly) && read_polygon_surface(poly, false, surface)) {
                 stamp.bounds = surface.bounds;
                 stamp.geometry = fingerprint_polygon(poly, surface);
                 stamp.renderable = true;
@@ -941,7 +953,7 @@ struct AtlasBake {
             for (int z = first.z; z <= last.z; ++z) add_subtree({plan.overview_level, {x, z}});
         TileFingerprint hash;
         // Include the decoration rendering revision in the atlas and detail tile keys.
-        hash.add(1); // Cull the large tree's underside canopy faces.
+        hash.add(2); // Cull the large tree's underside canopy faces in models and the world mesh.
         hash.add(tree.numPolys);
         hash.add(tree.numLeafs);
         hash.add(zFILE_VDFS::s_physical_first != 0);
