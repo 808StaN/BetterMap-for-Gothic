@@ -78,6 +78,8 @@ WorldMapCamera camera;
 std::optional<Point> destination;
 WorldMapRoute route;
 std::vector<Point> route_line;
+std::vector<std::size_t> route_waypoint_samples;
+std::uint64_t route_revision{};
 bool route_dirty{};
 minimap::WorldMapRouteProgress route_progress;
 Vec3 last_route_search{};
@@ -162,6 +164,13 @@ void set_destination(std::optional<Point> point) {
 }
 
 void set_route(WorldMapRoute next, Vec3 position) {
+    std::vector<Point> points;
+    points.reserve(next.points.size());
+    for (const auto& point : next.points) points.push_back({point.x, -point.z});
+    std::vector<std::size_t> samples;
+    route_line = minimap::round_route(std::move(points), &samples);
+    route_waypoint_samples = std::move(samples);
+    ++route_revision;
     route = std::move(next);
     route_progress = {};
     last_route_search = position;
@@ -402,7 +411,8 @@ void draw_route() {
     const auto& port = camera.viewport;
     constexpr auto radius = minimap::route_outline_radius;
     const MapRect clip{port.left - radius, port.top - radius, port.right + radius, port.bottom + radius};
-    for (const auto& [width, color] : {std::pair{2 * radius, shadow}, std::pair{2 * minimap::route_core_radius, gold}}) {
+    for (const auto& [width, color] : {std::pair{2 * radius, minimap::route_shadow},
+            std::pair{2 * minimap::route_core_radius, minimap::route_gold}}) {
         for (std::size_t i = 1; i < route_line.size(); ++i) {
             auto from = camera.project(route_line[i - 1]), to = camera.project(route_line[i]);
             if (minimap::clip_map_segment(clip, from, to)) stroke(from, to, width, color);
@@ -624,7 +634,7 @@ void prepare_route_textures(ULONGLONG now) {
     std::array<std::uint32_t, tile_area> pixels;
     for (const auto& [key, tile] : coverage) {
         std::transform(tile.begin(), tile.end(), pixels.begin(),
-            [](auto pixel) { return minimap::route_coverage_argb(pixel, shadow, gold); });
+            [](auto pixel) { return minimap::route_coverage_argb(pixel, minimap::route_shadow, minimap::route_gold); });
         auto& texture = route_textures[key];
         texture = upload_world_map_argb(pixels, route_tile_side, std::exchange(texture, nullptr));
         if (!texture) {
@@ -781,9 +791,14 @@ void set_world_map_animations(bool enabled) noexcept { animations_enabled = enab
 bool world_map_is_open() noexcept { return view != nullptr; }
 
 WorldMapNavigation world_map_navigation() noexcept {
-    if (!destination || route_progress.next >= route.points.size()) return {destination, {}, {}};
-    return {destination, minimap::world_map_route_head(route.points, route_progress),
-        std::span{route.points}.subspan(route_progress.next)};
+    WorldMapNavigation navigation{destination, {}, {}, route_revision};
+    if (!destination || route_progress.next >= route.points.size()) return navigation;
+    const auto index = route_progress.next;
+    const auto [next, head] = minimap::route_line_position(route_line, route_waypoint_samples[index - 1],
+        route_waypoint_samples[index], route_progress.fraction);
+    navigation.route_head = head;
+    navigation.remaining = std::span{route_line}.subspan(next);
+    return navigation;
 }
 
 bool prepare_world_map(oCWorld& world) {
@@ -821,6 +836,8 @@ void reset_world_map() noexcept {
     destination.reset();
     route = {};
     route_line.clear();
+    route_waypoint_samples.clear();
+    ++route_revision;
     route_progress = {};
     next_route_search = 0;
     world_ready = camera_started = destination_loaded = pin_save_failed = false;
@@ -904,10 +921,6 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
         release_route_textures();
         set_route(destination ? find_world_map_route(world, *player, position, *destination, world_top, world_bottom) :
             WorldMapRoute{}, position);
-        std::vector<Point> points;
-        points.reserve(route.points.size());
-        for (const auto& point : route.points) points.push_back({point.x, -point.z});
-        route_line = minimap::round_route(std::move(points));
         route_dirty = false;
     }
     if (autorun && !route.points.empty()) {

@@ -6,6 +6,7 @@
 #include "engine/world_map.hpp"
 #include "engine/zoom_keys.hpp"
 #include "map/hud_layout.hpp"
+#include "map/route_stroke.hpp"
 
 #include <algorithm>
 #include <array>
@@ -78,6 +79,17 @@ struct TerrainProjection {
     minimap::Vec3 position;
     double radius;
 } front_projection{};
+struct MinimapRouteLayer {
+    zCTexture* texture{};
+    int side{};
+    minimap::Point offset{};
+    double half{};
+    std::uint64_t revision{};
+    std::optional<std::array<double, 7>> projection;
+    ULONGLONG retry{};
+    std::vector<minimap::RouteCoverage> coverage;
+    std::vector<std::uint32_t> pixels;
+} route_layer;
 int terrain_size{};
 ULONGLONG next_upload{};
 enum class InventoryBehavior { move_left = 0, keep_position = 1, hide = 2 };
@@ -316,44 +328,6 @@ double hud_terrain_radius(HudFormat mode, minimap::HudDial dial) {
     return terrain_radius(terrain_zoom, mode == HudFormat::square ? 1.0 : dial.terrain_window_scale());
 }
 
-void draw_route_capsule(zCRenderer& renderer, Point center, Point from, Point to, double radius, zCOLOR color) {
-    const double length = std::hypot(to.x - from.x, to.y - from.y);
-    const HudRotation rotation{(to.x - from.x) / length, (from.y - to.y) / length};
-    constexpr Point semicircle[]{{0, -1}, {0.588, -0.809}, {0.951, -0.309},
-        {0.951, 0.309}, {0.588, 0.809}, {0, 1}};
-    std::array<zTRndSimpleVertex, 2 * std::size(semicircle)> vertices;
-    static_assert(vertices.size() <= zMAX_POLY_CLIP_VERTS);
-    for (std::size_t i = 0; i < std::size(semicircle); ++i) {
-        const auto offset = rotation.to_screen({semicircle[i].x * radius, semicircle[i].y * radius});
-        vertices[i] = hud_vertex({center.x + to.x + offset.x, center.y + to.y + offset.y}, {0.5, 0.5}, color);
-        vertices[i + std::size(semicircle)] = hud_vertex(
-            {center.x + from.x - offset.x, center.y + from.y - offset.y}, {0.5, 0.5}, color);
-    }
-    renderer.DrawPolySimple(navigation_ink, vertices.data(), int(vertices.size()));
-}
-
-void draw_navigation_route(zCRenderer& renderer, const WorldMapNavigation& navigation, Point center,
-        double pixels_per_unit, double edge, HudRotation rotation) {
-    if (!navigation_ink || !navigation.route_head) return;
-    const auto project = [&](minimap::Vec3 point) {
-        return rotation.to_screen({(point.x - front_projection.position.x) * pixels_per_unit,
-            (front_projection.position.z - point.z) * pixels_per_unit});
-    };
-    const double outline = std::clamp(edge * 0.022, 1.5, 2.5);
-    const double clip = edge - outline - 0.5;
-    for (const auto& [radius, color] : {std::pair{outline, zCOLOR(40, 31, 23, 255)},
-            std::pair{outline * 0.57, zCOLOR(249, 203, 112, 255)}}) {
-        auto previous = project(*navigation.route_head);
-        for (const auto point : navigation.remaining) {
-            auto from = previous;
-            auto to = project(point);
-            previous = to;
-            if (minimap::clip_hud_segment(from, to, clip))
-                draw_route_capsule(renderer, center, from, to, radius, color);
-        }
-    }
-}
-
 void draw_navigation_pin(zCRenderer& renderer, Point target, Point center, double edge) {
     if (!navigation_pin && !navigation_ink) return;
     const double canvas = std::clamp(edge * 0.25, 16.0, 28.0);
@@ -424,16 +398,19 @@ public:
             draw_hud_quad(renderer, front_texture, center, half, rotation);
 
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
-        const auto navigation = world_map_navigation();
+        const auto destination = world_map_navigation().destination;
         const auto dial = attached_dimensions.dial();
         const double edge = format == HudFormat::square ? half :
             2 * half * (dial.edge() - 7) / (minimap::bezel_size * dial.canvas_scale());
         const double pixels_per_unit = half / front_projection.radius;
-        draw_navigation_route(renderer, navigation, center, pixels_per_unit, edge, rotation);
+        if (route_layer.texture && route_layer.half > 0) {
+            const auto offset = rotation.to_screen(route_layer.offset);
+            draw_hud_quad(renderer, route_layer.texture, {center.x + offset.x, center.y + offset.y}, route_layer.half, rotation);
+        }
         if (bezel_texture) draw_hud_quad(renderer, bezel_texture, center, half, rotation);
         draw_compass_labels(renderer, GetFont(), center, half, rotation);
-        if (navigation.destination) {
-            const auto pin = *navigation.destination;
+        if (destination) {
+            const auto pin = *destination;
             draw_navigation_pin(renderer, rotation.to_screen({(pin.x - front_projection.position.x) * pixels_per_unit,
                 (pin.y + front_projection.position.z) * pixels_per_unit}), center, edge);
         }
@@ -837,6 +814,95 @@ void prepare_navigation_textures() {
         navigation_pin = upload_pin.operator()<std::uint16_t>(zRND_TEX_FORMAT_ARGB_4444);
 }
 
+void prepare_navigation_route(const WorldMapNavigation& navigation, int height, ULONGLONG now) {
+    if (navigation.remaining.empty() || height <= 0 || front_projection.radius <= 0) {
+        route_layer.half = 0;
+        route_layer.projection.reset();
+        return;
+    }
+
+    // Keep the stroke in screen pixels and rotate it with the displayed terrain.
+    // The small reduction only applies to minimaps that exceed the texture limit.
+    const double sample_scale = (std::min)(1.0, 1020.0 / height);
+    const double map_half = height * 0.5 * sample_scale;
+    const auto dial = attached_dimensions.dial();
+    const double edge = format == HudFormat::square ? map_half :
+        2 * map_half * (dial.edge() - 0.6) / (minimap::bezel_size * dial.canvas_scale());
+    const auto& position = front_projection.position;
+    const double pixels_per_unit = map_half / front_projection.radius;
+    const auto project = [&](Point point) {
+        return Point{(point.x - position.x) * pixels_per_unit, (point.y + position.z) * pixels_per_unit};
+    };
+    auto from = project(navigation.route_head);
+    const std::array<double, 7> projection{position.x, position.z, front_projection.radius, double(height),
+        std::round(from.x * 4), std::round(from.y * 4), double(navigation.remaining.size())};
+    if (navigation.route_revision == route_layer.revision && route_layer.projection == projection) return;
+    route_layer.half = 0;
+    if (now < route_layer.retry) return;
+    route_layer.projection.reset();
+    route_layer.revision = navigation.route_revision;
+
+    // Cut coverage at the circular rim rather than pulling each segment's
+    // centerline inward by its stroke radius. Preserve all re-entering segments.
+    const int limit = int(std::ceil(edge));
+    const int stride = 2 * limit;
+    const minimap::MapRect clip{-double(limit), -double(limit), double(limit), double(limit)};
+    route_layer.coverage.assign(std::size_t(stride) * stride, {});
+    int left = limit, top = limit, right = -limit, bottom = -limit;
+    const auto add = [&](int x, int y, minimap::RouteCoverage sample) {
+        sample = minimap::clip_route_pixel_to_circle(sample, {double(x), double(y)}, edge);
+        if (!sample.outline) return;
+        auto& pixel = route_layer.coverage[(y + limit) * stride + x + limit];
+        pixel.outline |= sample.outline;
+        pixel.core |= sample.core;
+        left = (std::min)(left, x);
+        top = (std::min)(top, y);
+        right = (std::max)(right, x);
+        bottom = (std::max)(bottom, y);
+    };
+    for (const auto point : navigation.remaining) {
+        const auto to = project(point);
+        minimap::rasterize_route_segment(from, to, clip, add, sample_scale);
+        from = to;
+    }
+    if (right < left) {
+        route_layer.projection = projection;
+        return;
+    }
+
+    // Use one transparent texel of padding for bilinear filtering. Upload the
+    // bounds of the line, which are generally much smaller than the dial.
+    const int side = int(std::bit_ceil(unsigned((std::max)({16, right - left + 3, bottom - top + 3}))));
+    constexpr auto shadow = minimap::route_shadow;
+    constexpr auto transparent = std::uint32_t((shadow.r << 16) | (shadow.g << 8) | shadow.b);
+    route_layer.pixels.assign(std::size_t(side) * side, transparent);
+    for (int y = top; y <= bottom; ++y) {
+        for (int x = left; x <= right; ++x) {
+            const auto pixel = route_layer.coverage[(y + limit) * stride + x + limit];
+            if (pixel.outline)
+                route_layer.pixels[(y - top + 1) * side + x - left + 1] =
+                    minimap::route_coverage_argb(pixel, shadow, minimap::route_gold);
+        }
+    }
+
+    auto* texture = std::exchange(route_layer.texture, nullptr);
+    if (texture && route_layer.side != side) {
+        texture->Release();
+        texture = nullptr;
+    }
+    route_layer.texture = upload_world_map_argb(route_layer.pixels, side, texture);
+    if (!route_layer.texture && texture)
+        route_layer.texture = upload_world_map_argb(route_layer.pixels, side);
+    if (!route_layer.texture) {
+        route_layer.retry = now + 1000;
+        return;
+    }
+    route_layer.side = side;
+    route_layer.offset = {(left - 1 + side * 0.5) / sample_scale, (top - 1 + side * 0.5) / sample_scale};
+    route_layer.half = side * 0.5 / sample_scale;
+    route_layer.projection = projection;
+}
+
 zCTexture* upload_arrow(zTRnd_TextureFormat pixel_format, int size, double screen_size) {
     return upload_surface(pixel_format, size, nullptr, [&](unsigned char* buffer, int pitch, int) {
         for (int y = 0; y < size; ++y) {
@@ -867,6 +933,8 @@ void release_panel() noexcept {
     if (auto* texture = std::exchange(arrow_texture, nullptr)) texture->Release();
     if (auto* texture = std::exchange(navigation_pin, nullptr)) texture->Release();
     if (auto* texture = std::exchange(navigation_ink, nullptr)) texture->Release();
+    if (route_layer.texture) route_layer.texture->Release();
+    route_layer = {};
     navigation_textures_tried = false;
     texture_renderer = nullptr;
     timing = {};
@@ -1294,7 +1362,7 @@ void update_union_hud_zoom_input(bool gameplay) noexcept {
     show_zoom_notice(zoom, now);
 }
 
-void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double capture_ms) noexcept {
+static void redraw_terrain(minimap::Vec3 position, minimap::Vec3 direction, double capture_ms) noexcept {
     const auto heading = minimap::heading_on_map(direction);
     if (!follow_heading || heading.x != 0 || heading.y != 0) live_heading = heading;
     if ((interior_tiles.empty() && tiles.empty()) || !screen || !zrenderer) return;
@@ -1362,14 +1430,11 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
         if (terrain_worker) terrain_worker->discard();
         if (rebuild_panel(dimensions, position)) {
             front_projection = {position, hud_terrain_radius(format, dimensions.dial())};
-            prepare_navigation_textures();
             upload_failed = false;
             schedule_next();
         } else retry_later();
         return;
     }
-    if (!zrenderer->GetSurfaceLost()) prepare_navigation_textures();
-
     if (!terrain_worker && !worker_start_failed && changed && now >= next_upload) {
         try {
             terrain_worker = new TerrainWorker;
@@ -1431,6 +1496,23 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
             timing.texture.mean(), timing.texture.peak, timing.latency.mean(), timing.latency.peak);
         log_line(message);
         timing = {};
+    }
+}
+
+void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double capture_ms) noexcept {
+    redraw_terrain(position, direction, capture_ms);
+    if (!hud_visible || !union_hud_surface_ready() || zrenderer->GetSurfaceLost()) return;
+    prepare_navigation_textures();
+    int width{}, height{};
+    view->GetPixelSize(width, height);
+    const auto now = terrain_time_ms();
+    try {
+        prepare_navigation_route(world_map_navigation(), height, now);
+    } catch (...) {
+        route_layer.half = 0;
+        route_layer.projection.reset();
+        route_layer.retry = now + 1000;
+        log_line("union-hud: could not prepare the minimap route");
     }
 }
 

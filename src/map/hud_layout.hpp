@@ -40,7 +40,6 @@ struct HudPinPlacement { Point tip; HudRotation outward; double edge_weight; };
 
 // Coordinates are offsets from the center of the dial.
 HudPinPlacement hud_pin_placement(Point target, double edge, double canvas) noexcept;
-bool clip_hud_segment(Point& from, Point& to, double radius) noexcept;
 
 struct HudDial {
     double scale = 1.0;

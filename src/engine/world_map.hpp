@@ -18,8 +18,9 @@ struct WorldMapTileRequest {
 
 struct WorldMapNavigation {
     std::optional<minimap::Point> destination;
-    std::optional<minimap::Vec3> route_head;
-    std::span<const minimap::Vec3> remaining;
+    minimap::Point route_head{};
+    std::span<const minimap::Point> remaining;
+    std::uint64_t route_revision{};
 };
 
 WorldMapNavigation world_map_navigation() noexcept;

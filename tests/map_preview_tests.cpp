@@ -578,21 +578,30 @@ int main() {
     check(far_pin.tip.x == 60 && far_pin.tip.y == -80 && far_pin.edge_weight == 1 &&
             std::abs(facing.x - 0.6) < 1e-8 && std::abs(facing.y + 0.8) < 1e-8,
         "an off-map pin follows the radial bearing and points toward the target");
-    Point across_left{-230, 60}, across_right{200, 60};
-    check(clip_hud_segment(across_left, across_right, 100) &&
-            std::abs(across_left.x + 80) < 1e-8 && std::abs(across_right.x - 80) < 1e-8,
-        "a route crossing the dial is clipped even when both segment endpoints are outside");
-    Point miss_from{-90, 90}, miss_to{-75, 90};
-    check(!clip_hud_segment(miss_from, miss_to, 100),
-        "a route inside the dial's bounding box can still miss the circle");
+    RouteCoverage at_rim{}, outside{};
+    rasterize_route_segment({-230, 10.5}, {200, 10.5}, {-101, -101, 101, 101},
+        [&](int x, int y, RouteCoverage sample) {
+            if (y != 10) return;
+            if (x == 99) at_rim = clip_route_pixel_to_circle(sample, {double(x), double(y)}, 100);
+            if (x == 100) outside = clip_route_pixel_to_circle(sample, {double(x), double(y)}, 100);
+        });
+    check(at_rim.core != 0 && at_rim.core != 0xffff && outside.outline == 0,
+        "a route with both endpoints outside retains its gold core right up to the antialiased circular rim");
 
-    const auto bend = round_route({{0, 0}, {1000, 0}, {1000, 1000}});
+    std::vector<std::size_t> waypoint_samples;
+    const auto bend = round_route({{0, 0}, {1000, 0}, {1000, 0}, {1000, 1000}}, &waypoint_samples);
     const auto middle = bend[bend.size() / 2];
     check(bend.size() > 5 && bend.front().x == 0 && bend.front().y == 0 &&
             bend.back().x == 1000 && bend.back().y == 1000 &&
             bend[1].y == 0 && bend[bend.size() - 2].x == 1000 &&
             std::abs(middle.x - 975) < 1e-8 && std::abs(middle.y - 25) < 1e-8,
         "right-angle bends join both legs and keep endpoints and shortcut distance");
+    const auto approaching = route_line_position(bend, waypoint_samples[0], waypoint_samples[1], 0.97);
+    const auto cleared = route_line_position(bend, waypoint_samples[2], waypoint_samples[3], 0.02);
+    check(waypoint_samples[1] == waypoint_samples[2] && waypoint_samples[1] == bend.size() / 2 &&
+            approaching.next <= waypoint_samples[1] && cleared.next > waypoint_samples[2] &&
+            approaching.head.y < middle.y && cleared.head.y > middle.y && cleared.head.x <= 1000,
+        "minimap progress follows the same rounded curve on either side of a waypoint, including repeated points");
     const auto short_leg = round_route({{0, 0}, {1000, 0}, {1000, 9}, {2000, 9}});
     check(short_leg[short_leg.size() / 2 - 1].y == 3 && short_leg[short_leg.size() / 2].y == 6,
         "neighboring bends leave space between them on a short leg");
