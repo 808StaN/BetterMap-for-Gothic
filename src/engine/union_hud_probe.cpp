@@ -84,7 +84,8 @@ void write_terrain(void* buffer, int pitch, minimap::Vec3 position, minimap::Poi
     const double radius = minimap::union_hud_radius_world *
         (mode == HudFormat::square ? 1.0 : dial.terrain_window_scale());
     const double step = 2 * radius / Size;
-    const double marker_scale = (2.0 / 3.0) / dial.canvas_scale();
+    // Scale with the map face, excluding the fixed padding around the rim.
+    const double marker_scale = 0.5 / dial.terrain_window_scale();
     constexpr int filter_radius = Size >= 512 ? 1 : Size == 256 ? 2 : 3;
     constexpr auto padding = filter_radius * minimap::tile_texel_world;
     static_assert(2 * (minimap::union_hud_radius_world * minimum_dial.terrain_window_scale() + padding)
