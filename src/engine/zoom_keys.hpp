@@ -7,5 +7,5 @@ namespace Gothic_II_Addon {
 std::array<int, 2> read_zoom_keys();
 void install_zoom_key_menu_hook() noexcept;
 void remove_zoom_key_menu_hook() noexcept;
-void update_zoom_key_menu(bool in_menu);
+void update_zoom_key_menu();
 }

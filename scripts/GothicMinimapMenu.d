@@ -58,6 +58,7 @@ prototype MinimapKeyValue(C_MENU_ITEM)
 {
     C_MENU_ITEM_DEF();
     type = MENU_ITEM_TEXT;
+    backpic = MENU_CHOICE_BACK_PIC;
     fontname = MENU_FONT_SMALL;
     posx = 5400;
     dimx = 2400;

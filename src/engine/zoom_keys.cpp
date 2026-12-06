@@ -39,6 +39,7 @@ MenuEvent original_menu_event{};
 bool hook_installed{};
 bool settings_visible{};
 std::optional<std::size_t> editing;
+int activation_key{};
 
 bool is_settings_menu(zCMenu* menu) {
     return menu && _stricmp(menu->GetName().ToChar(), settings_menu) == 0;
@@ -73,6 +74,10 @@ void show_binding(std::size_t index, int key, const char* prompt = nullptr) {
         value->SetText(prompt ? zSTRING(prompt) : key_name(key), 0, 1);
 }
 
+void check_activation_key_released() {
+    if (activation_key && zinput && !zinput->KeyPressed(activation_key)) activation_key = 0;
+}
+
 bool consume_menu_key(zCMenu* menu, int key) {
     const bool enter = key == KEY_RETURN || key == KEY_NUMPADENTER;
     if ((!editing && !enter) || !key || !zoptions || !zinput || !hWndApp || GetForegroundWindow() != hWndApp ||
@@ -85,8 +90,8 @@ bool consume_menu_key(zCMenu* menu, int key) {
             if (active == zCMenuItem::GetByName(zSTRING(bindings[index].label_item)) &&
                 zCMenuItem::GetByName(zSTRING(bindings[index].value_item))) {
                 editing = index;
+                activation_key = key;
                 show_binding(index, 0, "Press a key...");
-                // Holding Enter must not assign it through menu key repeat.
                 zinput->ResetRepeatKey(1);
                 return true;
             }
@@ -100,16 +105,27 @@ bool consume_menu_key(zCMenu* menu, int key) {
     const auto keys = read_zoom_keys();
     if (key == KEY_ESCAPE) {
         editing.reset();
+        activation_key = 0;
         show_binding(index, keys[index]);
         return true;
     }
+    // Resetting repeat does not discard an Enter already queued by the input
+    // backend. Wait for the initiating press to end before accepting a bind.
+    if (activation_key == key) return true;
+    check_activation_key_released();
+    if (activation_key) return true;
+
     if (key == KEY_BACKSPACE) key = 0;
     if (key && key == keys[1 - index]) {
         show_binding(index, 0, "Already used. Try again.");
         return true;
     }
 
-    zoptions->WriteInt(zSTRING("GothicMinimap"), bindings[index].scan_code_option, key, 0);
+    const auto* option = bindings[index].scan_code_option;
+    zoptions->WriteInt(zSTRING("GothicMinimap"), option, key, 0);
+    char message[96];
+    std::snprintf(message, sizeof(message), "union-hud: %s=%d", option, key);
+    log_line(message);
     editing.reset();
     show_binding(index, key);
     return true;
@@ -166,12 +182,15 @@ void remove_zoom_key_menu_hook() noexcept {
     if (hook_installed && configure_hook(false)) hook_installed = false;
 }
 
-void update_zoom_key_menu(bool in_menu) {
-    const bool visible = in_menu && is_settings_menu(zCMenu::GetActive());
-    if (!visible) editing.reset();
-    const bool lost_focus = editing && (!hWndApp || GetForegroundWindow() != hWndApp);
-    if (lost_focus) editing.reset();
-    if ((visible && !settings_visible && !editing) || lost_focus) {
+void update_zoom_key_menu() {
+    // Union can invoke both loop callbacks while a menu is active.
+    const bool visible = is_settings_menu(zCMenu::GetActive());
+    if (!visible) {
+        editing.reset();
+        activation_key = 0;
+    } else if (editing) {
+        check_activation_key_released();
+    } else if (!settings_visible) {
         const auto keys = read_zoom_keys();
         for (std::size_t index = 0; index < keys.size(); ++index)
             show_binding(index, keys[index], hook_installed ? nullptr : "Unavailable");

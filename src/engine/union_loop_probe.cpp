@@ -103,7 +103,7 @@ void __cdecl on_game_exit() {
 }
 
 void __cdecl on_menu_loop() {
-    Gothic_II_Addon::update_zoom_key_menu(true);
+    Gothic_II_Addon::update_zoom_key_menu();
     Gothic_II_Addon::read_union_hud_options(true);
     Gothic_II_Addon::update_union_hud_zoom_input(false);
     menu_options_previewed = true;
@@ -119,7 +119,7 @@ void __cdecl on_game_loop() {
     sample_bsp_once();
 #elif defined(GOTHIC_MINIMAP_UNION_HUD)
     if (menu_options_previewed) {
-        Gothic_II_Addon::update_zoom_key_menu(false);
+        Gothic_II_Addon::update_zoom_key_menu();
         Gothic_II_Addon::read_union_hud_options(false);
         menu_options_previewed = false;
     }
