@@ -82,8 +82,8 @@ target_link_libraries(GothicMinimapUnionPair PRIVATE map_preview)
 add_union_probe(GothicMinimapUnionHud union-hud GOTHIC_MINIMAP_UNION_BMP GOTHIC_MINIMAP_UNION_PAIR GOTHIC_MINIMAP_UNION_HUD)
 target_sources(GothicMinimapUnionHud PRIVATE
     src/engine/bsp_capture.cpp src/engine/world_texture.cpp src/engine/union_hud_probe.cpp
-    src/engine/tile_disk_cache.cpp src/engine/interior_map.cpp)
-target_link_libraries(GothicMinimapUnionHud PRIVATE map_preview)
+    src/engine/tile_disk_cache.cpp src/engine/interior_map.cpp src/engine/zoom_keys.cpp)
+target_link_libraries(GothicMinimapUnionHud PRIVATE detours map_preview)
 
 if(BUILD_TESTING)
     add_test(NAME plugin.pe32_x86 COMMAND "${CMAKE_COMMAND}"
