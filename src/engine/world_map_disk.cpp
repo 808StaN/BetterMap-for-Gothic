@@ -15,6 +15,8 @@ constexpr auto tile_pixels = minimap::Preview::detail_size * minimap::Preview::d
 constexpr auto tile_bytes = std::uint64_t(tile_pixels) * sizeof(minimap::Rgb);
 constexpr auto record_size = tile_bytes + sizeof(std::uint32_t);
 constexpr std::uint32_t archive_version = 0x31414d47; // GMA1
+constexpr std::uint32_t detail_version = 0x31444d47; // GMD1
+constexpr unsigned detail_slots = 256;
 
 struct Header {
     std::uint32_t version, slots;
@@ -30,6 +32,13 @@ struct Command {
     bool rebuild{};
     HudTilePixels pixels;
     std::vector<std::size_t> requested;
+    minimap::WorldMapTileId detail{};
+};
+
+struct DetailHeader {
+    std::uint64_t assets, revision;
+    std::uint32_t version, checksum;
+    int level, x, z;
 };
 
 class Archive {
@@ -103,6 +112,71 @@ class Archive {
         return pixels;
     }
 
+    fs::path detail_path(minimap::WorldMapTileId id, bool create) const {
+        auto directory = path_;
+        directory.replace_extension(L".detail");
+        if (create) fs::create_directory(directory);
+        const auto flags = GetFileAttributesW(directory.c_str());
+        if (flags == INVALID_FILE_ATTRIBUTES || (flags & FILE_ATTRIBUTE_REPARSE_POINT)) return {};
+        return directory / (std::to_wstring(id.level) + L"_" + std::to_wstring(id.key.x) + L"_" +
+            std::to_wstring(id.key.z) + L".tile");
+    }
+
+    HudTilePixels read_detail(minimap::WorldMapTileId id) const {
+        const auto file = detail_path(id, false);
+        if (file.empty()) return {};
+        std::ifstream input(file, std::ios::binary);
+        DetailHeader header{};
+        if (!input.read(reinterpret_cast<char*>(&header), sizeof(header)) || header.version != detail_version ||
+                header.assets != header_.assets || header.revision != header_.revision ||
+                header.level != id.level || header.x != id.key.x || header.z != id.key.z) return {};
+        auto pixels = std::make_shared<std::vector<minimap::Rgb>>(tile_pixels);
+        if (!input.read(reinterpret_cast<char*>(pixels->data()), tile_bytes) ||
+                header.checksum != map_tile_checksum(*pixels)) return {};
+        input.close();
+        std::error_code error;
+        fs::last_write_time(file, fs::file_time_type::clock::now(), error);
+        return pixels;
+    }
+
+    static void prune_details(const fs::path& directory, const fs::path& current) {
+        std::vector<std::pair<fs::file_time_type, fs::path>> older;
+        for (const auto& entry : fs::directory_iterator(directory)) {
+            std::error_code error;
+            if (entry.path() != current && entry.path().extension() == L".tile" && entry.is_regular_file(error)) {
+                const auto time = entry.last_write_time(error);
+                if (!error) older.emplace_back(time, entry.path());
+            }
+        }
+        if (older.size() < detail_slots) return;
+        std::sort(older.begin(), older.end());
+        for (std::size_t i = 0; i <= older.size() - detail_slots; ++i) DeleteFileW(older[i].second.c_str());
+    }
+
+    bool write_detail(minimap::WorldMapTileId id, const HudTilePixels& pixels) const {
+        if (!pixels || pixels->size() != tile_pixels) return false;
+        const auto file = detail_path(id, true);
+        if (file.empty()) return false;
+        const DetailHeader header{header_.assets, header_.revision, detail_version, map_tile_checksum(*pixels),
+            id.level, id.key.x, id.key.z};
+        const auto temporary = file.parent_path() / (std::to_wstring(GetCurrentProcessId()) + L".tmp");
+        const auto output = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (output == INVALID_HANDLE_VALUE) return false;
+        const auto put = [output](const void* bytes, DWORD size) {
+            DWORD written{};
+            return WriteFile(output, bytes, size, &written, nullptr) && written == size;
+        };
+        const bool ok = put(&header, sizeof(header)) && put(pixels->data(), DWORD(tile_bytes));
+        CloseHandle(output);
+        if (ok && MoveFileExW(temporary.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            prune_details(file.parent_path(), file);
+            return true;
+        }
+        DeleteFileW(temporary.c_str());
+        return false;
+    }
+
 public:
     ~Archive() { close(); }
 
@@ -128,6 +202,13 @@ public:
                 return {command.operation};
             staging_.clear();
             return {command.operation, open_existing(), true};
+        case AtlasDiskOperation::read_detail: {
+            AtlasDiskResult result{command.operation, true};
+            result.detail = read_detail(command.detail);
+            return result;
+        }
+        case AtlasDiskOperation::write_detail:
+            return {command.operation, write_detail(command.detail, command.pixels)};
         case AtlasDiskOperation::discard:
             close();
             return {command.operation, true};
@@ -216,6 +297,18 @@ void read_atlas_tiles(std::vector<std::size_t> slots) {
 }
 
 void publish_atlas_archive() { disk->submit({AtlasDiskOperation::publish}); }
+void read_atlas_detail(minimap::WorldMapTileId id) {
+    Command command{AtlasDiskOperation::read_detail};
+    command.detail = id;
+    disk->submit(std::move(command));
+}
+
+void write_atlas_detail(minimap::WorldMapTileId id, HudTilePixels pixels) {
+    Command command{AtlasDiskOperation::write_detail};
+    command.detail = id;
+    command.pixels = std::move(pixels);
+    disk->submit(std::move(command));
+}
 std::optional<AtlasDiskResult> take_atlas_disk_result() { return disk ? disk->take() : std::nullopt; }
 void discard_atlas_disk_work() noexcept { if (disk) disk->discard(); }
 void stop_atlas_disk() noexcept { delete std::exchange(disk, nullptr); }

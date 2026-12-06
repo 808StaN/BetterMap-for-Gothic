@@ -164,8 +164,21 @@ int main() try {
     const auto loaded = await_atlas(AtlasDiskOperation::read);
     check(loaded.tiles.size() == 1 && loaded.tiles.front().first == 1 && *loaded.tiles.front().second == *atlas_pixels,
         "visible atlas tile did not round-trip");
+    const minimap::WorldMapTileId zoom_detail{-4, original};
+    read_atlas_detail(zoom_detail);
+    check(!await_atlas(AtlasDiskOperation::read_detail).detail, "missing detail tile should be a cache miss");
+    write_atlas_detail(zoom_detail, atlas_pixels);
+    await_atlas(AtlasDiskOperation::write_detail);
+    stop_atlas_disk();
+    open_atlas_archive(world, geometry, 2);
+    check(await_atlas(AtlasDiskOperation::open).ready, "writing local detail invalidated the baked overview");
+    read_atlas_detail(zoom_detail);
+    const auto detail = await_atlas(AtlasDiskOperation::read_detail).detail;
+    check(detail && *detail == *atlas_pixels, "local detail did not survive a worker restart");
     open_atlas_archive(world, geometry + 1, 2);
     check(!await_atlas(AtlasDiskOperation::open).ready, "atlas from a different world revision was accepted");
+    read_atlas_detail(zoom_detail);
+    check(!await_atlas(AtlasDiskOperation::read_detail).detail, "stale local detail was accepted for a different revision");
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());

@@ -11,6 +11,7 @@ using InteriorTileSet = std::map<minimap::TileKey, InteriorTilePixels>;
 using DecorationTilePixels = std::shared_ptr<const std::vector<minimap::Texel>>;
 
 bool has_union_hud_tile(minimap::TileKey key) noexcept;
+bool union_hud_surface_ready() noexcept;
 bool set_union_hud_tile(const HudTile& tile);
 bool needs_union_hud_decorations(minimap::TileKey key) noexcept;
 void set_union_hud_decorations(minimap::TileKey key, DecorationTilePixels pixels);

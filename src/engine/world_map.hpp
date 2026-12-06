@@ -20,12 +20,15 @@ std::uint64_t world_map_identity() noexcept;
 void set_world_map_progress(int percent) noexcept;
 void clear_world_map_tiles() noexcept;
 bool update_world_map(oCWorld& world, minimap::Vec3 position, minimap::Vec3 heading);
+bool prepare_world_map(oCWorld& world);
 bool world_map_is_open() noexcept;
 void set_world_map_key(int key) noexcept;
 void close_world_map() noexcept;
 void reset_world_map() noexcept;
 std::optional<WorldMapTileRequest> world_map_tile_request();
+std::optional<WorldMapTileRequest> world_map_local_request(minimap::Vec3 hero_position);
 void set_world_map_tile(int level, HudTile tile);
+void skip_world_map_detail(minimap::WorldMapTileId id);
 
 zCTexture* upload_world_map_rgb(const minimap::Rgb* pixels, int side, zCTexture* format_source = nullptr);
 zCTexture* upload_world_map_argb(std::span<const std::uint32_t> pixels, int side);

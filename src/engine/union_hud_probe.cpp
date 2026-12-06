@@ -827,6 +827,9 @@ bool rebuild_panel(HudDimensions dimensions, minimap::Vec3 position) {
 } // namespace
 
 bool has_union_hud_tile(minimap::TileKey key) noexcept { return tiles.contains(key); }
+bool union_hud_surface_ready() noexcept {
+    return view && front_texture && parent == screen && texture_renderer == zrenderer;
+}
 
 zCTexture* upload_world_map_rgb(const minimap::Rgb* pixels, int side, zCTexture* format_source) {
     const auto upload = [&](zTRnd_TextureFormat pixel_format) {

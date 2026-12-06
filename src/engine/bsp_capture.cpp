@@ -896,10 +896,13 @@ struct AtlasBake {
     std::map<Id, std::size_t> slots;
     std::map<Id, std::vector<Rgb>> parents;
     std::optional<AtlasCapture> leaf;
+    std::optional<Id> local;
+    std::optional<AtlasCapture> local_capture;
+    unsigned prewarm_remaining = 3;
     std::size_t next{};
     std::uint64_t identity, revision;
     State state = State::checking;
-    bool disk_busy = true, rebuilding{};
+    bool disk_busy = true, rebuilding{}, detail_write_failed{};
 
     void add_subtree(Id id) {
         if (!plan.contains(id)) return;
@@ -936,6 +939,8 @@ struct AtlasBake {
         state = State::failed;
         disk_busy = false;
         leaf.reset();
+        local.reset();
+        local_capture.reset();
         parents.clear();
         discard_atlas_disk_work();
         set_world_map_progress(-2);
@@ -944,6 +949,18 @@ struct AtlasBake {
 
     void finish_disk(AtlasDiskResult result) {
         disk_busy = false;
+        if (result.operation == AtlasDiskOperation::read_detail) {
+            if (local && result.detail) {
+                set_world_map_tile(local->level, {local->key, std::move(result.detail)});
+                local.reset();
+            }
+            return; // A miss starts a new capture, subject to the frame budget.
+        }
+        if (result.operation == AtlasDiskOperation::write_detail) {
+            if (!result.ok && !std::exchange(detail_write_failed, true))
+                log_line("world-map: could not cache a detailed tile");
+            return;
+        }
         if (!result.ok) {
             if (result.operation == AtlasDiskOperation::read && !rebuilding) {
                 log_line("world-map: rebuilding damaged atlas");
@@ -952,6 +969,8 @@ struct AtlasBake {
                 state = State::checking;
                 set_world_map_progress(-1);
                 next = 0;
+                local.reset();
+                local_capture.reset();
                 open_atlas_archive(identity, revision, order.size(), true);
             } else {
                 fail();
@@ -979,6 +998,8 @@ struct AtlasBake {
                 set_world_map_tile(id.level, {id.key, std::move(pixels)});
             }
             break;
+        case AtlasDiskOperation::read_detail:
+        case AtlasDiskOperation::write_detail:
         case AtlasDiskOperation::discard:
             break;
         }
@@ -1015,9 +1036,9 @@ struct AtlasBake {
         disk_busy = true;
     }
 
-    void read_visible() {
+    bool read_visible() {
         auto request = world_map_tile_request();
-        if (!request) return;
+        if (!request) return false;
         std::ranges::stable_sort(request->keys, {}, [&](minimap::TileKey key) {
             return std::abs(key.x - request->nearest.x) + std::abs(key.z - request->nearest.z);
         });
@@ -1027,25 +1048,81 @@ struct AtlasBake {
             if (entry != slots.end()) wanted.push_back(entry->second);
             if (wanted.size() == 8) break;
         }
-        if (wanted.empty()) return;
+        if (wanted.empty()) return false;
         read_atlas_tiles(std::move(wanted));
         disk_busy = true;
+        return true;
     }
 
-    void step(const zCBspTree& tree, Clock::time_point deadline) {
+    void step_local(const zCBspTree& tree, Vec3 origin, Clock::time_point deadline) {
+        const bool prewarm = !world_map_is_open();
+        if (prewarm && !prewarm_remaining && !local) return;
+        const auto request = world_map_local_request(origin);
+        const bool still_needed = request && local && request->level == local->level &&
+            std::ranges::binary_search(request->keys, local->key);
+        if (!still_needed) {
+            local.reset();
+            local_capture.reset();
+        }
+        if (!request) return;
+        if (!local) {
+            if (prewarm && !prewarm_remaining) return;
+            const auto nearest = std::ranges::min_element(request->keys, {}, [&](minimap::TileKey key) {
+                return std::abs(key.x - request->nearest.x) + std::abs(key.z - request->nearest.z);
+            });
+            local = Id{request->level, *nearest};
+            if (prewarm) --prewarm_remaining;
+            read_atlas_detail(*local);
+            disk_busy = true;
+            return;
+        }
+        if (Clock::now() >= deadline) return;
+        const auto id = *local;
+        try {
+            if (!local_capture) local_capture.emplace(minimap::world_map_tile_region(id.key, id.level));
+            if (!local_capture->step(tree, deadline)) return;
+            auto pixels = std::make_shared<const std::vector<Rgb>>(std::move(local_capture->capture.preview).take_pixels());
+            set_world_map_tile(id.level, {id.key, pixels});
+            write_atlas_detail(id, std::move(pixels));
+            disk_busy = true;
+        } catch (const std::exception& error) {
+            log_line(error.what());
+            skip_world_map_detail(id);
+        }
+        local.reset();
+        local_capture.reset();
+    }
+
+    void step(const zCBspTree& tree, Vec3 origin, Clock::time_point deadline) {
         if (disk_busy) {
             auto result = take_atlas_disk_result();
             if (!result) return;
             finish_disk(std::move(*result));
         }
         if (disk_busy) return;
-        if (state == State::building) bake(tree, deadline);
-        else if (state == State::ready) read_visible();
+        if (state == State::building && Clock::now() < deadline) bake(tree, deadline);
+        else if (state == State::ready && !read_visible()) step_local(tree, origin, deadline);
     }
 };
 
 std::optional<AtlasBake> atlas_bake;
 bool atlas_start_failed{};
+
+void prepare_atlas(oCWorld& world, Vec3 origin, Clock::time_point deadline) noexcept {
+    if (atlas_start_failed) return;
+    try {
+        if (!prepare_world_map(world)) return;
+        if (!atlas_bake) atlas_bake.emplace(world.bspTree, world_map_identity());
+        atlas_bake->step(world.bspTree, origin, deadline);
+    } catch (const std::exception& error) {
+        log_line(error.what());
+        if (atlas_bake) atlas_bake->fail();
+        else {
+            atlas_start_failed = true;
+            set_world_map_progress(-2);
+        }
+    }
+}
 
 std::optional<DecorationCapture> decoration_job;
 
@@ -1289,18 +1366,7 @@ void update_union_hud_probe() noexcept {
     try {
         if (update_world_map(*world, origin, heading)) {
             update_union_hud_zoom_input(false);
-            if (atlas_start_failed) return;
-            try {
-                if (!atlas_bake) atlas_bake.emplace(tree, world_map_identity());
-                atlas_bake->step(tree, Clock::now() + std::chrono::milliseconds(4));
-            } catch (const std::exception& error) {
-                log_line(error.what());
-                if (atlas_bake) atlas_bake->fail();
-                else {
-                    atlas_start_failed = true;
-                    set_world_map_progress(-2);
-                }
-            }
+            prepare_atlas(*world, origin, Clock::now() + std::chrono::milliseconds(4));
             return;
         }
     } catch (...) {
@@ -1421,6 +1487,12 @@ void update_union_hud_probe() noexcept {
     }
     const double capture_ms = std::chrono::duration<double, std::milli>(Clock::now() - capture_start).count();
     redraw_union_hud(origin, heading, capture_ms);
+    if (union_hud_surface_ready() && has_union_hud_tile(center)) {
+        // The small map gets its normal budget first. Disk work may still be
+        // queued when there's no frame time left for engine geometry.
+        const auto background_deadline = (std::min)(deadline, Clock::now() + std::chrono::microseconds(650));
+        prepare_atlas(*world, origin, background_deadline);
+    }
 }
 #else
 void capture_union_bmp_once() noexcept {

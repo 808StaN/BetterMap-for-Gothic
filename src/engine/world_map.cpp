@@ -13,6 +13,7 @@
 #include <limits>
 #include <locale>
 #include <map>
+#include <set>
 #include <sstream>
 
 namespace Gothic_II_Addon {
@@ -51,9 +52,10 @@ zCTexture* mouse_arrow{};
 zCTexture* route_strip{};
 zCTexture* route_cap{};
 std::map<AtlasKey, AtlasTile> tiles;
+std::set<AtlasKey> unavailable_detail;
 std::uint64_t frame{};
 std::uint64_t world_identity{};
-bool world_ready{}, close_requested{}, pin_save_failed{};
+bool world_ready{}, destination_loaded{}, close_requested{}, pin_save_failed{};
 int toggle_key = KEY_F7;
 bool toggle_held = true;
 int wheel_steps{};
@@ -170,8 +172,7 @@ void read_pointer(int width, int height) {
     if (wheel && camera.viewport.contains(cursor)) {
         first_click.reset();
         const auto fit_scale = camera.scale() / camera.zoom;
-        const auto finest_span = minimap::world_map_tile_side(pyramid->finest_level());
-        const double maximum = (std::max)(1.0, 1.35 * atlas_tile_pixels / (finest_span * fit_scale));
+        const double maximum = minimap::world_map_max_zoom(fit_scale, overview_level);
         camera.zoom_at(cursor, std::pow(1.25, wheel), maximum);
     }
     if (left && !left_down) {
@@ -200,7 +201,8 @@ void read_pointer(int width, int height) {
 
 int detail_level() {
     return minimap::world_map_detail_level(camera.scale(),
-        (std::max)(camera.viewport.width(), camera.viewport.height()), overview_level, pyramid->finest_level());
+        (std::max)(camera.viewport.width(), camera.viewport.height()), overview_level,
+        (std::min)(pyramid->finest_level(), minimap::world_map_local_finest_level));
 }
 
 template<class Visit>
@@ -504,8 +506,9 @@ bool prepare_textures() {
     ++frame;
     const auto now = GetTickCount64();
     AtlasTile* next{};
-    const int desired = detail_level();
-    for (const int level : {overview_level, desired}) {
+    const int desired = detail_level(), baked = (std::max)(pyramid->finest_level(), desired);
+    for (int level = overview_level; level >= desired; --level) {
+        if (level != overview_level && level != baked && level != desired) continue;
         for_visible_tiles(level, [&](AtlasKey id) {
             if (auto entry = tiles.find(id); entry != tiles.end()) {
                 entry->second.last_seen = frame;
@@ -513,7 +516,6 @@ bool prepare_textures() {
                 if (!next && !tile.texture && now >= tile.retry_upload) next = &tile;
             }
         });
-        if (level == desired) break;
     }
     if (next) {
         if (auto* texture = upload_world_map_rgb(next->pixels->data(), atlas_tile_pixels, white)) {
@@ -524,12 +526,16 @@ bool prepare_textures() {
         }
     }
     // Keep the previous zoom layer while the new layer is being read and uploaded.
-    bool ready = true;
-    for_visible_tiles(desired, [&](AtlasKey id) {
-        const auto tile = tiles.find(id);
-        if (tile == tiles.end() || !tile->second.texture) ready = false;
-    });
-    if (ready) shown_level = desired;
+    const auto ready = [](int level) {
+        bool complete = true;
+        for_visible_tiles(level, [&](AtlasKey id) {
+            const auto tile = tiles.find(id);
+            if ((tile == tiles.end() || !tile->second.texture) && !unavailable_detail.contains(id)) complete = false;
+        });
+        return complete;
+    };
+    if (ready(desired)) shown_level = desired;
+    else if (shown_level > baked && ready(baked)) shown_level = baked;
     if (shown_level != desired) {
         for_visible_tiles(shown_level, [](AtlasKey id) {
             if (auto tile = tiles.find(id); tile != tiles.end()) tile->second.last_seen = frame;
@@ -575,7 +581,6 @@ bool init_world(oCWorld& world) {
     world_top = box.maxs[1] + 150;
     world_bottom = box.mins[1] - 150;
     world_identity = pin_world_identity(world);
-    load_destination();
     world_ready = true;
     return true;
 }
@@ -584,6 +589,10 @@ bool init_world(oCWorld& world) {
 void set_world_map_key(int key) noexcept { toggle_key = key; }
 
 bool world_map_is_open() noexcept { return view != nullptr; }
+
+bool prepare_world_map(oCWorld& world) {
+    return toggle_key && (world_ready || init_world(world));
+}
 
 void close_world_map() noexcept {
     auto* panel = std::exchange(view, nullptr);
@@ -607,11 +616,12 @@ void reset_world_map() noexcept {
     close_world_map();
     release_textures();
     tiles.clear();
+    unavailable_detail.clear();
     pyramid.reset();
     bake_percent = -1;
     destination.reset();
     route = {};
-    world_ready = pin_save_failed = false;
+    world_ready = destination_loaded = pin_save_failed = false;
 }
 
 const minimap::WorldMapPyramid& world_map_pyramid() noexcept { return *pyramid; }
@@ -621,6 +631,7 @@ void set_world_map_progress(int percent) noexcept { bake_percent = percent; }
 void clear_world_map_tiles() noexcept {
     for (auto& [id, tile] : tiles) release_texture(tile.texture);
     tiles.clear();
+    unavailable_detail.clear();
     shown_level = overview_level;
 }
 
@@ -635,7 +646,11 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     }
     if (!view) {
         if (!toggle || !can_open_map() || ogame->IsOnPause() || zrenderer->GetSurfaceLost()) return false;
-        if (!world_ready && !init_world(world)) return false;
+        if (!prepare_world_map(world)) return false;
+        if (!destination_loaded) {
+            load_destination();
+            destination_loaded = true;
+        }
         auto panel = std::make_unique<AtlasView>();
         parent = screen;
         parent->InsertItem(panel.get());
@@ -678,18 +693,53 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
 }
 
 std::optional<WorldMapTileRequest> world_map_tile_request() {
-    if (!view) return {};
-    const int desired = detail_level();
+    const auto center = view ? camera.center :
+        Point{(camera.bounds.left + camera.bounds.right) * 0.5, (camera.bounds.top + camera.bounds.bottom) * 0.5};
+    const int desired = view ? (std::max)(pyramid->finest_level(), detail_level()) : overview_level;
     for (const int level : {overview_level, desired}) {
-        WorldMapTileRequest request{level, {}, minimap::world_map_tile_at(camera.center.x, -camera.center.y, level)};
-        for_visible_tiles(level, [&](AtlasKey id) {
-            if (!tiles.contains(id)) request.keys.push_back(id.key);
-        });
+        WorldMapTileRequest request{level, {}, minimap::world_map_tile_at(center.x, -center.y, level)};
+        if (view) {
+            for_visible_tiles(level, [&](AtlasKey id) {
+                if (!tiles.contains(id)) request.keys.push_back(id.key);
+            });
+        } else {
+            const auto& [first, last] = pyramid->bounds.front();
+            for (int x = first.x; x <= last.x; ++x)
+                for (int z = first.z; z <= last.z; ++z)
+                    if (!tiles.contains({level, {x, z}})) request.keys.push_back({x, z});
+        }
         if (!request.keys.empty()) return request;
         if (level == desired) break;
     }
     return {};
 }
+
+std::optional<WorldMapTileRequest> world_map_local_request(Vec3 hero) {
+    const int level = view ? detail_level() :
+        (std::min)(pyramid->finest_level() - 1, minimap::world_map_previous_finest_level);
+    if (level >= pyramid->finest_level() || level < minimap::world_map_local_finest_level) return {};
+    const auto focus = view ? camera.center : Point{hero.x, -hero.z};
+    WorldMapTileRequest request{level, {}, minimap::world_map_tile_at(focus.x, -focus.y, level)};
+    if (view) {
+        for_visible_tiles(level, [&](AtlasKey id) {
+            if (!tiles.contains(id) && !unavailable_detail.contains(id)) request.keys.push_back(id.key);
+        });
+    } else {
+        const auto [cx, cz] = request.nearest;
+        for (int x = cx - 1; x <= cx + 1; ++x) {
+            for (int z = cz - 1; z <= cz + 1; ++z) {
+                const auto region = minimap::world_map_tile_region({x, z}, level);
+                if (!tiles.contains({level, {x, z}}) && !unavailable_detail.contains({level, {x, z}}) &&
+                        region.overlaps(camera.bounds.left, -camera.bounds.bottom, camera.bounds.right, -camera.bounds.top))
+                    request.keys.push_back({x, z});
+            }
+        }
+    }
+    if (request.keys.empty()) return {};
+    return request;
+}
+
+void skip_world_map_detail(AtlasKey id) { unavailable_detail.insert(id); }
 
 void set_world_map_tile(int level, HudTile tile) {
     const AtlasKey id{level, tile.key};
@@ -703,8 +753,8 @@ void set_world_map_tile(int level, HudTile tile) {
         if (oldest == tiles.end()) {
             // A zoomed view can overlap several cached levels. Its overview
             // and selected level are more useful than intermediate fallbacks.
-            oldest = std::find_if(tiles.begin(), tiles.end(), [](const auto& entry) {
-                return entry.first.level != overview_level && entry.first.level != detail_level();
+            oldest = std::find_if(tiles.begin(), tiles.end(), [&](const auto& entry) {
+                return entry.first.level != overview_level && entry.first.level != level;
             });
         }
         if (oldest == tiles.end()) return;

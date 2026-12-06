@@ -461,6 +461,11 @@ int main() {
     const WorldMapPyramid pyramid({-1400, -1600, 3700, 400}, 1);
     check(pyramid.finest_level() == -3 && pyramid.contains({-3, {-1, -1}}) &&
         !pyramid.contains({-3, {-20, -1}}), "baked world bounds cap the finest tile grid");
+    const double fit_scale = 0.02;
+    const double maximum = world_map_max_zoom(fit_scale, 5);
+    check(std::abs(maximum * fit_scale * world_map_tile_side(-3) - 1.5 * Preview::detail_size) < 1e-8 &&
+        world_map_detail_level(fit_scale * maximum, 1600, 5, world_map_local_finest_level) == -4,
+        "wide worlds retain the old maximum zoom and can display smaller local detail tiles");
     std::array<Rgb, 16> child{};
     std::array<Rgb, 16> parent{};
     child[0] = {200, 80, 40};
