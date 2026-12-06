@@ -25,6 +25,8 @@ constexpr Binding bindings[]{
         "GOTHICMINIMAP:MENUITEM_SETTINGS_ZOOMOUTVALUE", 0},
     {"ZoomInKey", "ZoomInScanCode", "GOTHICMINIMAP:MENUITEM_SETTINGS_ZOOMIN",
         "GOTHICMINIMAP:MENUITEM_SETTINGS_ZOOMINVALUE", 1},
+    {nullptr, "WorldMapScanCode", "GOTHICMINIMAP:MENUITEM_SETTINGS_WORLDMAP",
+        "GOTHICMINIMAP:MENUITEM_SETTINGS_WORLDMAPVALUE", 0},
 };
 // Choice indices used before direct key assignment, including Off.
 struct LegacyKey { int code; const char* name; };
@@ -99,7 +101,7 @@ bool consume_menu_key(zCMenu* menu, int key) {
     if (!is_keyboard_key(key)) return true;
     zinput->ResetRepeatKey(1);
     const auto index = *editing;
-    const auto keys = read_zoom_keys();
+    const auto keys = read_map_keys();
     if (key == KEY_ESCAPE) {
         editing.reset();
         activation_key = 0;
@@ -113,9 +115,11 @@ bool consume_menu_key(zCMenu* menu, int key) {
     if (activation_key) return true;
 
     if (key == KEY_BACKSPACE) key = 0;
-    if (key && key == keys[1 - index]) {
-        show_binding(index, 0, "Already used. Try again.");
-        return true;
+    for (std::size_t other = 0; key && other < keys.size(); ++other) {
+        if (other != index && keys[other] == key) {
+            show_binding(index, 0, "Already used. Try again.");
+            return true;
+        }
     }
 
     const auto* option = bindings[index].scan_code_option;
@@ -146,8 +150,8 @@ bool configure_hook(bool install) noexcept {
 }
 }
 
-std::array<int, 2> read_zoom_keys() {
-    std::array keys{legacy_keys[0].code, legacy_keys[1].code};
+std::array<int, 3> read_map_keys() {
+    std::array keys{legacy_keys[0].code, legacy_keys[1].code, KEY_F7};
     if (!zoptions) return keys;
     const zSTRING section("GothicMinimap");
     const int previous_read_mode = std::exchange(zoptions->m_bReadTemp, 0);
@@ -160,9 +164,14 @@ std::array<int, 2> read_zoom_keys() {
                 continue;
             }
         }
-        const int choice = zoptions->ReadInt(section, binding.legacy_option, binding.default_index);
-        const int valid_choice = choice >= 0 && choice < int(std::size(legacy_keys)) ? choice : binding.default_index;
-        keys[index] = legacy_keys[valid_choice].code;
+        if (binding.legacy_option) {
+            const int choice = zoptions->ReadInt(section, binding.legacy_option, binding.default_index);
+            const int valid_choice = choice >= 0 && choice < int(std::size(legacy_keys)) ? choice : binding.default_index;
+            keys[index] = legacy_keys[valid_choice].code;
+        } else if (keys[index] == keys[0] || keys[index] == keys[1]) {
+            // Existing installations may already use F7 for a zoom shortcut.
+            keys[index] = 0;
+        }
     }
     zoptions->m_bReadTemp = previous_read_mode;
     return keys;
@@ -188,7 +197,7 @@ void update_zoom_key_menu() {
     } else if (editing) {
         check_activation_key_released();
     } else if (!settings_visible) {
-        const auto keys = read_zoom_keys();
+        const auto keys = read_map_keys();
         for (std::size_t index = 0; index < keys.size(); ++index)
             show_binding(index, keys[index], hook_installed ? nullptr : "Unavailable");
     }

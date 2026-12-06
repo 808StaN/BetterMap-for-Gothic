@@ -2,6 +2,7 @@
 #include "map/hud_layout.hpp"
 #include "map/hud_tile.hpp"
 #include "map/interior_plan.hpp"
+#include "map/world_map.hpp"
 
 #include <array>
 #include <cmath>
@@ -426,5 +427,32 @@ int main() {
     const auto small_edge = live_arrow(87, 64, 24);
     check((small_edge >> 24) > 0 && (small_edge >> 24) < (live_arrow(87, 64, 96) >> 24) &&
         (small_edge & 0x00ffffff) == 0x272017, "small HUD sizes filter the dark arrow edge over the screen pixel");
+
+    WorldMapCamera atlas{{25, 45, 1225, 645}, {-6000, -3000, 6000, 3000}};
+    atlas.constrain();
+    const Point cursor{775, 420};
+    const auto pin = atlas.unproject(cursor);
+    atlas.zoom_at(cursor, 2, 8);
+    const auto zoomed_pin = atlas.project(pin);
+    check(std::hypot(zoomed_pin.x - cursor.x, zoomed_pin.y - cursor.y) < 1e-8,
+        "world map sticks to the point under the cursor when zooming");
+    atlas.pan({-45, 25});
+    const auto dragged_pin = atlas.project(pin);
+    check(std::hypot(dragged_pin.x - cursor.x + 45, dragged_pin.y - cursor.y - 25) < 1e-8,
+        "world map projection and pin selection use the same camera after dragging");
+    atlas.pan({-100000, 100000});
+    const auto visible = atlas.visible_world();
+    check(visible.right == atlas.bounds.right && visible.top == atlas.bounds.top,
+        "dragging cannot move the world out of the viewport");
+    const auto atlas_key = world_map_tile_at(-1, -3201, 0);
+    const auto atlas_tile = world_map_tile_region(atlas_key, 0), hud_tile = hud_tile_region(atlas_key);
+    check(atlas_key == TileKey{-1, -2} && atlas_tile.x == hud_tile.x && atlas_tile.z == hud_tile.z &&
+        atlas_tile.radius == hud_tile.radius, "finest atlas tiles align with cached HUD tiles across the origin");
+    Point from{-40, 10}, to{440, 10};
+    check(clip_map_segment({0, 0, 400, 30}, from, to) && from.x == 0 && to.x == 400 && from.y == to.y,
+        "route segments crossing both sides are clipped to the map frame");
+    from = {-40, 35};
+    to = {440, 35};
+    check(!clip_map_segment({0, 0, 400, 30}, from, to), "route segments outside the map frame are hidden");
     return failures ? 1 : 0;
 }

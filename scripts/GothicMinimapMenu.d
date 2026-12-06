@@ -195,3 +195,16 @@ instance MenuItem_Settings_AnimationsChoice(MinimapOptionChoice)
     posy = 6400;
     onchgsetoption = "MapAnimations";
 };
+
+instance MenuItem_Settings_WorldMap(MinimapOptionLabel)
+{
+    flags = flags & ~IT_EFFECTS_NEXT;
+    text[0] = "World map key";
+    posy = 7070;
+};
+
+instance MenuItem_Settings_WorldMapValue(MinimapKeyValue)
+{
+    text[0] = "F7";
+    posy = 6950;
+};

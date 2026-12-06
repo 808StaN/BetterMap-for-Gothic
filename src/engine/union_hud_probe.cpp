@@ -3,6 +3,7 @@
 
 #include "core/log.hpp"
 #include "engine/union_hud_probe.hpp"
+#include "engine/world_map.hpp"
 #include "engine/zoom_keys.hpp"
 #include "map/hud_layout.hpp"
 
@@ -309,7 +310,7 @@ public:
         zCView(x, hud_margin, x + dimensions.width, hud_margin + dimensions.height) {}
 
     void Blit() override {
-        if (this != view || !hud_visible || parent != screen || !front_texture ||
+        if (this != view || !hud_visible || parent != screen || !front_texture || world_map_is_open() ||
                 !zrenderer || texture_renderer != zrenderer || zrenderer->GetSurfaceLost()) return;
 
         Point heading = live_heading;
@@ -824,6 +825,35 @@ bool rebuild_panel(HudDimensions dimensions, minimap::Vec3 position) {
 
 bool has_union_hud_tile(minimap::TileKey key) noexcept { return tiles.contains(key); }
 
+HudTilePixels union_hud_tile_pixels(minimap::TileKey key) noexcept {
+    const auto it = tiles.find(key);
+    return it != tiles.end() ? it->second.pixels : nullptr;
+}
+
+zCTexture* upload_world_map_rgb(const minimap::Rgb* pixels, int side, zCTexture* format_source) {
+    const auto upload = [&](zTRnd_TextureFormat pixel_format) {
+        return upload_surface(pixel_format, side, nullptr, [&](unsigned char* buffer, int pitch, int) {
+            for (int y = 0; y < side; ++y) {
+                const auto* source = pixels + y * side;
+                auto* row = buffer + y * pitch;
+                for (int x = 0; x < side; ++x) {
+                    const auto [r, g, b] = source[x];
+                    if (pixel_format == zRND_TEX_FORMAT_ARGB_8888)
+                        reinterpret_cast<std::uint32_t*>(row)[x] = 0xff000000u | (r << 16) | (g << 8) | b;
+                    else
+                        reinterpret_cast<std::uint16_t*>(row)[x] =
+                            static_cast<std::uint16_t>(((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3));
+                }
+            }
+        });
+    };
+    if (format_source) return upload(format_source->GetTextureInfo().texFormat);
+    if (zrenderer->SupportsTextureFormatHardware(zRND_TEX_FORMAT_ARGB_8888)) {
+        if (auto* texture = upload(zRND_TEX_FORMAT_ARGB_8888)) return texture;
+    }
+    return upload(zRND_TEX_FORMAT_RGB_565);
+}
+
 bool set_union_hud_tile(const HudTile& tile) {
     const auto now = animations_enabled ? terrain_time_ms() : 0;
     const bool inserted = tiles.try_emplace(tile.key, TerrainTile{tile.pixels, now}).second;
@@ -1048,9 +1078,10 @@ void read_union_hud_options(bool menu_preview) {
     follow_heading = zoptions->ReadInt(section, "Orientation", 0) != 1;
     if (!menu_preview) {
         set_map_animations(zoptions->ReadInt(section, "MapAnimations", 1) != 0);
-        const auto [out_key, in_key] = read_zoom_keys();
+        const auto [out_key, in_key, world_key] = read_map_keys();
         zoom_out_key = out_key;
         zoom_in_key = in_key;
+        set_world_map_key(world_key);
         const char* zoom_option = "ZoomPercentHundredths";
         const double saved_zoom = zoptions->EntryExists(section, zoom_option) ?
             zoptions->ReadInt(section, zoom_option, 0) / 100.0 : 0;
