@@ -2,6 +2,7 @@
 #include "map/hud_layout.hpp"
 #include "map/hud_tile.hpp"
 #include "map/interior_plan.hpp"
+#include "map/route_stroke.hpp"
 #include "map/world_map.hpp"
 
 #include <array>
@@ -503,5 +504,33 @@ int main() {
     from = {-40, 35};
     to = {440, 35};
     check(!clip_map_segment({0, 0, 400, 30}, from, to), "route segments outside the map frame are hidden");
+
+    constexpr int stroke_side = 24;
+    const auto render_stroke = [](std::initializer_list<Point> points) {
+        std::array<RouteCoverage, stroke_side * stroke_side> mask{};
+        for (auto point = points.begin() + 1; point != points.end(); ++point) {
+            rasterize_route_segment(*(point - 1), *point, {0, 0, stroke_side, stroke_side},
+                [&](int x, int y, RouteCoverage sample) {
+                    auto& pixel = mask.at(y * stroke_side + x);
+                    pixel.outline |= sample.outline;
+                    pixel.core |= sample.core;
+                });
+        }
+        std::array<std::uint32_t, mask.size()> pixels;
+        std::transform(mask.begin(), mask.end(), pixels.begin(),
+            [](auto pixel) { return route_coverage_argb(pixel, {40, 31, 23}, {249, 203, 112}); });
+        return pixels;
+    };
+    const auto diagonal = render_stroke({{-10, 4}, {30, 20}});
+    check(diagonal == render_stroke({{-10, 4}, {10, 12}, {30, 20}}),
+        "splitting a clipped diagonal into segments leaves identical coverage");
+    check(std::any_of(diagonal.begin(), diagonal.end(), [](auto pixel) {
+        const auto alpha = pixel >> 24;
+        return alpha > 0 && alpha < 255;
+    }), "a diagonal route has partially covered edge pixels");
+    const auto corner = render_stroke({{4, 17}, {12, 6}, {18, 19}});
+    check(corner[6 * stroke_side + 12] == 0xfff9cb70 &&
+            corner == render_stroke({{4, 17}, {12, 6}, {18, 19}, {12, 6}, {4, 17}}),
+        "rounded route joins keep the gold core and overlapping segments do not increase opacity");
     return failures ? 1 : 0;
 }

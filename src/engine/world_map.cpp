@@ -5,6 +5,7 @@
 #include "engine/world_map.hpp"
 #include "engine/world_map_route.hpp"
 #include "map/hud_layout.hpp"
+#include "map/route_stroke.hpp"
 
 #include <array>
 #include <cstdio>
@@ -53,8 +54,10 @@ zCRenderer* texture_renderer{};
 zCTexture* white{};
 zCTexture* hero_arrow{};
 zCTexture* mouse_arrow{};
-zCTexture* route_strip{};
-zCTexture* route_cap{};
+constexpr int route_tile_side = 128;
+std::map<TileKey, zCTexture*> route_textures;
+std::optional<std::array<double, 7>> route_projection;
+ULONGLONG route_retry_upload{};
 std::map<AtlasKey, AtlasTile> tiles;
 std::set<AtlasKey> unavailable_detail;
 std::uint64_t frame{};
@@ -338,30 +341,43 @@ void diamond(Point pos, double radius, Rgb color) {
 void stroke(Point a, Point b, double width, Rgb color) {
     const auto length = std::hypot(b.x - a.x, b.y - a.y);
     if (length < 0.1) return;
-    const double half = width * 0.5 + (route_strip ? 0.8 : 0);
+    const double half = width * 0.5;
     const Point offset{(b.y - a.y) / length * half, (a.x - b.x) / length * half};
     zTRndSimpleVertex vertices[]{
         vertex({a.x + offset.x, a.y + offset.y}, {0, 0}, color),
         vertex({b.x + offset.x, b.y + offset.y}, {1, 0}, color),
         vertex({b.x - offset.x, b.y - offset.y}, {1, 1}, color),
         vertex({a.x - offset.x, a.y - offset.y}, {0, 1}, color)};
-    zrenderer->DrawPolySimple(route_strip ? route_strip : white, vertices, int(std::size(vertices)));
+    zrenderer->DrawPolySimple(white, vertices, int(std::size(vertices)));
 }
 
-void draw_route(double width, Rgb color, MapRect clip) {
-    clip = {clip.left - 5, clip.top - 5, clip.right + 5, clip.bottom + 5};
-    for (std::size_t i = 1; i < route.points.size(); ++i) {
-        const auto& a = route.points[i - 1];
-        const auto& b = route.points[i];
-        auto from = camera.project({a.x, -a.z}), to = camera.project({b.x, -b.z});
-        if (minimap::clip_map_segment(clip, from, to)) stroke(from, to, width, color);
+std::array<double, 7> route_projection_key() {
+    const auto& port = camera.viewport;
+    return {camera.center.x, camera.center.y, camera.scale(), port.left, port.top, port.right, port.bottom};
+}
+
+void draw_route() {
+    if (route.points.size() < 2) return;
+    if (route_projection == route_projection_key()) {
+        // The coverage is already filtered at screen resolution.
+        zrenderer->SetBilerpFilterEnabled(false);
+        for (const auto& [key, texture] : route_textures) {
+            const double x = key.x * route_tile_side, y = key.z * route_tile_side;
+            quad(texture, {x, y, x + route_tile_side, y + route_tile_side}, {0, 0, 1, 1}, untinted);
+        }
+        zrenderer->SetBilerpFilterEnabled(true);
+        return;
     }
-    if (!route_cap || route.points.size() < 2) return;
-    const double half = width * 0.5 + 0.8;
-    for (const auto& position : route.points) {
-        const auto point = camera.project({position.x, -position.z});
-        if (clip.contains(point)) quad(route_cap, {point.x - half, point.y - half, point.x + half, point.y + half},
-            {0, 0, 1, 1}, color);
+    // Keep a visible route if the renderer cannot allocate the alpha textures.
+    const auto& port = camera.viewport;
+    const MapRect clip{port.left - 3, port.top - 3, port.right + 3, port.bottom + 3};
+    for (const auto& [width, color] : {std::pair{6.0, shadow}, std::pair{3.2, gold}}) {
+        for (std::size_t i = 1; i < route.points.size(); ++i) {
+            const auto& a = route.points[i - 1];
+            const auto& b = route.points[i];
+            auto from = camera.project({a.x, -a.z}), to = camera.project({b.x, -b.z});
+            if (minimap::clip_map_segment(clip, from, to)) stroke(from, to, width, color);
+        }
     }
 }
 
@@ -468,10 +484,8 @@ public:
         renderer.SetAlphaBlendFactor(factor);
 
         const auto& port = camera.viewport;
-        // Keep the trim and the round joints the same width at every zoom.
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
-        draw_route(6, shadow, port);
-        draw_route(3.2, gold, port);
+        draw_route();
         if (!route.reaches_pin && !route.points.empty()) {
             const auto& end = route.points.back();
             const auto point = camera.project({end.x, -end.z});
@@ -537,12 +551,62 @@ void release_texture(zCTexture*& texture) {
     if (auto* old = std::exchange(texture, nullptr)) old->Release();
 }
 
+void release_route_textures() {
+    route_projection.reset();
+    for (auto& [key, texture] : route_textures) release_texture(texture);
+    route_textures.clear();
+}
+
+void prepare_route_textures(ULONGLONG now) {
+    if (route.points.size() < 2) return;
+    const auto projection = route_projection_key();
+    if (route_projection == projection || now < route_retry_upload) return;
+
+    constexpr auto tile_area = route_tile_side * route_tile_side;
+    std::map<TileKey, std::array<minimap::RouteCoverage, tile_area>> coverage;
+    const auto add = [&](int x, int y, minimap::RouteCoverage sample) {
+        const TileKey key{x / route_tile_side, y / route_tile_side};
+        auto& pixel = coverage[key][(y % route_tile_side) * route_tile_side + x % route_tile_side];
+        pixel.outline |= sample.outline;
+        pixel.core |= sample.core;
+    };
+    auto from = camera.project({route.points.front().x, -route.points.front().z});
+    for (std::size_t i = 1; i < route.points.size(); ++i) {
+        const auto& position = route.points[i];
+        const auto to = camera.project({position.x, -position.z});
+        minimap::rasterize_route_segment(from, to, camera.viewport, add);
+        from = to;
+    }
+
+    for (auto it = route_textures.begin(); it != route_textures.end();) {
+        if (coverage.contains(it->first)) {
+            ++it;
+        } else {
+            release_texture(it->second);
+            it = route_textures.erase(it);
+        }
+    }
+    std::array<std::uint32_t, tile_area> pixels;
+    for (const auto& [key, tile] : coverage) {
+        std::transform(tile.begin(), tile.end(), pixels.begin(),
+            [](auto pixel) { return minimap::route_coverage_argb(pixel, shadow, gold); });
+        auto& texture = route_textures[key];
+        texture = upload_world_map_argb(pixels, route_tile_side, std::exchange(texture, nullptr));
+        if (!texture) {
+            release_route_textures();
+            route_retry_upload = now + 1000;
+            return;
+        }
+    }
+    route_projection = projection;
+}
+
 void release_textures() {
     release_texture(white);
     release_texture(hero_arrow);
     release_texture(mouse_arrow);
-    release_texture(route_strip);
-    release_texture(route_cap);
+    release_route_textures();
+    route_retry_upload = 0;
     for (auto& [key, tile] : tiles) {
         release_texture(tile.texture);
         tile.retry_upload = 0;
@@ -562,23 +626,6 @@ void upload_map_art() {
     };
     hero_arrow = upload_arrow(false);
     mouse_arrow = upload_arrow(true);
-
-    constexpr int brush_side = 32;
-    std::array<std::uint32_t, brush_side * brush_side> brush;
-    const auto upload_brush = [&](bool round) {
-        for (int y = 0; y < brush_side; ++y) {
-            const auto across = 2.0 * y / (brush_side - 1) - 1;
-            for (int x = 0; x < brush_side; ++x) {
-                const auto along = 2.0 * x / (brush_side - 1) - 1;
-                const auto distance = round ? std::hypot(across, along) : std::abs(across);
-                const auto opacity = std::clamp((1 - distance) * 5, 0.0, 1.0);
-                brush[y * brush_side + x] = (std::uint32_t(opacity * 255 + 0.5) << 24) | 0xffffffu;
-            }
-        }
-        return upload_world_map_argb(brush, brush_side);
-    };
-    route_strip = upload_brush(false);
-    if (route_strip) route_cap = upload_brush(true);
 }
 
 bool prepare_textures() {
@@ -594,6 +641,7 @@ bool prepare_textures() {
     }
     ++frame;
     const auto now = GetTickCount64();
+    prepare_route_textures(now);
     const auto visible = camera.visible_world();
     const int baseline = baseline_level(camera);
     auto next = tiles.end();
@@ -695,6 +743,7 @@ void close_world_map() noexcept {
     close_requested = recenter_requested = false;
     wheel_steps = 0;
     first_click.reset();
+    release_route_textures();
 }
 
 void reset_world_map() noexcept {
@@ -769,6 +818,7 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     }
     read_pointer(width, height);
     if (route_dirty) {
+        release_route_textures();
         route = destination ? find_world_map_route(world, *player, position, *destination, world_top, world_bottom) : WorldMapRoute{};
         route_dirty = false;
     }

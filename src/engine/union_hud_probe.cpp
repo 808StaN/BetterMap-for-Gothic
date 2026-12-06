@@ -855,19 +855,25 @@ zCTexture* upload_world_map_rgb(const minimap::Rgb* pixels, int side, zCTexture*
     return upload(zRND_TEX_FORMAT_RGB_565);
 }
 
-zCTexture* upload_world_map_argb(std::span<const std::uint32_t> pixels, int side) {
+zCTexture* upload_world_map_argb(std::span<const std::uint32_t> pixels, int side, zCTexture* reusable) {
+    const auto upload = [&](zTRnd_TextureFormat format) {
+        return upload_surface(format, side, reusable, [&](unsigned char* buffer, int pitch, int row_bytes) {
+            for (int y = 0; y < side; ++y) {
+                const auto* source = pixels.data() + y * side;
+                if (format == zRND_TEX_FORMAT_ARGB_8888) {
+                    std::memcpy(buffer + y * pitch, source, row_bytes);
+                } else {
+                    auto* row = reinterpret_cast<std::uint16_t*>(buffer + y * pitch);
+                    for (int x = 0; x < side; ++x) row[x] = pack_argb4444(source[x]);
+                }
+            }
+        });
+    };
+    if (reusable) return upload(reusable->GetTextureInfo().texFormat);
     if (zrenderer->SupportsTextureFormatHardware(zRND_TEX_FORMAT_ARGB_8888)) {
-        if (auto* texture = upload_surface(zRND_TEX_FORMAT_ARGB_8888, side, nullptr,
-                [&](unsigned char* buffer, int pitch, int row_bytes) {
-                    for (int y = 0; y < side; ++y) std::memcpy(buffer + y * pitch, pixels.data() + y * side, row_bytes);
-                })) return texture;
+        if (auto* texture = upload(zRND_TEX_FORMAT_ARGB_8888)) return texture;
     }
-    return upload_surface(zRND_TEX_FORMAT_ARGB_4444, side, nullptr, [&](unsigned char* buffer, int pitch, int) {
-        for (int y = 0; y < side; ++y) {
-            auto* row = reinterpret_cast<std::uint16_t*>(buffer + y * pitch);
-            for (int x = 0; x < side; ++x) row[x] = pack_argb4444(pixels[y * side + x]);
-        }
-    });
+    return upload(zRND_TEX_FORMAT_ARGB_4444);
 }
 
 bool set_union_hud_tile(const HudTile& tile) {
