@@ -24,6 +24,8 @@ namespace {
 zCView* view{};
 zCView* bezel{};
 zCView* parent{};
+zCView* zoom_notice{};
+ULONGLONG zoom_notice_until{};
 zCTexture* front_texture{};
 zCTexture* spare_texture{};
 zCRenderer* texture_renderer{};
@@ -125,6 +127,47 @@ int hud_x(int width) {
     // Virtual X and Y units scale with different screen dimensions.
     const int horizontal_margin = screen->anx(screen->nay(hud_margin));
     return hud_on_left ? horizontal_margin : screen_extent - horizontal_margin - width;
+}
+
+void clear_zoom_notice() noexcept {
+    auto* notice = std::exchange(zoom_notice, nullptr);
+    if (!notice || !parent || parent != screen) return;
+    parent->RemoveItem(notice);
+    delete notice;
+}
+
+void show_zoom_notice(int zoom) noexcept {
+    if (!view || !hud_visible || parent != screen) return;
+    if (!zoom_notice) {
+        try {
+            zoom_notice = new zCView(0, 0, screen_extent, screen_extent);
+        } catch (...) {
+            return;
+        }
+        if (!zoom_notice) return;
+        zoom_notice->SetFont(zSTRING("font_old_10_white.tga"));
+        zoom_notice->SetFontColor(zCOLOR(255, 242, 207));
+        parent->InsertItem(zoom_notice);
+    }
+
+    char label[32];
+    const int percent = int(std::lround(100.0 / minimap::hud_zoom_radius_scales[zoom]));
+    std::snprintf(label, sizeof(label), "Zoom: %d%%", percent);
+    const zSTRING text(label);
+    auto* font = zoom_notice->GetFont();
+    if (!font) {
+        clear_zoom_notice();
+        return;
+    }
+    const int width = (std::min)(screen_extent, screen->anx(font->GetFontX(text) + 8));
+    const int map_center = hud_x(attached_dimensions.width) + attached_dimensions.width / 2;
+    const int x = std::clamp(map_center - width / 2, 0, screen_extent - width);
+    const int y = hud_margin + attached_dimensions.height + screen->any(6);
+    zoom_notice->SetSize(width, screen->any(font->GetFontY() + 4));
+    zoom_notice->SetPos(x, y);
+    zoom_notice->ClrPrintwin();
+    zoom_notice->PrintCX(0, text);
+    zoom_notice_until = GetTickCount64() + 1500;
 }
 
 void set_panel_visibility() {
@@ -390,6 +433,7 @@ zCTexture* upload_preview(minimap::Vec3 position, minimap::Point heading, HudFor
 
 void release_panel() noexcept {
     if (terrain_worker) terrain_worker->discard();
+    clear_zoom_notice();
     auto* panel = std::exchange(view, nullptr);
     auto* overlay = std::exchange(bezel, nullptr);
     auto* root = std::exchange(parent, nullptr);
@@ -583,9 +627,11 @@ void update_union_hud_zoom_input(bool gameplay) noexcept {
     const bool active = gameplay && focused && hud_enabled && !ogame->IsOnPause() &&
         !zCMenu::GetActive() && !player->inventory2.IsOpen() &&
         oCInformationManager::GetInformationManager().HasFinished();
+    if (zoom_notice && (!active || GetTickCount64() >= zoom_notice_until)) clear_zoom_notice();
     // Sample the held keys while blocked and on the first frame back.
     if (!std::exchange(zoom_input_active, active) || !active || !change) return;
     const int zoom = std::clamp(requested_zoom + change, 0, int(minimap::hud_zoom_radius_scales.size()) - 1);
+    show_zoom_notice(zoom);
     if (zoom == requested_zoom) return;
     requested_zoom = zoom;
     // Use the committed option so the normal game option save also persists zoom.
