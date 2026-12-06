@@ -1,0 +1,204 @@
+#include <ZenGin/zGothicAPI.h>
+
+#include "core/log.hpp"
+#include "engine/interior_map.hpp"
+#include "map/hud_tile.hpp"
+#include "map/interior_plan.hpp"
+
+#include <chrono>
+#include <cmath>
+#include <memory>
+#include <optional>
+
+namespace Gothic_II_Addon {
+namespace {
+using minimap::InteriorPlan;
+using minimap::InteriorPlanBuilder;
+using minimap::Vec3;
+using Clock = std::chrono::steady_clock;
+using namespace std::chrono_literals;
+
+constexpr int trace_flags = zTRACERAY_STAT_POLY | zTRACERAY_POLY_IGNORE_TRANSP |
+    zTRACERAY_VOB_IGNORE_NO_CD_DYN | zTRACERAY_VOB_IGNORE_CHARACTER | zTRACERAY_VOB_IGNORE_PROJECTILES;
+constexpr float ceiling_start = 85;
+constexpr float ceiling_reach = 2400;
+constexpr float layer_change = 145;
+constexpr int look_ahead = minimap::hud_tile_side;
+
+// TraceRayNearestHit overwrites the world's report. Copy only heights and
+// booleans into the map; leave the game's report as it was before our probes.
+class InteriorTrace {
+public:
+    explicit InteriorTrace(oCWorld& world) : world_(world), previous_(world.traceRayReport) {}
+    ~InteriorTrace() { world_.traceRayReport = previous_; }
+
+    std::optional<float> floor(Vec3 point, float rise, float drop) {
+        point.y += rise;
+        if (!cast(point, {0, -drop - rise, 0}, zTRACERAY_POLY_NORMAL)) return {};
+        const auto& hit = world_.traceRayReport;
+        if (!hit.foundVob && hit.foundPoly && hit.foundPolyNormal[1] < 0.42f) return {};
+        const float y = hit.foundIntersection[1];
+        if (!std::isfinite(y) || y > point.y + 0.1f || y < point.y - (drop + rise) - 0.1f) return {};
+        return y;
+    }
+
+    bool covered(Vec3 floor) {
+        floor.y += ceiling_start;
+        return cast(floor, {0, ceiling_reach, 0}, zTRACERAY_POLY_2SIDED);
+    }
+
+    std::optional<float> connected_floor(Vec3 from, Vec3 to, bool enclosed_world) {
+        const auto y = floor(to, InteriorPlan::max_step, InteriorPlan::max_step);
+        if (!y) return {};
+        to.y = *y;
+        // Check the gap above the walking surface, including collision on
+        // separate static models such as the walls of a building.
+        from.y += 65;
+        if (cast(from, {to.x - from.x, to.y + 65 - from.y, to.z - from.z}, zTRACERAY_POLY_2SIDED)) return {};
+        if (!enclosed_world && !covered(to)) return {};
+        return y;
+    }
+
+private:
+    bool cast(Vec3 from, Vec3 delta, int flags) {
+        // The second vector is a displacement relative to the origin.
+        return world_.TraceRayNearestHit(zVEC3(from.x, from.y, from.z), zVEC3(delta.x, delta.y, delta.z),
+            static_cast<zCVob*>(nullptr), trace_flags | flags) != 0;
+    }
+
+    oCWorld& world_;
+    zTTraceRayReport previous_;
+};
+
+std::unique_ptr<InteriorPlanBuilder> builder;
+InteriorMapSnapshot snapshot;
+Clock::time_point next_detection, next_publish;
+std::optional<Clock::time_point> mode_change, floor_change;
+std::size_t published_coverage{};
+bool replace_floor{};
+bool checked_roof{};
+
+bool has_roof(InteriorTrace& trace, const oCNpc& hero, Vec3 floor) {
+    // Avoid switching for a roof edge, a beam or a single probe at a doorway.
+    constexpr Vec3 offsets[] = {{0, 0, 0}, {135, 0, 0}, {-135, 0, 0}, {0, 0, 135}, {0, 0, -135}};
+    const auto* sector = hero.GetSectorNameVobIsIn();
+    const int required = sector && !sector->IsEmpty() ? 2 : 3;
+    int hits{};
+    for (const auto offset : offsets) {
+        if (trace.covered({floor.x + offset.x, floor.y, floor.z + offset.z}) && ++hits >= required) return true;
+    }
+    return false;
+}
+
+void begin_plan(Vec3 floor, int reach, bool switching_floor) {
+    builder = std::make_unique<InteriorPlanBuilder>(floor, reach);
+    published_coverage = 0;
+    next_publish = {};
+    replace_floor = switching_floor;
+    floor_change.reset();
+}
+
+bool confirm_mode(bool indoors, Clock::time_point now) {
+    const bool first_check = !checked_roof;
+    checked_roof = true;
+    if (indoors == bool(builder)) {
+        mode_change.reset();
+        return false;
+    }
+    if (!mode_change) mode_change = now;
+    const auto delay = indoors ? 150ms : 250ms;
+    if (!first_check && now - *mode_change < delay) return false;
+    mode_change.reset();
+    return true;
+}
+} // namespace
+
+void reset_interior_map() noexcept {
+    builder.reset();
+    snapshot = {};
+    mode_change.reset();
+    floor_change.reset();
+    published_coverage = 0;
+    next_detection = {};
+    replace_floor = checked_roof = false;
+}
+
+const InteriorMapSnapshot& update_interior_map(oCWorld& world, oCNpc& hero, Vec3 position,
+        double visible_reach, Clock::time_point deadline) {
+    const auto now = Clock::now();
+    const bool detect = now >= next_detection;
+    if (!detect && (!builder || builder->complete())) return snapshot;
+
+    InteriorTrace trace(world);
+    const bool enclosed_world = world.bspTree.bspTreeMode == zBSP_MODE_INDOOR;
+    if (detect) {
+        next_detection = now + 75ms;
+        const int reach = (int(std::ceil(visible_reach / look_ahead)) + 1) * look_ahead;
+        if (const auto y = trace.floor(position, 25, 155)) {
+            const Vec3 floor{position.x, *y, position.z};
+            const bool indoors = enclosed_world || has_roof(trace, hero, floor);
+            const bool mode_confirmed = confirm_mode(indoors, now);
+            if (indoors) {
+                if (!builder && mode_confirmed) {
+                    begin_plan(floor, reach, true);
+                    snapshot.active = true;
+                    log_line("union-hud: interior plan entered");
+                } else if (builder) {
+                    const auto& plan = builder->plan();
+                    const Vec3 seed = plan.seed();
+                    const auto mapped = plan.floor_at(floor.x, floor.z);
+                    const float distance = (std::max)(std::abs(floor.x - seed.x), std::abs(floor.z - seed.z));
+                    // When a route slopes continuously, compare against the
+                    // mapped floor at the current position rather than the seed.
+                    const bool different_floor = mapped && std::abs(*mapped - floor.y) > layer_change;
+                    if (different_floor) {
+                        if (!floor_change) floor_change = now;
+                        if (now - *floor_change >= 75ms) begin_plan(floor, reach, true);
+                    } else {
+                        floor_change.reset();
+                        const bool moved_ahead = distance >= look_ahead / 2 &&
+                            distance + visible_reach + look_ahead / 2 >= plan.reach();
+                        const bool left_known_floor = !mapped && distance >= 3 * InteriorPlan::spacing;
+                        if (reach > plan.reach() || distance >= plan.reach() ||
+                            (builder->complete() && (moved_ahead || left_known_floor))) {
+                            begin_plan(floor, reach, replace_floor);
+                        }
+                    }
+                }
+            } else {
+                floor_change.reset();
+                if (mode_confirmed) {
+                    builder.reset();
+                    snapshot.plan.reset();
+                    snapshot.active = false;
+                    log_line("union-hud: interior plan exited");
+                    return snapshot;
+                }
+            }
+        } else {
+            mode_change.reset();
+            floor_change.reset();
+        }
+    }
+
+    if (builder) {
+        // A cap also bounds the number of probes if a frame's timer is coarse.
+        for (int edges = 0; edges < 64 && Clock::now() < deadline && !builder->complete(); ++edges) {
+            builder->advance([&](Vec3 from, Vec3 to) { return trace.connected_floor(from, to, enclosed_world); });
+        }
+        const auto coverage = builder->coverage();
+        const bool complete = builder->complete();
+        const bool grown = coverage >= published_coverage + 128 && now >= next_publish;
+        const bool ready = complete || grown || (replace_floor && coverage >= 12);
+        if (ready && (coverage != published_coverage || (complete && !snapshot.complete))) {
+            snapshot.plan = std::make_shared<const InteriorPlan>(builder->plan());
+            if (replace_floor) ++snapshot.layer;
+            published_coverage = coverage;
+            replace_floor = false;
+            next_publish = now + 200ms;
+            snapshot.complete = complete;
+        }
+    }
+    return snapshot;
+}
+} // namespace Gothic_II_Addon

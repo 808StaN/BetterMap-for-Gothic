@@ -1,6 +1,7 @@
 #include "map/preview.hpp"
 #include "map/hud_layout.hpp"
 #include "map/hud_tile.hpp"
+#include "map/interior_plan.hpp"
 
 #include <array>
 #include <cmath>
@@ -40,6 +41,59 @@ int main() {
     check(map.pixel(128, 120) == Rgb{241, 202, 115} && map.pixel(128, 136) != Rgb{241, 202, 115},
         "forward +Z points toward top, not bottom");
     check(map.coverage() == covered, "marker does not count as geometry");
+
+    const auto stacked_corridors = [](Vec3 from, Vec3 to) -> std::optional<float> {
+        if (to.x < -60 || to.x > 240 || to.z < -60 || to.z > 60) return {};
+        if (from.z == 0 && to.z == 0 && from.x == 0 && to.x == 60) return {}; // wall
+        if (to.z == -60) return 1000.f; // separated vertical shaft
+        return (from.y > 320 ? 480.f : 0.f) + to.x * 0.5f;
+    };
+    InteriorPlanBuilder lower({0, 0, 0}), upper({0, 480, 0});
+    for (auto* builder : {&lower, &upper}) {
+        while (!builder->complete()) builder->advance(stacked_corridors);
+    }
+    check(lower.plan().floor_at(240, 0) == 120 && upper.plan().floor_at(240, 0) == 600,
+        "the same horizontal position keeps the layer connected to the seed through a ramp");
+    InteriorPlanBuilder distant({0, 0, 0}, int(hud_world_radius(hud_min_zoom_percent)));
+    while (!distant.complete()) {
+        distant.advance([](Vec3, Vec3 to) -> std::optional<float> {
+            if (to.z != 0 || to.x < 0) return {};
+            return 0.f;
+        });
+    }
+    check(distant.plan().floor_at(14400, 0) == 0 && !distant.plan().floor_at(14460, 0),
+        "the connected floor extends to the zoomed-out reach and stops at its configured bound");
+    check(lower.plan().floor_at(60, 0) == 30,
+        "a blocked edge still lets the plan reach a floor via another route");
+    check(!lower.plan().floor_at(0, -60) && !upper.plan().floor_at(0, -60),
+        "an opening with too large a vertical step does not extend the plan");
+    const InteriorPlan shifted({12, 0, -17});
+    check(shifted.floor_at(-29, 29) == 0 && !shifted.floor_at(31, 29),
+        "interior floor samples share a fixed world grid across small changes to the seed");
+    Preview interior({0, 0, 100}, &lower.plan());
+    const MapVertex ia{{-80, -40, 80}, {0, 0}}, ib{{80, 40, 80}, {0, 0}}, ic{{-80, -40, -80}, {0, 0}};
+    const auto floor_texture = Texture::decode(TextureFormat::rgb8, 1, 1, 3,
+        std::array<std::uint8_t, 3>{12, 230, 41});
+    interior.add_surface(ia, ib, ic, red, &floor_texture, false);
+    check(interior.pixel(96, 90).g > 150 && interior.pixel(52, 180) == Rgb{22, 23, 24},
+        "interior rasterization keeps the real texture only on the reachable sloped floor");
+    const auto painted_floor = interior.pixel(96, 90);
+    interior.add({-80, 300, 80}, {80, 300, 80}, {-80, 300, -80}, blue);
+    check(interior.pixel(96, 90) == painted_floor, "an overlapping roof cannot overwrite the interior floor");
+    const auto overlay = interior.overlay_pixels();
+    check(overlay[90 * Preview::size + 96].alpha == 255 &&
+        overlay[90 * Preview::size + 96].color == painted_floor &&
+        overlay[180 * Preview::size + 52].alpha == 0,
+        "the interior overlay preserves the original terrain wherever no floor is drawn");
+    const auto half_fade = hud_fade_weight(250, 500);
+    const auto fading_floor = hud_mix_overlay({}, {red, 255}, half_fade);
+    check(hud_fade_weight(0, 500) == 0 && half_fade == 128 && hud_fade_weight(600, 500) == 255 &&
+        fading_floor.alpha == half_fade && fading_floor.color == red,
+        "floor animation keeps the underlying terrain visible throughout the crossfade");
+    const auto floor_exit = hud_mix_overlay(fading_floor, {}, half_fade);
+    check(floor_exit.alpha == 64 && floor_exit.color == red &&
+        hud_mix_rgb(blue, floor_exit.color, floor_exit.alpha) == Rgb{68, 3, 185},
+        "an interrupted fade-out continues from the currently blended floor");
 
     const Preview blank({0, 0, 4000});
     const auto background = blank.pixel(0, 0);
@@ -99,6 +153,12 @@ int main() {
     const auto fallback_taps = hud_filter_axis<3>(-0.125 * tile_texel_world);
     check(hud_filter_pixel(fallback_taps, fallback_taps, [=](TileKey, int, int) { return red; }) == red,
         "the wider fallback filter preserves constant colors");
+    const auto wide_before = hud_filter_axis<7>(-0.1 * tile_texel_world, 4.5);
+    const auto wide_after = hud_filter_axis<7>(0.1 * tile_texel_world, 4.5);
+    const auto before_pan = hud_filter_pixel(wide_before, wide_before, edge);
+    const auto after_pan = hud_filter_pixel(wide_after, wide_after, edge);
+    check(before_pan.r < 100 && after_pan.r > 100 && after_pan.r - before_pan.r < 10,
+        "the zoomed-out filter blends an edge smoothly as the view pans across it");
     const auto check_row_filter = [&]<int Radius>() {
         constexpr int width = 24;
         std::array<std::array<TileTap, 2 * Radius + 1>, width> xs;

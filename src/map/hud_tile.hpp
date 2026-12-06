@@ -16,6 +16,28 @@ inline constexpr double hud_default_zoom_percent = 100;
 inline constexpr double hud_max_zoom_percent = 250;
 inline constexpr int hud_tile_cache_radius = 6;
 
+inline unsigned hud_fade_weight(std::uint64_t elapsed, std::uint64_t duration) {
+    if (elapsed >= duration) return 255;
+    const double t = double(elapsed) / double(duration);
+    return unsigned(255 * t * t * (3 - 2 * t) + 0.5);
+}
+
+inline Rgb hud_mix_rgb(Rgb from, Rgb to, unsigned weight) {
+    if (weight == 0) return from;
+    if (weight == 255) return to;
+    const auto channel = [weight](unsigned a, unsigned b) {
+        return std::uint8_t((a * (255 - weight) + b * weight + 127) / 255);
+    };
+    return {channel(from.r, to.r), channel(from.g, to.g), channel(from.b, to.b)};
+}
+
+inline Texel hud_mix_overlay(Texel from, Texel to, unsigned weight) {
+    const unsigned a = from.alpha * (255 - weight), b = to.alpha * weight;
+    const unsigned alpha = (a + b + 127) / 255;
+    if (!alpha) return {};
+    return {hud_mix_rgb(from.color, to.color, (b * 255 + (a + b) / 2) / (a + b)), std::uint8_t(alpha)};
+}
+
 constexpr double hud_world_radius(double zoom_percent) {
     return union_hud_radius_world * (hud_default_zoom_percent / zoom_percent);
 }
@@ -62,13 +84,13 @@ struct TileTap { int tile, local; double weight; };
 inline constexpr double tile_texel_world = double(hud_tile_side) / Preview::size;
 
 template<int Radius>
-std::array<TileTap, 2 * Radius + 1> hud_filter_axis(double world_center) {
+std::array<TileTap, 2 * Radius + 1> hud_filter_axis(double world_center, double radius = Radius) {
     // Integrate a triangular kernel over each source texel. The weights change
     // smoothly as the HUD moves, including across world tile boundaries.
     const double center = world_center / tile_texel_world;
     const int first = int(std::floor(center)) - Radius;
-    const auto integral = [](double offset) {
-        const double tail = std::clamp(1 - std::abs(offset) / Radius, 0.0, 1.0);
+    const auto integral = [radius](double offset) {
+        const double tail = std::clamp(1 - std::abs(offset) / radius, 0.0, 1.0);
         const double area = 0.5 * tail * tail;
         return offset < 0 ? area : 1 - area;
     };

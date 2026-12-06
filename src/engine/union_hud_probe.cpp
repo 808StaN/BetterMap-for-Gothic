@@ -35,7 +35,21 @@ bool solid_arrow{};
 zCRenderer* texture_renderer{};
 bool reuse_texture{};
 using TerrainPixels = std::vector<minimap::Rgb>;
-std::map<minimap::TileKey, HudTilePixels> tiles;
+constexpr ULONGLONG terrain_fade_ms = 300;
+constexpr ULONGLONG floor_fade_ms = 500;
+struct TerrainTile {
+    HudTilePixels pixels;
+    ULONGLONG arrived;
+};
+struct FloorTile {
+    InteriorTilePixels previous, current;
+    ULONGLONG started{};
+};
+std::map<minimap::TileKey, TerrainTile> tiles;
+std::map<minimap::TileKey, FloorTile> interior_tiles;
+ULONGLONG fade_until{};
+bool last_upload_fading{};
+bool animations_enabled = true;
 minimap::Vec3 last_position{};
 minimap::Point live_heading{};
 bool tiles_changed{};
@@ -67,6 +81,10 @@ bool zoom_out_blocked{}, zoom_in_blocked{}, zoom_input_active{};
 bool zoom_adjusting{};
 
 using Clock = std::chrono::steady_clock;
+ULONGLONG terrain_time_ms() noexcept {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+}
+
 double elapsed_ms(Clock::time_point start, Clock::time_point end) {
     return std::chrono::duration<double, std::milli>(end - start).count();
 }
@@ -101,8 +119,10 @@ constexpr double terrain_reach(double radius, int texture_size) {
     return radius + terrain_filter_radius(texture_size) * minimap::tile_texel_world;
 }
 
-constexpr auto max_terrain_reach = terrain_reach(
-    terrain_radius(minimap::hud_min_zoom_percent, minimum_dial.terrain_window_scale()), 128);
+constexpr int interior_filter_radius(int size) { return size >= 512 ? 4 : size == 256 ? 7 : 12; }
+constexpr auto max_terrain_reach =
+    terrain_radius(minimap::hud_min_zoom_percent, minimum_dial.terrain_window_scale()) +
+    interior_filter_radius(128) * minimap::tile_texel_world;
 // The interval can start just before a tile boundary and straddle both ends.
 constexpr int terrain_tile_span = int(2 * max_terrain_reach / minimap::hud_tile_side) + 2;
 static_assert(max_terrain_reach <= minimap::hud_tile_cache_radius * minimap::hud_tile_side);
@@ -350,41 +370,80 @@ struct TerrainRequest {
     int size;
     double radius;
     minimap::TileKey first;
-    std::shared_ptr<const TerrainPixels> visible[terrain_tile_span][terrain_tile_span];
+    struct TileLayers {
+        std::shared_ptr<const TerrainPixels> terrain;
+        InteriorTilePixels previous_floor, floor;
+        unsigned terrain_weight{}, floor_weight{255};
+    };
+    TileLayers visible[terrain_tile_span][terrain_tile_span];
+    bool interior;
 };
 
 TerrainRequest terrain_request(minimap::Vec3 position, HudFormat mode, minimap::HudDial dial, int size) {
     // The face keeps the same world span. Only the space behind the fixed-width rim changes.
     const double radius = terrain_radius(terrain_zoom, mode == HudFormat::square ? 1.0 : dial.terrain_window_scale());
-    const auto [first, last] = minimap::hud_tile_bounds(position, terrain_reach(radius, size));
-    TerrainRequest request{position, mode, dial, size, radius, first, {}};
+    const auto now = terrain_time_ms();
+    std::erase_if(interior_tiles, [now](const auto& entry) {
+        const auto& tile = entry.second;
+        return !tile.current && (!tile.started || now - tile.started >= floor_fade_ms);
+    });
+    const bool interior = !interior_tiles.empty();
+    const int taps = interior ? interior_filter_radius(size) : terrain_filter_radius(size);
+    const auto [first, last] = minimap::hud_tile_bounds(position, radius + taps * minimap::tile_texel_world);
+    TerrainRequest request{position, mode, dial, size, radius, first, {}, interior};
     // Take ownership of the visible CPU tiles without making copies of their pixels.
     for (int z = first.z; z <= last.z; ++z) {
         for (int x = first.x; x <= last.x; ++x) {
-            const auto it = tiles.find({x, z});
-            if (it != tiles.end()) request.visible[z - first.z][x - first.x] = it->second;
+            auto& layers = request.visible[z - first.z][x - first.x];
+            const auto base = tiles.find({x, z});
+            if (base != tiles.end()) {
+                layers.terrain = base->second.pixels;
+                layers.terrain_weight = base->second.arrived ?
+                    minimap::hud_fade_weight(now - base->second.arrived, terrain_fade_ms) : 255;
+            }
+            auto floor = interior_tiles.find({x, z});
+            if (floor != interior_tiles.end()) {
+                layers.floor = floor->second.current;
+                layers.floor_weight = floor->second.started ?
+                    minimap::hud_fade_weight(now - floor->second.started, floor_fade_ms) : 255;
+                if (layers.floor_weight < 255) layers.previous_floor = floor->second.previous;
+                else floor->second.previous.reset();
+            }
         }
     }
     return request;
 }
 
-template<int Size>
+template<int Size, int FilterRadius = terrain_filter_radius(Size)>
 void write_terrain(void* buffer, int pitch, const TerrainRequest& request) {
-    const auto& [position, mode, dial, size, radius, first, visible] = request;
+    const auto& [position, mode, dial, size, radius, first, visible, interior] = request;
     const double step = 2 * radius / Size;
-    constexpr int filter_radius = terrain_filter_radius(Size);
+    const double filter_radius = interior ?
+        std::clamp(0.65 * step / minimap::tile_texel_world, 1.0, double(FilterRadius)) : FilterRadius;
     const auto fetch = [&](minimap::TileKey key, int x, int y) {
         const int tx = key.x - first.x, tz = key.z - first.z;
-        const auto* tile = tx >= 0 && tx < terrain_tile_span && tz >= 0 && tz < terrain_tile_span ?
-            visible[tz][tx].get() : nullptr;
-        return tile ? (*tile)[y * minimap::Preview::size + x] : minimap::Rgb{22, 23, 24};
+        constexpr minimap::Rgb background{22, 23, 24};
+        if (tx < 0 || tx >= terrain_tile_span || tz < 0 || tz >= terrain_tile_span) return background;
+        const auto& [terrain, previous, floor, terrain_weight, floor_weight] = visible[tz][tx];
+        const int index = y * minimap::Preview::size + x;
+        // Composite at source resolution so the same filter smooths the seam.
+        if (floor_weight == 255 && floor && (*floor)[index].alpha == 255) return (*floor)[index].color;
+        const auto base = terrain ? minimap::hud_mix_rgb(background, (*terrain)[index], terrain_weight) : background;
+        const auto over_base = [&](const InteriorTilePixels& layer) {
+            if (!layer) return base;
+            const auto& texel = (*layer)[index];
+            return minimap::hud_mix_rgb(base, texel.color, texel.alpha);
+        };
+        if (floor_weight == 255) return over_base(floor);
+        return minimap::hud_mix_rgb(over_base(previous), over_base(floor), floor_weight);
     };
 
-    std::array<std::array<minimap::TileTap, 2 * filter_radius + 1>, Size> x_taps;
+    using AxisTaps = std::array<minimap::TileTap, 2 * FilterRadius + 1>;
+    std::array<AxisTaps, Size> x_taps;
     for (int x = 0; x < Size; ++x) {
-        x_taps[x] = minimap::hud_filter_axis<filter_radius>(position.x - radius + (x + 0.5) * step);
+        x_taps[x] = minimap::hud_filter_axis<FilterRadius>(position.x - radius + (x + 0.5) * step, filter_radius);
     }
-    minimap::HudRowFilter<Size, 2 * filter_radius + 1> filter;
+    minimap::HudRowFilter<Size, 2 * FilterRadius + 1> filter;
     const auto* mask = mode == HudFormat::layered ? &terrain_mask<Size>(dial) : nullptr;
     for (int y = 0; y < Size; ++y) {
         auto* row = static_cast<unsigned char*>(buffer) + y * pitch;
@@ -399,7 +458,8 @@ void write_terrain(void* buffer, int pitch, const TerrainRequest& request) {
             std::fill(pixels, pixels + start, 0);
             std::fill(pixels + end, pixels + Size, 0);
         }
-        const auto z_taps = minimap::hud_filter_axis<filter_radius>(position.z + radius - (y + 0.5) * step);
+        const double world_z = position.z + radius - (y + 0.5) * step;
+        const auto z_taps = minimap::hud_filter_axis<FilterRadius>(world_z, filter_radius);
         const auto active = filter.prepare(x_taps, z_taps, fetch);
         for (int x = start; x < end; ++x) {
             const auto color = filter.pixel(active, z_taps, x);
@@ -420,12 +480,18 @@ void write_terrain(void* buffer, int pitch, const TerrainRequest& request) {
     }
 }
 
+template<int Size>
+void write_terrain_at_size(void* buffer, int pitch, const TerrainRequest& request) {
+    if (request.interior) write_terrain<Size, interior_filter_radius(Size)>(buffer, pitch, request);
+    else write_terrain<Size>(buffer, pitch, request);
+}
+
 void compose_terrain(void* buffer, int pitch, const TerrainRequest& request) {
     switch (request.size) {
-    case 1024: write_terrain<1024>(buffer, pitch, request); break;
-    case 512: write_terrain<512>(buffer, pitch, request); break;
-    case 256: write_terrain<256>(buffer, pitch, request); break;
-    case 128: write_terrain<128>(buffer, pitch, request); break;
+    case 1024: write_terrain_at_size<1024>(buffer, pitch, request); break;
+    case 512: write_terrain_at_size<512>(buffer, pitch, request); break;
+    case 256: write_terrain_at_size<256>(buffer, pitch, request); break;
+    case 128: write_terrain_at_size<128>(buffer, pitch, request); break;
     }
 }
 
@@ -684,9 +750,56 @@ bool rebuild_panel(HudDimensions dimensions, minimap::Vec3 position) {
 bool has_union_hud_tile(minimap::TileKey key) noexcept { return tiles.contains(key); }
 
 bool set_union_hud_tile(const HudTile& tile) {
-    const bool inserted = tiles.try_emplace(tile.key, tile.pixels).second;
-    tiles_changed |= inserted;
+    const auto now = animations_enabled ? terrain_time_ms() : 0;
+    const bool inserted = tiles.try_emplace(tile.key, TerrainTile{tile.pixels, now}).second;
+    if (inserted) {
+        tiles_changed = true;
+        if (now) fade_until = (std::max)(fade_until, now + terrain_fade_ms);
+    }
     return inserted;
+}
+
+static InteriorTilePixels floor_at_time(const FloorTile& tile, ULONGLONG now) {
+    if (!tile.started) return tile.current;
+    const auto weight = minimap::hud_fade_weight(now - tile.started, floor_fade_ms);
+    if (!weight) return tile.previous;
+    if (weight == 255) return tile.current;
+    // Only an interrupted transition needs a snapshot. Keep the terrain
+    // transparent underneath so its own fade can continue independently.
+    auto mixed = std::make_shared<std::vector<minimap::Texel>>(minimap::Preview::size * minimap::Preview::size);
+    for (std::size_t i = 0; i < mixed->size(); ++i) {
+        const auto from = tile.previous ? (*tile.previous)[i] : minimap::Texel{};
+        const auto to = tile.current ? (*tile.current)[i] : minimap::Texel{};
+        (*mixed)[i] = minimap::hud_mix_overlay(from, to, weight);
+    }
+    return mixed;
+}
+
+void set_union_hud_interior(std::optional<InteriorTileSet> next, bool switch_floor) {
+    const auto now = animations_enabled ? terrain_time_ms() : 0;
+    bool changed{};
+    const auto transition = [&](FloorTile& tile, const InteriorTilePixels& target) {
+        if (tile.current == target) return;
+        InteriorTilePixels previous;
+        try {
+            if (now) previous = floor_at_time(tile, now);
+        } catch (const std::bad_alloc&) {
+            previous = tile.current;
+        }
+        tile = {std::move(previous), target, now};
+        changed = true;
+    };
+    for (auto& [key, tile] : interior_tiles)
+        if (!next || !next->contains(key)) transition(tile, nullptr);
+    if (next)
+        for (const auto& [key, target] : *next) transition(interior_tiles[key], target);
+    if (!changed) return;
+    tiles_changed = true;
+    if (now) fade_until = (std::max)(fade_until, now + floor_fade_ms);
+    if (switch_floor) {
+        if (terrain_worker) terrain_worker->discard();
+        next_upload = 0;
+    }
 }
 
 void trim_union_hud_tiles(minimap::TileKey center, double reach) noexcept {
@@ -733,6 +846,24 @@ bool refresh_union_hud_presentation() noexcept {
     return visible;
 }
 
+static void set_map_animations(bool enabled) {
+    if (animations_enabled == enabled) return;
+    animations_enabled = enabled;
+    if (!enabled) {
+        for (auto& entry : tiles) entry.second.arrived = 0;
+        std::erase_if(interior_tiles, [](const auto& entry) { return !entry.second.current; });
+        for (auto& entry : interior_tiles) {
+            entry.second.previous.reset();
+            entry.second.started = 0;
+        }
+        fade_until = 0;
+        last_upload_fading = false;
+        if (terrain_worker) terrain_worker->discard();
+        tiles_changed = true;
+        next_upload = 0;
+    }
+}
+
 void read_union_hud_options(bool menu_preview) {
     if (!zoptions) return;
     if (!menu_preview) save_zoom_option();
@@ -747,6 +878,7 @@ void read_union_hud_options(bool menu_preview) {
     const int compass_index = zoptions->ReadInt(section, "CompassLabels", 0);
     follow_heading = zoptions->ReadInt(section, "Orientation", 0) != 1;
     if (!menu_preview) {
+        set_map_animations(zoptions->ReadInt(section, "MapAnimations", 1) != 0);
         const auto read_key = [&](const char* option, int fallback) {
             const int index = zoptions->ReadInt(section, option, fallback);
             return zoom_keys[index >= 0 && index < int(zoom_keys.size()) ? index : fallback];
@@ -818,12 +950,12 @@ void update_union_hud_zoom_input(bool gameplay) noexcept {
 void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double capture_ms) noexcept {
     const auto heading = minimap::heading_on_map(direction);
     if (!follow_heading || heading.x != 0 || heading.y != 0) live_heading = heading;
-    if (tiles.empty() || !screen || !zrenderer) return;
+    if ((interior_tiles.empty() && tiles.empty()) || !screen || !zrenderer) return;
     if (view && parent != screen) release_panel();
     const auto dimensions = hud_dimensions();
     if (dimensions.width <= 0) return;
     const bool rebuild = !view || dimensions != attached_dimensions || texture_renderer != zrenderer;
-    const auto now = GetTickCount64();
+    const auto now = terrain_time_ms();
     // Follow the latest requested zoom at the terrain refresh rate. Let in-flight
     // frames finish so a held key cannot continually invalidate the worker.
     if (now >= next_upload && requested_zoom != terrain_zoom) {
@@ -857,11 +989,13 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
     }
     if (!timing.since) timing.since = now;
     timing.capture.add(capture_ms);
-    const bool changed = tiles_changed || std::abs(position.x - last_position.x) >= 8 ||
+    const bool fading = now < fade_until;
+    const bool changed = tiles_changed || fading || last_upload_fading || std::abs(position.x - last_position.x) >= 8 ||
         std::abs(position.z - last_position.z) >= 8;
 
     const auto schedule_next = [&] {
-        next_upload = now + 34;
+        next_upload = now + (fading ? 17 : 34);
+        last_upload_fading = fading;
         last_position = position;
         tiles_changed = false;
     };
@@ -950,11 +1084,14 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
 
 void __cdecl remove_union_hud_probe() noexcept {
     tiles.clear();
+    interior_tiles.clear();
     live_heading = {};
     attached_dimensions = {};
     terrain_zoom = requested_zoom;
     tiles_changed = false;
     next_upload = 0;
+    fade_until = 0;
+    last_upload_fading = false;
     upload_failed = false;
     release_panel();
 }

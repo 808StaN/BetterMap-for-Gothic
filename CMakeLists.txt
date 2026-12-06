@@ -37,7 +37,7 @@ string(SUBSTRING "${gothic_binding}" 0 ${rtti_offset} gothic_binding)
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gothic_binding.cpp" CONTENT "${gothic_binding}" @ONLY)
 set_property(TARGET gothic_api PROPERTY INTERFACE_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/gothic_binding.cpp")
 
-add_library(map_preview STATIC src/map/preview.cpp src/map/hud_layout.cpp src/map/texture.cpp)
+add_library(map_preview STATIC src/map/preview.cpp src/map/hud_layout.cpp src/map/texture.cpp src/map/interior_plan.cpp)
 target_include_directories(map_preview PUBLIC src)
 target_compile_features(map_preview PUBLIC cxx_std_20)
 target_compile_options(map_preview PRIVATE /W4)
@@ -81,7 +81,8 @@ target_sources(GothicMinimapUnionPair PRIVATE src/engine/bsp_capture.cpp src/eng
 target_link_libraries(GothicMinimapUnionPair PRIVATE map_preview)
 add_union_probe(GothicMinimapUnionHud union-hud GOTHIC_MINIMAP_UNION_BMP GOTHIC_MINIMAP_UNION_PAIR GOTHIC_MINIMAP_UNION_HUD)
 target_sources(GothicMinimapUnionHud PRIVATE
-    src/engine/bsp_capture.cpp src/engine/world_texture.cpp src/engine/union_hud_probe.cpp src/engine/tile_disk_cache.cpp)
+    src/engine/bsp_capture.cpp src/engine/world_texture.cpp src/engine/union_hud_probe.cpp
+    src/engine/tile_disk_cache.cpp src/engine/interior_map.cpp)
 target_link_libraries(GothicMinimapUnionHud PRIVATE map_preview)
 
 if(BUILD_TESTING)
