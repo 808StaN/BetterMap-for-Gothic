@@ -338,7 +338,7 @@ void __cdecl end_union_hud_load() noexcept {
 }
 
 void update_union_hud_probe() noexcept {
-    if (union_load_depth || !ogame || !player || ogame->inLoadSaveGame || ogame->inLevelChange ||
+    if (!union_hud_enabled() || union_load_depth || !ogame || !player || ogame->inLoadSaveGame || ogame->inLevelChange ||
         ogame->load_screen || ogame->IsOnPause() || !screen || !zrenderer) return;
     const auto* world = ogame->GetGameWorld();
     if (!world || player->GetHomeWorld() != world) return;

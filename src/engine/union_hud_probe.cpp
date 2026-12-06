@@ -24,6 +24,23 @@ bool upload_failed{};
 enum class HudFormat { full_color, layered, dithered, square, bezel };
 HudFormat format{};
 ULONGLONG next_upload{};
+bool hud_enabled = true;
+bool hud_on_left{};
+
+constexpr int screen_extent = 8192;
+constexpr int hud_margin = 272;
+constexpr int hud_height = 2304;
+
+int hud_x(int width) {
+    return hud_on_left ? hud_margin : screen_extent - hud_margin - width;
+}
+
+void set_panel_visibility() {
+    view->SetAlphaBlendFunc(hud_enabled && format == HudFormat::square ?
+        zRND_ALPHA_FUNC_NONE : zRND_ALPHA_FUNC_BLEND);
+    view->SetTransparency(hud_enabled ? 255 : 0);
+    if (bezel) bezel->SetTransparency(hud_enabled ? 255 : 0);
+}
 
 template<int Size>
 void write_terrain(void* buffer, int pitch, minimap::Vec3 position, minimap::Point heading, HudFormat mode) {
@@ -133,6 +150,35 @@ void trim_union_hud_tiles(minimap::TileKey center) noexcept {
     }) != 0;
 }
 
+bool union_hud_enabled() noexcept { return hud_enabled; }
+
+void read_union_hud_options(bool menu_preview) {
+    if (!zoptions) return;
+    const zSTRING section("GothicMinimap");
+    // The menu edits the temporary values; gameplay uses the committed ones.
+    const int previous_read_mode = std::exchange(zoptions->m_bReadTemp, menu_preview ? 1 : 0);
+    const bool enabled = zoptions->ReadInt(section, "ShowMinimap", 1) != 0;
+    const bool on_left = zoptions->ReadInt(section, "Position", 0) == 1;
+    zoptions->m_bReadTemp = previous_read_mode;
+
+    if (hud_on_left != on_left) {
+        hud_on_left = on_left;
+        if (view && parent == screen) {
+            int width{}, height{};
+            view->GetSize(width, height);
+            view->SetPos(hud_x(width), hud_margin);
+        }
+    }
+    if (hud_enabled != enabled) {
+        hud_enabled = enabled;
+        if (view && parent == screen) set_panel_visibility();
+        if (enabled) {
+            tiles_changed = true;
+            next_upload = 0;
+        }
+    }
+}
+
 void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction) noexcept {
     if (tiles.empty() || !screen || !zrenderer) return;
     if (view && parent != screen) {
@@ -189,15 +235,16 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction) noexcept 
         view->InsertBack(texture);
         view->SetAlphaBlendFunc(square_fallback ? zRND_ALPHA_FUNC_NONE : zRND_ALPHA_FUNC_BLEND);
     } else {
-        constexpr int edge = 7920;
-        constexpr int height = 2304;
         // Convert the height to horizontal virtual units to keep the view square.
-        const int width = screen->anx(screen->nay(height));
+        const int width = screen->anx(screen->nay(hud_height));
+        const int x = hud_x(width);
         zCView* panel{};
         zCView* overlay{};
         try {
-            if (width > 0 && width < edge) panel = new zCView(edge - width, 272, edge, 272 + height);
-            if (panel && rim_texture) overlay = new zCView(0, 0, 8192, 8192);
+            if (width > 0 && width <= screen_extent - 2 * hud_margin) {
+                panel = new zCView(x, hud_margin, x + width, hud_margin + hud_height);
+            }
+            if (panel && rim_texture) overlay = new zCView(0, 0, screen_extent, screen_extent);
         } catch (...) {
             // The view uses the engine's class-specific allocator.
         }

@@ -87,6 +87,19 @@ bool uses_preferred_base() noexcept {
 }
 #endif
 
+#ifdef GOTHIC_MINIMAP_UNION_HUD
+bool menu_options_previewed{};
+
+void __cdecl on_game_init() {
+    Gothic_II_Addon::read_union_hud_options(false);
+}
+
+void __cdecl on_menu_loop() {
+    Gothic_II_Addon::read_union_hud_options(true);
+    menu_options_previewed = true;
+}
+#endif
+
 void __cdecl on_game_loop() {
     static LONG seen{};
     if (InterlockedCompareExchange(&seen, 1, 0) == 0) {
@@ -95,6 +108,10 @@ void __cdecl on_game_loop() {
 #ifdef GOTHIC_MINIMAP_UNION_BSP
     sample_bsp_once();
 #elif defined(GOTHIC_MINIMAP_UNION_HUD)
+    if (menu_options_previewed) {
+        Gothic_II_Addon::read_union_hud_options(false);
+        menu_options_previewed = false;
+    }
     Gothic_II_Addon::update_union_hud_probe();
 #elif defined(GOTHIC_MINIMAP_UNION_BMP)
     Gothic_II_Addon::capture_union_bmp_once();
@@ -110,8 +127,8 @@ const bool can_register = recognized_engine;
 #endif
 auto* const application = can_register ? UnionCore::CApplication::CreateRefApplication(
 #ifdef GOTHIC_MINIMAP_UNION_HUD
-    nullptr, nullptr, &Gothic_II_Addon::remove_union_hud_probe,
-    nullptr, &on_game_loop, nullptr, nullptr,
+    nullptr, &on_game_init, &Gothic_II_Addon::remove_union_hud_probe,
+    nullptr, &on_game_loop, nullptr, &on_menu_loop,
     nullptr, nullptr,
     &Gothic_II_Addon::begin_union_hud_load, &Gothic_II_Addon::end_union_hud_load,
     &Gothic_II_Addon::begin_union_hud_load, &Gothic_II_Addon::end_union_hud_load,

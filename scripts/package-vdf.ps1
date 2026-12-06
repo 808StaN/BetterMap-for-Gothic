@@ -40,6 +40,10 @@ $stage = Join-Path $BuildRoot ('vdf-' + [guid]::NewGuid().ToString('N'))
 try {
     $autorun = [IO.Directory]::CreateDirectory((Join-Path $stage 'System\Autorun'))
     [IO.File]::Copy($PluginPath, (Join-Path $autorun.FullName $PluginName))
+    if ($UnionHud) {
+        [IO.File]::Copy((Join-Path $PSScriptRoot 'GothicMinimapMenu.d'),
+            (Join-Path $autorun.FullName 'GothicMinimapMenu.d'))
+    }
     [IO.File]::Copy((Join-Path $PSScriptRoot 'GothicMinimap.vm'), (Join-Path $stage 'GothicMinimap.vm'))
     $process = Start-Process -FilePath $tool -ArgumentList '/B GothicMinimap.vm' -WorkingDirectory $stage -Wait -PassThru
     $volume = Join-Path $stage 'GothicMinimap.vdf'
