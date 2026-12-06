@@ -1,0 +1,38 @@
+#pragma once
+
+#include "map/hud_tile.hpp"
+
+#include <memory>
+#include <optional>
+#include <string_view>
+#include <type_traits>
+
+namespace Gothic_II_Addon {
+using HudTilePixels = std::shared_ptr<const std::vector<minimap::Rgb>>;
+
+struct HudTile {
+    minimap::TileKey key;
+    HudTilePixels pixels;
+};
+
+struct TileFingerprint {
+    std::uint64_t value = 14695981039346656037ull;
+
+    void add(std::uint32_t word) noexcept {
+        value = (value ^ word) * 1099511628211ull;
+    }
+
+    template<class Char>
+    void add_text(std::basic_string_view<Char> text) noexcept {
+        add(static_cast<std::uint32_t>(text.size()));
+        for (auto ch : text) add(static_cast<std::make_unsigned_t<Char>>(ch));
+    }
+};
+
+void start_tile_disk_cache() noexcept;
+void discard_tile_disk_reads() noexcept;
+void stop_tile_disk_cache() noexcept;
+void request_disk_tiles(std::uint64_t world, std::vector<minimap::TileKey> keys);
+std::optional<std::vector<HudTile>> take_disk_tiles() noexcept;
+void save_disk_tile(std::uint64_t world, HudTile tile);
+}

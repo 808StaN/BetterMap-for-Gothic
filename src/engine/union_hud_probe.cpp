@@ -35,7 +35,7 @@ bool solid_arrow{};
 zCRenderer* texture_renderer{};
 bool reuse_texture{};
 using TerrainPixels = std::vector<minimap::Rgb>;
-std::map<minimap::TileKey, std::shared_ptr<const TerrainPixels>> tiles;
+std::map<minimap::TileKey, HudTilePixels> tiles;
 minimap::Vec3 last_position{};
 minimap::Point live_heading{};
 bool tiles_changed{};
@@ -665,8 +665,8 @@ bool rebuild_panel(HudDimensions dimensions, minimap::Vec3 position) {
         if (attached) {
             terrain_size = size;
             char message[192];
-            std::snprintf(message, sizeof(message), "union-hud: live screen view attached (size=%d%%, side=%dpx, terrain=%d, format=%d, bezel=%d)",
-                hud_size_percent, screen->nay(dimensions.height), size, int(mode), rim_size);
+            std::snprintf(message, sizeof(message), "union-hud: live screen view attached (size=%d%%, side=%dpx, terrain=%d, format=%d, bezel=%d, tick=%llu)",
+                hud_size_percent, screen->nay(dimensions.height), size, int(mode), rim_size, GetTickCount64());
             log_line(message);
         }
         return attached;
@@ -683,10 +683,10 @@ bool rebuild_panel(HudDimensions dimensions, minimap::Vec3 position) {
 
 bool has_union_hud_tile(minimap::TileKey key) noexcept { return tiles.contains(key); }
 
-void set_union_hud_tile(minimap::TileKey key, minimap::Preview&& preview) {
-    if (tiles.contains(key)) return;
-    tiles.emplace(key, std::make_shared<const TerrainPixels>(std::move(preview).take_pixels()));
-    tiles_changed = true;
+bool set_union_hud_tile(const HudTile& tile) {
+    const bool inserted = tiles.try_emplace(tile.key, tile.pixels).second;
+    tiles_changed |= inserted;
+    return inserted;
 }
 
 void trim_union_hud_tiles(minimap::TileKey center, double reach) noexcept {
@@ -961,6 +961,7 @@ void __cdecl remove_union_hud_probe() noexcept {
 
 void __cdecl shutdown_union_hud() noexcept {
     save_zoom_option();
+    stop_tile_disk_cache();
     delete std::exchange(terrain_worker, nullptr);
     terrain_frame = {};
     remove_union_hud_probe();

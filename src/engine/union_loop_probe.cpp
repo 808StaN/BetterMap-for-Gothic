@@ -92,6 +92,7 @@ bool menu_options_previewed{};
 
 void __cdecl on_game_init() {
     Gothic_II_Addon::read_union_hud_options(false);
+    Gothic_II_Addon::start_tile_disk_cache();
 }
 
 void __cdecl on_menu_loop() {

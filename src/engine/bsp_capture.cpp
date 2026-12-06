@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -106,6 +107,7 @@ struct Capture {
 
 #ifdef GOTHIC_MINIMAP_UNION_HUD
     unsigned reads{}, unavailable{}, cutouts_before_cache_in{};
+    bool missing_texture{};
     const minimap::Texture* texture_for(zCTexture* source) {
         if (!source) return nullptr;
         auto name = compiled_world_texture_name(*source);
@@ -130,7 +132,11 @@ struct Capture {
             try { entry = world_textures.emplace(std::move(name), std::move(texture)).first; }
             catch (...) { texture_order.pop_back(); throw; }
         }
-        return entry->second.empty() ? nullptr : &entry->second;
+        if (entry->second.empty()) {
+            missing_texture = true;
+            return nullptr;
+        }
+        return &entry->second;
     }
 #elif defined(GOTHIC_MINIMAP_CAPTURE_TEXTURES)
     const minimap::Texture* texture_for(zCTexture* source) {
@@ -329,6 +335,10 @@ std::optional<Capture> tile_job;
 minimap::TileKey job_key{};
 std::uintptr_t world_token{}, leaf_token{};
 int world_leaf_count{};
+TileFingerprint geometry_fingerprint;
+int next_leaf{}, next_polygon{};
+std::optional<minimap::HudTileBounds> last_disk_bounds;
+std::vector<HudTile> tiles_before_fingerprint;
 
 void reset_tile_capture() noexcept {
     tile_job.reset();
@@ -336,7 +346,117 @@ void reset_tile_capture() noexcept {
     texture_order.clear();
     world_token = leaf_token = 0;
     world_leaf_count = 0;
+    geometry_fingerprint = {};
+    next_leaf = next_polygon = 0;
+    last_disk_bounds.reset();
+    tiles_before_fingerprint.clear();
+    discard_tile_disk_reads();
     remove_union_hud_probe();
+}
+
+void fingerprint_polygon(const zCPolygon* poly) {
+    if (!poly || !poly->vertex || poly->polyNumVert < 3 || poly->polyNumVert > zMAX_POLY_VERTS ||
+            poly->flags.portalPoly || poly->flags.ghostOccluder) {
+        geometry_fingerprint.add(0);
+        return;
+    }
+
+    geometry_fingerprint.add(poly->polyNumVert);
+    const auto* material = poly->material;
+    const auto* texture = material ? material->texture : nullptr;
+    geometry_fingerprint.add(material ? material->matGroup : zMAT_GROUP_UNDEF);
+    geometry_fingerprint.add(material ?
+        (material->color.r | std::uint32_t(material->color.g) << 8 | std::uint32_t(material->color.b) << 16) : 0);
+    geometry_fingerprint.add(texture != nullptr);
+    if (texture) {
+        const auto* name = texture->GetObjectName().ToChar();
+        geometry_fingerprint.add_text<char>(name ? name : "");
+    }
+    for (int i = 0; i < poly->polyNumVert; ++i) {
+        const auto* vertex = poly->vertex[i];
+        geometry_fingerprint.add(vertex != nullptr);
+        if (vertex) {
+            for (int axis = 0; axis < 3; ++axis)
+                geometry_fingerprint.add(std::bit_cast<std::uint32_t>(vertex->position[axis]));
+        }
+        const auto* feature = poly->feature ? poly->feature[i] : nullptr;
+        geometry_fingerprint.add(feature != nullptr);
+        if (feature) {
+            geometry_fingerprint.add(std::bit_cast<std::uint32_t>(feature->texu));
+            geometry_fingerprint.add(std::bit_cast<std::uint32_t>(feature->texv));
+        }
+    }
+}
+
+bool fingerprint_world(const oCWorld& world, Clock::time_point deadline) {
+    const auto& tree = world.bspTree;
+    if (next_leaf == 0 && next_polygon == 0) {
+        const char* filename = world.worldFilename.ToChar();
+        if (!filename || !*filename) filename = world.worldName.ToChar();
+        std::string_view name = filename ? filename : "";
+        const auto separator = name.find_last_of("/\\");
+        geometry_fingerprint.add_text(separator == std::string_view::npos ? name : name.substr(separator + 1));
+        if (zoptions) {
+            const auto mod = zoptions->ParmValue(zSTRING("GAME"));
+            const auto* profile = mod.ToChar();
+            geometry_fingerprint.add_text<char>(profile ? profile : "");
+        }
+        geometry_fingerprint.add(zFILE_VDFS::s_physical_first != 0);
+        geometry_fingerprint.add(tree.numLeafs);
+        geometry_fingerprint.add(tree.numPolys);
+    }
+    // Visit the same compiled geometry the tile generator uses. Only the
+    // cursors and numeric fingerprint survive to the next frame.
+    while (next_leaf < tree.numLeafs) {
+        const auto& leaf = tree.leafList[next_leaf];
+        if (next_polygon == 0) {
+            geometry_fingerprint.add(leaf.polyList ? leaf.numPolys : 0);
+            for (int axis : {0, 2}) {
+                geometry_fingerprint.add(std::bit_cast<std::uint32_t>(leaf.bbox3D.mins[axis]));
+                geometry_fingerprint.add(std::bit_cast<std::uint32_t>(leaf.bbox3D.maxs[axis]));
+            }
+        }
+        while (leaf.polyList && next_polygon < leaf.numPolys) {
+            fingerprint_polygon(leaf.polyList[next_polygon++]);
+            if (next_polygon % 64 == 0 && Clock::now() >= deadline) return false;
+        }
+        ++next_leaf;
+        next_polygon = 0;
+        if (Clock::now() >= deadline) break;
+    }
+    return next_leaf == tree.numLeafs;
+}
+
+void update_disk_cache(minimap::Vec3 origin, double radius, minimap::HudTileBounds capture_bounds) {
+    const auto bounds = minimap::hud_tile_bounds(origin, radius);
+    if (auto batch = take_disk_tiles()) {
+        unsigned hits{};
+        for (const auto& tile : *batch) {
+            const auto [x, z] = tile.key;
+            const auto& [first, last] = capture_bounds;
+            if (x < first.x || x > last.x || z < first.z || z > last.z) continue;
+            if (set_union_hud_tile(tile)) ++hits;
+        }
+        if (hits) {
+            char message[128];
+            std::snprintf(message, sizeof(message), "union-hud: restored %u terrain tiles from disk (tick=%llu)",
+                hits, GetTickCount64());
+            log_line(message);
+        }
+    }
+
+    if (!last_disk_bounds || bounds.first != last_disk_bounds->first || bounds.last != last_disk_bounds->last) {
+        std::vector<minimap::TileKey> keys;
+        for (int z = bounds.first.z; z <= bounds.last.z; ++z) {
+            for (int x = bounds.first.x; x <= bounds.last.x; ++x) {
+                if (!has_union_hud_tile({x, z})) keys.push_back({x, z});
+            }
+        }
+        if (!keys.empty()) request_disk_tiles(geometry_fingerprint.value, std::move(keys));
+        last_disk_bounds = bounds;
+    }
+    for (auto& tile : tiles_before_fingerprint) save_disk_tile(geometry_fingerprint.value, std::move(tile));
+    tiles_before_fingerprint.clear();
 }
 }
 
@@ -382,10 +502,13 @@ void update_union_hud_probe() noexcept {
         const double reach = (std::min)(radius + minimap::hud_tile_side,
             double(minimap::hud_tile_cache_radius * minimap::hud_tile_side));
         trim_union_hud_tiles(center, reach);
-        const auto [first, last] = minimap::hud_tile_bounds(origin, reach);
+        const auto bounds = minimap::hud_tile_bounds(origin, reach);
+        const auto [first, last] = bounds;
+        const bool fingerprint_ready = fingerprint_world(*world, capture_start + std::chrono::microseconds(500));
+        if (fingerprint_ready) update_disk_cache(origin, radius, bounds);
         if (tile_job && (job_key.x < first.x || job_key.x > last.x ||
-                job_key.z < first.z || job_key.z > last.z)) tile_job.reset();
-        const auto deadline = Clock::now() + std::chrono::milliseconds(2);
+                job_key.z < first.z || job_key.z > last.z || has_union_hud_tile(job_key))) tile_job.reset();
+        const auto deadline = capture_start + std::chrono::milliseconds(2);
         if (!tile_job) {
             std::optional<minimap::TileKey> best;
             double best_score{};
@@ -415,9 +538,15 @@ void update_union_hud_probe() noexcept {
                     job_key.x, job_key.z, filename ? filename : "(unnamed)", capture.preview.coverage(),
                     capture.preview.textured_coverage(), capture.work, capture.faces,
                      capture.reads, capture.unavailable, capture.cutouts_before_cache_in, world_textures.size(), stop);
-                set_union_hud_tile(job_key, std::move(capture.preview));
+                const bool cacheable = !capture.missing_texture && std::string_view(stop) == "complete";
+                HudTile tile{job_key, std::make_shared<const std::vector<Rgb>>(std::move(capture.preview).take_pixels())};
+                set_union_hud_tile(tile);
                 tile_job.reset();
                 log_line(message);
+                if (cacheable) {
+                    if (fingerprint_ready) save_disk_tile(geometry_fingerprint.value, std::move(tile));
+                    else if (tiles_before_fingerprint.size() < 64) tiles_before_fingerprint.push_back(std::move(tile));
+                }
             }
         }
     } catch (...) {

@@ -80,7 +80,8 @@ add_union_probe(GothicMinimapUnionPair union-pair GOTHIC_MINIMAP_UNION_BMP GOTHI
 target_sources(GothicMinimapUnionPair PRIVATE src/engine/bsp_capture.cpp src/engine/world_texture.cpp)
 target_link_libraries(GothicMinimapUnionPair PRIVATE map_preview)
 add_union_probe(GothicMinimapUnionHud union-hud GOTHIC_MINIMAP_UNION_BMP GOTHIC_MINIMAP_UNION_PAIR GOTHIC_MINIMAP_UNION_HUD)
-target_sources(GothicMinimapUnionHud PRIVATE src/engine/bsp_capture.cpp src/engine/world_texture.cpp src/engine/union_hud_probe.cpp)
+target_sources(GothicMinimapUnionHud PRIVATE
+    src/engine/bsp_capture.cpp src/engine/world_texture.cpp src/engine/union_hud_probe.cpp src/engine/tile_disk_cache.cpp)
 target_link_libraries(GothicMinimapUnionHud PRIVATE map_preview)
 
 if(BUILD_TESTING)
@@ -101,4 +102,8 @@ if(BUILD_TESTING)
     add_executable(map_preview_tests tests/map_preview_tests.cpp)
     target_link_libraries(map_preview_tests PRIVATE map_preview)
     add_test(NAME map.preview COMMAND map_preview_tests)
+
+    add_executable(tile_disk_cache_tests tests/tile_disk_cache_tests.cpp src/engine/tile_disk_cache.cpp)
+    target_link_libraries(tile_disk_cache_tests PRIVATE map_preview)
+    add_test(NAME hud.tile_disk_cache COMMAND tile_disk_cache_tests)
 endif()

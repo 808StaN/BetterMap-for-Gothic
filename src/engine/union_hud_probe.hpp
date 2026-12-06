@@ -1,10 +1,10 @@
 #pragma once
 
-#include "map/hud_tile.hpp"
+#include "engine/tile_disk_cache.hpp"
 
 namespace Gothic_II_Addon {
 bool has_union_hud_tile(minimap::TileKey key) noexcept;
-void set_union_hud_tile(minimap::TileKey key, minimap::Preview&& preview);
+bool set_union_hud_tile(const HudTile& tile);
 void trim_union_hud_tiles(minimap::TileKey center, double reach) noexcept;
 double union_hud_capture_radius() noexcept;
 void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double capture_ms) noexcept;
