@@ -40,6 +40,9 @@ constexpr ULONGLONG floor_fade_ms = 500;
 struct TerrainTile {
     HudTilePixels pixels;
     ULONGLONG arrived;
+    DecorationTilePixels decorations{};
+    ULONGLONG decorations_arrived{};
+    bool decorations_ready{};
 };
 struct FloorTile {
     InteriorTilePixels previous, current;
@@ -372,8 +375,9 @@ struct TerrainRequest {
     minimap::TileKey first;
     struct TileLayers {
         std::shared_ptr<const TerrainPixels> terrain;
+        DecorationTilePixels decorations;
         InteriorTilePixels previous_floor, floor;
-        unsigned terrain_weight{}, floor_weight{255};
+        unsigned terrain_weight{}, decoration_weight{}, floor_weight{255};
     };
     TileLayers visible[terrain_tile_span][terrain_tile_span];
     bool interior;
@@ -400,6 +404,9 @@ TerrainRequest terrain_request(minimap::Vec3 position, HudFormat mode, minimap::
                 layers.terrain = base->second.pixels;
                 layers.terrain_weight = base->second.arrived ?
                     minimap::hud_fade_weight(now - base->second.arrived, terrain_fade_ms) : 255;
+                layers.decorations = base->second.decorations;
+                layers.decoration_weight = base->second.decorations_arrived ?
+                    minimap::hud_fade_weight(now - base->second.decorations_arrived, terrain_fade_ms) : 255;
             }
             auto floor = interior_tiles.find({x, z});
             if (floor != interior_tiles.end()) {
@@ -424,11 +431,15 @@ void write_terrain(void* buffer, int pitch, const TerrainRequest& request) {
         const int tx = key.x - first.x, tz = key.z - first.z;
         constexpr minimap::Rgb background{22, 23, 24};
         if (tx < 0 || tx >= terrain_tile_span || tz < 0 || tz >= terrain_tile_span) return background;
-        const auto& [terrain, previous, floor, terrain_weight, floor_weight] = visible[tz][tx];
+        const auto& [terrain, decorations, previous, floor, terrain_weight, decoration_weight, floor_weight] =
+            visible[tz][tx];
         const int index = y * minimap::Preview::size + x;
         // Composite at source resolution so the same filter smooths the seam.
         if (floor_weight == 255 && floor && (*floor)[index].alpha == 255) return (*floor)[index].color;
-        const auto base = terrain ? minimap::hud_mix_rgb(background, (*terrain)[index], terrain_weight) : background;
+        auto base = terrain ? (*terrain)[index] : background;
+        if (decorations && (*decorations)[index].alpha)
+            base = minimap::hud_mix_rgb(base, (*decorations)[index].color, decoration_weight);
+        if (terrain) base = minimap::hud_mix_rgb(background, base, terrain_weight);
         const auto over_base = [&](const InteriorTilePixels& layer) {
             if (!layer) return base;
             const auto& texel = (*layer)[index];
@@ -759,6 +770,24 @@ bool set_union_hud_tile(const HudTile& tile) {
     return inserted;
 }
 
+bool needs_union_hud_decorations(minimap::TileKey key) noexcept {
+    const auto tile = tiles.find(key);
+    return tile != tiles.end() && !tile->second.decorations_ready;
+}
+
+void set_union_hud_decorations(minimap::TileKey key, DecorationTilePixels pixels) {
+    const auto found = tiles.find(key);
+    if (found == tiles.end()) return;
+    auto& tile = found->second;
+    tile.decorations_ready = true;
+    if (!pixels) return;
+    tile.decorations = std::move(pixels);
+    tile.decorations_arrived = animations_enabled ? terrain_time_ms() : 0;
+    if (tile.decorations_arrived)
+        fade_until = (std::max)(fade_until, tile.decorations_arrived + terrain_fade_ms);
+    tiles_changed = true;
+}
+
 static InteriorTilePixels floor_at_time(const FloorTile& tile, ULONGLONG now) {
     if (!tile.started) return tile.current;
     const auto weight = minimap::hud_fade_weight(now - tile.started, floor_fade_ms);
@@ -850,7 +879,10 @@ static void set_map_animations(bool enabled) {
     if (animations_enabled == enabled) return;
     animations_enabled = enabled;
     if (!enabled) {
-        for (auto& entry : tiles) entry.second.arrived = 0;
+        for (auto& entry : tiles) {
+            entry.second.arrived = 0;
+            entry.second.decorations_arrived = 0;
+        }
         std::erase_if(interior_tiles, [](const auto& entry) { return !entry.second.current; });
         for (auto& entry : interior_tiles) {
             entry.second.previous.reset();

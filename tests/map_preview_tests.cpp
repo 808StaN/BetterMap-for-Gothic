@@ -85,6 +85,41 @@ int main() {
         overlay[90 * Preview::size + 96].color == painted_floor &&
         overlay[180 * Preview::size + 52].alpha == 0,
         "the interior overlay preserves the original terrain wherever no floor is drawn");
+    const InteriorPlan ground_plan({0, 0, 0}), upstairs_plan({0, 240, 0});
+    Preview ground_room({0, 0, 100}, &ground_plan);
+    Preview upstairs_room({0, 0, 100}, &upstairs_plan);
+    const auto room_surface = [](Preview& room, float height, Rgb color, std::optional<float> base = {}) {
+        room.add_surface({{-60, height, 60}, {}}, {{60, height, 60}, {}}, {{0, height, -60}, {}},
+            color, nullptr, false, false, base);
+    };
+    room_surface(ground_room, 0, blue);
+    room_surface(upstairs_room, 240, blue);
+    const auto ground_color = ground_room.pixel(128, 128);
+    const auto upstairs_color = upstairs_room.pixel(128, 128);
+    room_surface(ground_room, 100, red, 0.f);
+    room_surface(upstairs_room, 100, red, 0.f);
+    check(ground_room.pixel(128, 128) != ground_color && upstairs_room.pixel(128, 128) == upstairs_color,
+        "furniture above the floor slice appears only on its own storey");
+    const auto prop_color = ground_room.pixel(128, 128);
+    room_surface(ground_room, 340, blue, 240.f);
+    room_surface(ground_room, 200, blue);
+    check(ground_room.pixel(128, 128) == prop_color && ground_room.overlay_pixels()[106 * Preview::size + 83].alpha == 0,
+        "upper-storey furniture and ceiling geometry do not cover the current floor or extend its mask");
+    Preview decorations({0, 0, 100});
+    const MapVertex da{{-80, 10, 80}, {}}, db{{80, 10, 80}, {}}, dc{{-80, 10, -80}, {}};
+    decorations.add_surface(da, db, dc, red, &floor_texture, false);
+    const auto model_coverage = decorations.coverage();
+    const MapVertex oa{{-80, 0, 80}, {}}, ob{{80, 30, 80}, {}}, oc{{-80, 0, -80}, {}};
+    const auto transparent_occluder = Texture::decode(TextureFormat::rgba8, 1, 1, 4,
+        std::array<std::uint8_t, 4>{0, 0, 0, 0});
+    decorations.add_surface(oa, ob, oc, {}, &transparent_occluder, true, true);
+    check(decorations.coverage() == model_coverage, "transparent terrain does not hide scenery");
+    decorations.add_surface(oa, ob, oc, {}, nullptr, false, true);
+    const auto visible_models = decorations.overlay_pixels();
+    check(visible_models[50 * Preview::size + 50].alpha == 255 &&
+        visible_models[50 * Preview::size + 170].alpha == 0 &&
+        decorations.coverage() < model_coverage && decorations.textured_coverage() == decorations.coverage(),
+        "only the part of a textured model below opaque terrain is removed from the overlay");
     const auto half_fade = hud_fade_weight(250, 500);
     const auto fading_floor = hud_mix_overlay({}, {red, 255}, half_fade);
     check(hud_fade_weight(0, 500) == 0 && half_fade == 128 && hud_fade_weight(600, 500) == 255 &&
@@ -306,6 +341,25 @@ int main() {
     check(Texture::decode_ztex(std::span(ztex).first(45)).empty(), "ZTEX rejects truncated mip data");
     ztex[4] = 1;
     check(Texture::decode_ztex(ztex).empty(), "ZTEX rejects an unsupported header version");
+
+    // Same dimensions, format and single-mip layout as a shipped palm texture.
+    std::vector<std::uint8_t> palm_ztex(36 + 512 * 512, 0);
+    std::copy_n("ZTEX", 4, palm_ztex.begin());
+    palm_ztex[8] = 12; // DXT3
+    palm_ztex[13] = palm_ztex[17] = 2;
+    palm_ztex[20] = 1;
+    palm_ztex[36] = palm_ztex[37] = 0xff; // One opaque row in the first block.
+    palm_ztex[44] = 0xe0;
+    palm_ztex[45] = 0x07; // RGB565 green.
+    const auto palm = Texture::decode_ztex(palm_ztex);
+    const auto leaf = palm.sample_repeat(0.5 / 128, 0.5 / 128);
+    const auto leaf_edge = palm.sample_repeat(1.0 / 128, 0.5 / 128);
+    check(palm.has_transparency() && leaf.color == Rgb{0, 255, 0} && leaf.alpha == 64 &&
+        leaf.alpha >= palm.alpha_cutoff() && leaf_edge.color == leaf.color && leaf_edge.alpha == 32 &&
+        palm.sample_repeat(1.5 / 128, 0.5 / 128).alpha == 0,
+        "oversized single-mip foliage keeps its color, thin coverage and transparent gaps");
+    check(Texture::decode_ztex(std::span(palm_ztex).first(palm_ztex.size() - 1)).empty(),
+        "ZTEX rejects truncated data before reducing an oversized mip");
 
     Preview textured({0, 0, 10});
     const MapVertex a{{-8, 5, 8}, {0, 0.25}}, b{{8, 5, 8}, {1, 0.25}}, c{{-8, 5, -8}, {0, 0.25}};
