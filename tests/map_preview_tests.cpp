@@ -71,6 +71,11 @@ int main() {
     const auto painted_floor = interior.pixel(96, 90);
     interior.add({-80, 300, 80}, {80, 300, 80}, {-80, 300, -80}, blue);
     check(interior.pixel(96, 90) == painted_floor, "an overlapping roof cannot overwrite the interior floor");
+    const auto overlay = interior.overlay_pixels();
+    check(overlay[90 * Preview::size + 96].alpha == 255 &&
+        overlay[90 * Preview::size + 96].color == painted_floor &&
+        overlay[180 * Preview::size + 52].alpha == 0,
+        "the interior overlay preserves the original terrain wherever no floor is drawn");
 
     const Preview blank({0, 0, 4000});
     const auto background = blank.pixel(0, 0);

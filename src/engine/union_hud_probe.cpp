@@ -36,7 +36,7 @@ zCRenderer* texture_renderer{};
 bool reuse_texture{};
 using TerrainPixels = std::vector<minimap::Rgb>;
 HudTileSet tiles;
-std::optional<HudTileSet> interior_tiles;
+std::optional<InteriorTileSet> interior_tiles;
 minimap::Vec3 last_position{};
 minimap::Point live_heading{};
 bool tiles_changed{};
@@ -353,7 +353,11 @@ struct TerrainRequest {
     int size;
     double radius;
     minimap::TileKey first;
-    std::shared_ptr<const TerrainPixels> visible[terrain_tile_span][terrain_tile_span];
+    struct TileLayers {
+        std::shared_ptr<const TerrainPixels> terrain;
+        InteriorTilePixels floor;
+    };
+    TileLayers visible[terrain_tile_span][terrain_tile_span];
     bool interior;
 };
 
@@ -363,12 +367,16 @@ TerrainRequest terrain_request(minimap::Vec3 position, HudFormat mode, minimap::
     const int taps = interior_tiles ? interior_filter_radius(size) : terrain_filter_radius(size);
     const auto [first, last] = minimap::hud_tile_bounds(position, radius + taps * minimap::tile_texel_world);
     TerrainRequest request{position, mode, dial, size, radius, first, {}, interior_tiles.has_value()};
-    const auto& source = interior_tiles ? *interior_tiles : tiles;
     // Take ownership of the visible CPU tiles without making copies of their pixels.
     for (int z = first.z; z <= last.z; ++z) {
         for (int x = first.x; x <= last.x; ++x) {
-            const auto it = source.find({x, z});
-            if (it != source.end()) request.visible[z - first.z][x - first.x] = it->second;
+            auto& layers = request.visible[z - first.z][x - first.x];
+            const auto base = tiles.find({x, z});
+            if (base != tiles.end()) layers.terrain = base->second;
+            if (interior_tiles) {
+                const auto floor = interior_tiles->find({x, z});
+                if (floor != interior_tiles->end()) layers.floor = floor->second;
+            }
         }
     }
     return request;
@@ -382,9 +390,13 @@ void write_terrain(void* buffer, int pitch, const TerrainRequest& request) {
         std::clamp(0.65 * step / minimap::tile_texel_world, 1.0, double(FilterRadius)) : FilterRadius;
     const auto fetch = [&](minimap::TileKey key, int x, int y) {
         const int tx = key.x - first.x, tz = key.z - first.z;
-        const auto* tile = tx >= 0 && tx < terrain_tile_span && tz >= 0 && tz < terrain_tile_span ?
-            visible[tz][tx].get() : nullptr;
-        return tile ? (*tile)[y * minimap::Preview::size + x] : minimap::Rgb{22, 23, 24};
+        constexpr minimap::Rgb background{22, 23, 24};
+        if (tx < 0 || tx >= terrain_tile_span || tz < 0 || tz >= terrain_tile_span) return background;
+        const auto& [terrain, floor] = visible[tz][tx];
+        const int index = y * minimap::Preview::size + x;
+        // Composite at source resolution so the same filter smooths the seam.
+        if (floor && (*floor)[index].alpha) return (*floor)[index].color;
+        return terrain ? (*terrain)[index] : background;
     };
 
     using AxisTaps = std::array<minimap::TileTap, 2 * FilterRadius + 1>;
@@ -704,7 +716,7 @@ bool set_union_hud_tile(const HudTile& tile) {
     return inserted;
 }
 
-void set_union_hud_interior(std::optional<HudTileSet> next, bool switch_floor) {
+void set_union_hud_interior(std::optional<InteriorTileSet> next, bool switch_floor) {
     interior_tiles = std::move(next);
     tiles_changed = true;
     if (switch_floor) {
@@ -858,7 +870,7 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
         const auto [first, last] = minimap::hud_tile_bounds(position, reach);
         // Widen up to the nearest missing tile while the rest of the terrain loads.
         double ready_reach = reach;
-        for (int z = first.z; !interior_tiles && z <= last.z; ++z) {
+        for (int z = first.z; z <= last.z; ++z) {
             for (int x = first.x; x <= last.x; ++x) {
                 if (!has_union_hud_tile({x, z})) {
                     // The filter must stop just inside the tile boundary.

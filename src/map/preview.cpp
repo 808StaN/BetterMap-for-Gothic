@@ -71,6 +71,13 @@ void Preview::add(Vec3 a, Vec3 b, Vec3 c, Rgb color) {
     rasterize({a, {}}, {b, {}}, {c, {}}, color, nullptr, false, 1);
 }
 
+std::vector<Texel> Preview::overlay_pixels() const {
+    std::vector<Texel> result(pixels_.size());
+    for (std::size_t i = 0; i < pixels_.size(); ++i)
+        if (height_[i] != empty) result[i] = {pixels_[i], 255};
+    return result;
+}
+
 void Preview::add_surface(MapVertex a, MapVertex b, MapVertex c, Rgb fallback,
     const Texture* texture, bool cutout) {
     if (!finite(a.position) || !finite(b.position) || !finite(c.position)) return;

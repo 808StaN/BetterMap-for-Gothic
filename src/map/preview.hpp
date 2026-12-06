@@ -38,6 +38,8 @@ public:
     Rgb pixel(int x, int y) const { return pixels_[y * size + x]; }
     // A completed HUD tile only needs colors; rasterization data stays in Preview.
     std::vector<Rgb> take_pixels() && noexcept { return std::move(pixels_); }
+    // Coverage comes from rasterization, independent of the surface color.
+    std::vector<Texel> overlay_pixels() const;
 
 private:
     void rasterize(MapVertex a, MapVertex b, MapVertex c, Rgb color,

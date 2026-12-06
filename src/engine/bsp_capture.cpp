@@ -605,7 +605,7 @@ std::optional<TileValidation> tile_validation;
 struct InteriorTileCapture {
     InteriorMapSnapshot snapshot;
     std::vector<minimap::TileKey> keys;
-    HudTileSet tiles;
+    InteriorTileSet tiles;
     std::optional<Capture> capture;
     InteriorModels models;
     bool bsp_done{};
@@ -642,7 +642,8 @@ struct InteriorTileCapture {
             key.x, key.z, snapshot.plan->seed().y, capture->preview.coverage(),
             capture->preview.textured_coverage(), models.work);
         log_line(message);
-        tiles.try_emplace(key, std::make_shared<const std::vector<Rgb>>(std::move(capture->preview).take_pixels()));
+        if (capture->preview.coverage())
+            tiles.try_emplace(key, std::make_shared<const std::vector<minimap::Texel>>(capture->preview.overlay_pixels()));
         keys.pop_back();
         capture.reset();
         models = {};
@@ -784,22 +785,17 @@ void update_union_hud_probe() noexcept {
     const auto capture_start = Clock::now();
     const auto center = minimap::hud_tile_at(origin.x, origin.z);
     const auto deadline = capture_start + std::chrono::milliseconds(2);
-    bool show_interior{};
+    bool scanning_interior{};
     try {
         const auto& plan = update_interior_map(*world, *player, origin, capture_start + std::chrono::milliseconds(1));
-        update_interior_tiles(plan, tree, deadline);
-        show_interior = plan.active;
+        update_interior_tiles(plan, tree, capture_start + std::chrono::microseconds(1400));
+        scanning_interior = plan.active;
     } catch (...) {
         reset_interior_map();
         interior_job.reset();
         shown_interior_layer = 0;
         set_union_hud_interior(std::nullopt, true);
         log_line("union-hud: C++ error while building interior plan");
-    }
-    if (show_interior) {
-        const double capture_ms = std::chrono::duration<double, std::milli>(Clock::now() - capture_start).count();
-        redraw_union_hud(origin, heading, capture_ms);
-        return;
     }
     try {
         const double radius = union_hud_capture_radius();
@@ -819,7 +815,9 @@ void update_union_hud_probe() noexcept {
             // while verification is pending, then favor the cached terrain.
             const auto start = Clock::now();
             const auto budget = std::chrono::microseconds(has_union_hud_tile(center) ? 1500 : 500);
-            const bool ready = tile_validation->step(tree, capture_start + budget);
+            const auto validation_deadline = scanning_interior ?
+                (std::min)(start + std::chrono::microseconds(300), deadline) : capture_start + budget;
+            const bool ready = tile_validation->step(tree, validation_deadline);
             tile_validation->verify_ms += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
             if (ready) {
                 apply_verified_disk_tiles(*tile_validation, bounds);
