@@ -79,15 +79,16 @@ std::vector<Texel> Preview::overlay_pixels() const {
 }
 
 void Preview::add_surface(MapVertex a, MapVertex b, MapVertex c, Rgb fallback,
-    const Texture* texture, bool cutout, bool occlude) {
+    const Texture* texture, bool cutout, bool occlude, std::optional<float> prop_base) {
     if (!finite(a.position) || !finite(b.position) || !finite(c.position)) return;
     const auto finite_uv = [](Point p) { return std::isfinite(p.x) && std::isfinite(p.y); };
     if (texture && (texture->empty() || !finite_uv(a.uv) || !finite_uv(b.uv) || !finite_uv(c.uv))) texture = nullptr;
-    rasterize(a, b, c, fallback, texture, cutout, occlude ? 1 : slope_shade(a.position, b.position, c.position), occlude);
+    rasterize(a, b, c, fallback, texture, cutout, occlude ? 1 : slope_shade(a.position, b.position, c.position),
+        occlude, prop_base);
 }
 
 void Preview::rasterize(MapVertex a, MapVertex b, MapVertex c, Rgb color,
-    const Texture* texture, bool cutout, double shade, bool occlude) {
+    const Texture* texture, bool cutout, double shade, bool occlude, std::optional<float> prop_base) {
     if (!finite(a.position) || !finite(b.position) || !finite(c.position)) return;
     const auto pa = region_.project(a.position, size);
     auto pb = region_.project(b.position, size);
@@ -120,9 +121,17 @@ void Preview::rasterize(MapVertex a, MapVertex b, MapVertex c, Rgb color,
             const auto idx = y * size + x;
             double priority = h;
             if (!floor_.empty()) {
-                const double offset = h - floor_[idx];
-                if (offset > interior_above_floor || offset < -interior_below_floor) continue;
-                priority = -std::abs(offset);
+                const auto floor = floor_[idx];
+                const double offset = h - floor;
+                if (prop_base) {
+                    if (std::abs(*prop_base - floor) > prop_floor_tolerance || offset < -prop_floor_tolerance) continue;
+                    // A supported prop is drawn above the floor slice; nearer
+                    // prop surfaces still win when multiple models overlap.
+                    priority = prop_floor_tolerance + 1 + offset;
+                } else {
+                    if (offset > interior_above_floor || offset < -interior_below_floor) continue;
+                    priority = -std::abs(offset);
+                }
             }
             if (occlude ? (height_[idx] == empty || priority < height_[idx]) : priority <= height_[idx]) continue;
             auto pixel = fallback;

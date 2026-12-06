@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -28,9 +29,11 @@ public:
     explicit Preview(Region region, const InteriorPlan* interior = nullptr);
     static constexpr float interior_below_floor = 95;
     static constexpr float interior_above_floor = 53;
+    static constexpr float prop_floor_tolerance = 45;
+    static constexpr float prop_max_height = 220;
     void add(Vec3 a, Vec3 b, Vec3 c, Rgb color);
     void add_surface(MapVertex a, MapVertex b, MapVertex c, Rgb fallback,
-        const Texture* texture, bool cutout, bool occlude = false);
+        const Texture* texture, bool cutout, bool occlude = false, std::optional<float> prop_base = {});
     void mark_origin(Vec3 forward);
     std::vector<std::uint8_t> bmp() const;
     std::size_t coverage() const { return coverage_; }
@@ -43,7 +46,7 @@ public:
 
 private:
     void rasterize(MapVertex a, MapVertex b, MapVertex c, Rgb color,
-        const Texture* texture, bool cutout, double shade, bool occlude = false);
+        const Texture* texture, bool cutout, double shade, bool occlude = false, std::optional<float> prop_base = {});
     Region region_;
     std::vector<Rgb> pixels_;
     std::vector<double> height_;

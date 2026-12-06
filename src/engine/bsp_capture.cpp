@@ -261,9 +261,10 @@ struct Capture {
         draw_surface(points, surface.have_uv, poly.material);
     }
 
-    void draw_surface(std::span<const minimap::MapVertex> points, bool have_uv, const zCMaterial* material) {
+    void draw_surface(std::span<const minimap::MapVertex> points, bool have_uv, const zCMaterial* material,
+            [[maybe_unused]] std::optional<float> prop_base = {}) {
 #ifdef GOTHIC_MINIMAP_UNION_HUD
-        if (floor_band) {
+        if (floor_band && !prop_base) {
             const auto [low, high] = std::ranges::minmax_element(points, {}, [](const auto& p) { return p.position.y; });
             if (low->position.y > floor_band->second || high->position.y < floor_band->first) return;
         }
@@ -290,7 +291,7 @@ struct Capture {
             else if (occlude_models)
                 preview.add_surface(points[0], points[i], points[i + 1], {}, cutout ? texture : nullptr, cutout, true);
 #endif
-            else preview.add_surface(points[0], points[i], points[i + 1], color, texture, cutout);
+            else preview.add_surface(points[0], points[i], points[i + 1], color, texture, cutout, false, prop_base);
         }
 #endif
         ++faces;
@@ -340,15 +341,14 @@ struct Capture {
 
 #ifdef GOTHIC_MINIMAP_UNION_HUD
 void draw_model_surface(Capture& capture, std::span<const minimap::MapVertex> points,
-        bool have_uv, const zCMaterial* material) {
+        bool have_uv, const zCMaterial* material, std::optional<float> prop_base) {
     const auto [left, right] = std::ranges::minmax_element(points, {}, [](const auto& p) { return p.position.x; });
     const auto [bottom, top] = std::ranges::minmax_element(points, {}, [](const auto& p) { return p.position.z; });
     if (capture.region.overlaps(left->position.x, bottom->position.z, right->position.x, top->position.z))
-        capture.draw_surface(points, have_uv, material);
+        capture.draw_surface(points, have_uv, material, prop_base);
 }
 
 struct TileModels {
-    bool decorations{};
     int leaf_index{}, vob_index{}, node_index{}, submesh{}, face{};
     unsigned work{};
     unsigned supported{}, unsupported{}, excluded{};
@@ -357,8 +357,7 @@ struct TileModels {
     // IDs only guard against a changed list entry or a duplicate across leaves.
     std::uintptr_t vob_id{}, visual_id{}, node_visual_id{};
     std::unordered_set<std::uintptr_t> seen;
-
-    explicit TileModels(bool decorations = false) : decorations(decorations) {}
+    std::optional<float> prop_base;
 
     bool draw_mesh(Capture& capture, const zMAT4& transform, const zCMesh& mesh) {
         if (!mesh.polyList || face >= mesh.numPoly) return true;
@@ -367,7 +366,7 @@ struct TileModels {
         if (poly && map_polygon(*poly) && read_polygon_surface(*poly, false, surface)) {
             auto points = std::span(surface.points).first(poly->polyNumVert);
             for (auto& [p, uv] : points) p = copy_vector(transform * zVEC3(p.x, p.y, p.z));
-            draw_model_surface(capture, points, surface.have_uv, poly->material);
+            draw_model_surface(capture, points, surface.have_uv, poly->material, prop_base);
         }
         return false;
     }
@@ -393,7 +392,7 @@ struct TileModels {
             points[i] = {copy_vector(transform * position),
                 {wedge.texUV[0], wedge.texUV[1]}};
         }
-        draw_model_surface(capture, points, true, part.material);
+        draw_model_surface(capture, points, true, part.material, prop_base);
         return false;
     }
 
@@ -428,10 +427,9 @@ struct TileModels {
         const auto id = reinterpret_cast<std::uintptr_t>(vob);
         if (seen.contains(id)) return true;
         const bool scenery = vob->type == zVOB_TYPE_NORMAL || vob->type == zVOB_TYPE_LEVEL_COMPONENT ||
-            (decorations && vob->type == zVOB_TYPE_MOB);
-        if (!vob->showVisual || !scenery ||
-            (!decorations && !vob->collDetectionStatic && !vob->collDetectionDynamic)) {
-            if (decorations) ++excluded;
+            vob->type == zVOB_TYPE_MOB;
+        if (!vob->showVisual || !scenery) {
+            ++excluded;
             return true;
         }
         auto* visual = vob->GetVisual();
@@ -443,6 +441,13 @@ struct TileModels {
             visual_id = visual_token;
             node_visual_id = 0;
             node_index = submesh = face = 0;
+            prop_base.reset();
+            if (capture.floor_band && vob->type != zVOB_TYPE_LEVEL_COMPONENT) {
+                const auto base = vob->bbox3D.mins[1];
+                const auto height = vob->bbox3D.maxs[1] - base;
+                if (height >= 0 && height <= minimap::Preview::prop_max_height)
+                    prop_base = base;
+            }
         }
         // Check the engine's exact class, avoiding cross-module C++ RTTI.
         const auto* kind = visual->_GetClassDef();
@@ -455,27 +460,25 @@ struct TileModels {
             supported += starting;
             return draw_mesh(capture, transform, *static_cast<const zCProgMeshProto*>(visual));
         }
-        if (decorations && kind == zCMorphMesh::classDef) {
+        if (kind == zCMorphMesh::classDef) {
             const auto* proto = static_cast<const zCMorphMesh*>(visual)->morphProto;
             if (proto && proto->morphRefMesh) {
                 supported += starting;
                 return draw_mesh(capture, transform, *proto->morphRefMesh, proto->morphRefMeshVertPos);
             }
         }
-        if (decorations && kind == zCModel::classDef) {
+        if (kind == zCModel::classDef) {
             auto& model = *static_cast<zCModel*>(visual);
             if (model.meshSoftSkinList.GetNum() == 0) {
                 supported += starting;
                 return draw_rigid_model(capture, transform, model);
             }
         }
-        if (decorations) {
-            ++unsupported;
-            if (unsupported == 1) {
-                const auto name = visual->GetVisualName();
-                if (const auto* text = name.ToChar())
-                    std::snprintf(unsupported_example.data(), unsupported_example.size(), "%.95s", text);
-            }
+        ++unsupported;
+        if (unsupported == 1) {
+            const auto name = visual->GetVisualName();
+            if (const auto* text = name.ToChar())
+                std::snprintf(unsupported_example.data(), unsupported_example.size(), "%.95s", text);
         }
         return true;
     }
@@ -749,11 +752,13 @@ struct InteriorTileCapture {
         }
         if (!models.step(*capture, tree, deadline)) return false;
 
-        char message[192];
+        char message[320];
         std::snprintf(message, sizeof(message),
-            "union-hud: interior tile=%d,%d y=%.0f covered=%zu textured=%zu model_refs=%u",
+            "union-hud: interior tile=%d,%d y=%.0f covered=%zu textured=%zu model_refs=%u "
+            "models=%u unsupported=%u example=%.95s",
             key.x, key.z, snapshot.plan->seed().y, capture->preview.coverage(),
-            capture->preview.textured_coverage(), models.work);
+            capture->preview.textured_coverage(), models.work, models.supported, models.unsupported,
+            models.unsupported_example.data());
         log_line(message);
         auto pixels = capture->preview.coverage() ?
             std::make_shared<const std::vector<minimap::Texel>>(capture->preview.overlay_pixels()) : nullptr;
@@ -808,7 +813,7 @@ void update_interior_tiles(const InteriorMapSnapshot& snapshot, const zCBspTree&
 struct DecorationCapture {
     minimap::TileKey key;
     Capture capture;
-    TileModels models{true};
+    TileModels models;
     bool models_done{};
 
     explicit DecorationCapture(minimap::TileKey key, minimap::Region region)

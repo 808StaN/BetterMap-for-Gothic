@@ -85,6 +85,26 @@ int main() {
         overlay[90 * Preview::size + 96].color == painted_floor &&
         overlay[180 * Preview::size + 52].alpha == 0,
         "the interior overlay preserves the original terrain wherever no floor is drawn");
+    const InteriorPlan ground_plan({0, 0, 0}), upstairs_plan({0, 240, 0});
+    Preview ground_room({0, 0, 100}, &ground_plan);
+    Preview upstairs_room({0, 0, 100}, &upstairs_plan);
+    const auto room_surface = [](Preview& room, float height, Rgb color, std::optional<float> base = {}) {
+        room.add_surface({{-60, height, 60}, {}}, {{60, height, 60}, {}}, {{0, height, -60}, {}},
+            color, nullptr, false, false, base);
+    };
+    room_surface(ground_room, 0, blue);
+    room_surface(upstairs_room, 240, blue);
+    const auto ground_color = ground_room.pixel(128, 128);
+    const auto upstairs_color = upstairs_room.pixel(128, 128);
+    room_surface(ground_room, 100, red, 0.f);
+    room_surface(upstairs_room, 100, red, 0.f);
+    check(ground_room.pixel(128, 128) != ground_color && upstairs_room.pixel(128, 128) == upstairs_color,
+        "furniture above the floor slice appears only on its own storey");
+    const auto prop_color = ground_room.pixel(128, 128);
+    room_surface(ground_room, 340, blue, 240.f);
+    room_surface(ground_room, 200, blue);
+    check(ground_room.pixel(128, 128) == prop_color && ground_room.overlay_pixels()[106 * Preview::size + 83].alpha == 0,
+        "upper-storey furniture and ceiling geometry do not cover the current floor or extend its mask");
     Preview decorations({0, 0, 100});
     const MapVertex da{{-80, 10, 80}, {}}, db{{80, 10, 80}, {}}, dc{{-80, 10, -80}, {}};
     decorations.add_surface(da, db, dc, red, &floor_texture, false);
