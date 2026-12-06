@@ -25,15 +25,15 @@ constexpr unsigned slot_count = 1024;
 constexpr std::size_t pixel_count = minimap::Preview::size * minimap::Preview::size;
 constexpr std::size_t pixel_bytes = pixel_count * sizeof(Rgb);
 static_assert(sizeof(Rgb) == 3);
-constexpr std::uint32_t format = 0x314d4d47; // GMM1; bump with rasterizer or file format changes.
+constexpr std::uint32_t format = 0x324d4d47; // GMM2; bump with rasterizer or file format changes.
 
 struct TileHeader {
-    std::uint64_t world;
+    std::uint64_t world, geometry;
     std::uint32_t format_id;
     int x, z;
     std::uint32_t checksum;
 };
-static_assert(sizeof(TileHeader) == 24);
+static_assert(sizeof(TileHeader) == 32);
 
 std::uint32_t pixel_checksum(const std::vector<Rgb>& pixels) noexcept {
     std::uint32_t hash = 2166136261u;
@@ -41,11 +41,6 @@ std::uint32_t pixel_checksum(const std::vector<Rgb>& pixels) noexcept {
         hash = (hash ^ (pixel.r | std::uint32_t(pixel.g) << 8 | std::uint32_t(pixel.b) << 16)) * 16777619u;
     }
     return hash;
-}
-
-void add_word(TileFingerprint& hash, std::uint64_t value) {
-    hash.add(static_cast<std::uint32_t>(value));
-    hash.add(static_cast<std::uint32_t>(value >> 32));
 }
 
 std::uint64_t installation_fingerprint(const fs::path& system) {
@@ -67,15 +62,15 @@ std::uint64_t installation_fingerprint(const fs::path& system) {
     TileFingerprint hash;
     for (const auto& asset : assets) {
         hash.add_text<wchar_t>(asset.lexically_relative(root).native());
-        add_word(hash, fs::file_size(asset));
-        add_word(hash, fs::last_write_time(asset).time_since_epoch().count());
+        hash.add_wide(fs::file_size(asset));
+        hash.add_wide(fs::last_write_time(asset).time_since_epoch().count());
     }
     return hash.value;
 }
 
 fs::path slot_path(const fs::path& directory, std::uint64_t world, TileKey key) {
     TileFingerprint hash;
-    add_word(hash, world);
+    hash.add_wide(world);
     hash.add(key.x);
     hash.add(key.z);
     auto mixed = hash.value;
@@ -85,7 +80,7 @@ fs::path slot_path(const fs::path& directory, std::uint64_t world, TileKey key) 
     return directory / (std::to_wstring(mixed % slot_count) + L".tile");
 }
 
-HudTilePixels read_tile(const fs::path& directory, std::uint64_t world, TileKey key) {
+std::optional<CachedHudTile> read_tile(const fs::path& directory, std::uint64_t world, TileKey key) {
     std::ifstream input(slot_path(directory, world, key), std::ios::binary);
     TileHeader header{};
     if (!input.read(reinterpret_cast<char*>(&header), sizeof(header)) || header.format_id != format ||
@@ -94,11 +89,13 @@ HudTilePixels read_tile(const fs::path& directory, std::uint64_t world, TileKey 
     if (!input.read(reinterpret_cast<char*>(pixels->data()), pixel_bytes) ||
             input.peek() != std::char_traits<char>::eof() || input.bad() ||
             pixel_checksum(*pixels) != header.checksum) return {};
-    return pixels;
+    return CachedHudTile{{key, std::move(pixels)}, header.geometry};
 }
 
-void publish_cache_file(const fs::path& file, std::span<const std::byte> header,
-        std::span<const std::byte> payload = {}) {
+void write_tile(const fs::path& directory, std::uint64_t world, const CachedHudTile& cached) {
+    const auto& tile = cached.tile;
+    const TileHeader header{world, cached.geometry, format, tile.key.x, tile.key.z, pixel_checksum(*tile.pixels)};
+    const auto file = slot_path(directory, world, tile.key);
     // Each process writes its own staging file. The slot is replaced atomically.
     const auto temporary = file.parent_path() / (std::to_wstring(GetCurrentProcessId()) + L".tmp");
     const auto output = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
@@ -109,38 +106,20 @@ void publish_cache_file(const fs::path& file, std::span<const std::byte> header,
         return WriteFile(output, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) &&
             written == bytes.size();
     };
-    const bool ready = write(header) && (payload.empty() || write(payload));
+    const bool ready = write(std::as_bytes(std::span(&header, 1))) && write(std::as_bytes(std::span(*tile.pixels)));
     CloseHandle(output);
     if (!ready || !MoveFileExW(temporary.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING))
         DeleteFileW(temporary.c_str());
 }
 
-void write_tile(const fs::path& directory, std::uint64_t world, const HudTile& tile) {
-    const TileHeader header{world, format, tile.key.x, tile.key.z, pixel_checksum(*tile.pixels)};
-    publish_cache_file(slot_path(directory, world, tile.key), std::as_bytes(std::span(&header, 1)),
-        std::as_bytes(std::span(*tile.pixels)));
-}
-
-struct WorldHint {
-    std::uint64_t world, geometry;
-};
-
-std::optional<std::uint64_t> read_world_hint(const fs::path& file, std::uint64_t world) {
-    std::ifstream input(file, std::ios::binary);
-    WorldHint hint{};
-    if (!input.read(reinterpret_cast<char*>(&hint), sizeof(hint)) || hint.world != world) return {};
-    return hint.geometry;
-}
-
 class TileDiskCache {
     struct Read {
         std::uint64_t world, serial;
-        std::optional<std::uint64_t> geometry;
         std::vector<TileKey> keys;
     };
     struct Write {
         std::uint64_t world;
-        HudTile tile;
+        CachedHudTile tile;
     };
 
     std::mutex mutex_;
@@ -163,7 +142,7 @@ class TileDiskCache {
             const auto installation = installation_fingerprint(directory.parent_path());
             const auto storage_key = [installation](std::uint64_t world) {
                 TileFingerprint key{installation};
-                add_word(key, world);
+                key.add_wide(world);
                 return key.value;
             };
 
@@ -177,21 +156,10 @@ class TileDiskCache {
                     lock.unlock();
                     const auto start = Clock::now();
                     const auto world = storage_key(request.world);
-                    const auto hint_path = directory / (std::to_wstring(world % 128) + L".world");
-                    const auto hint = read_world_hint(hint_path, world);
-                    DiskTileBatch batch{request.geometry ? request.geometry : hint, {}};
-                    if (batch.geometry) {
-                        const auto geometry = storage_key(*batch.geometry);
-                        for (const auto key : request.keys) {
-                            if (auto pixels = read_tile(directory, geometry, key))
-                                batch.tiles.push_back({key, std::move(pixels)});
-                        }
-                    }
+                    DiskTileBatch batch;
+                    for (const auto key : request.keys)
+                        if (auto tile = read_tile(directory, world, key)) batch.tiles.push_back(std::move(*tile));
                     batch.read_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-                    if (request.geometry && request.geometry != hint) {
-                        const WorldHint updated{world, *request.geometry};
-                        publish_cache_file(hint_path, std::as_bytes(std::span(&updated, 1)));
-                    }
                     lock.lock();
                     if (request.serial == serial_) ready_ = std::move(batch);
                 } else {
@@ -229,10 +197,10 @@ public:
         ready_.reset();
     }
 
-    void request(std::uint64_t world, std::optional<std::uint64_t> geometry, std::vector<TileKey> keys) {
+    void request(std::uint64_t world, std::vector<TileKey> keys) {
         std::lock_guard lock(mutex_);
         if (stopped_) return;
-        pending_.emplace(Read{world, ++serial_, geometry, std::move(keys)});
+        pending_.emplace(Read{world, ++serial_, std::move(keys)});
         ready_.reset();
         changed_.notify_one();
     }
@@ -242,7 +210,7 @@ public:
         return std::exchange(ready_, std::nullopt);
     }
 
-    void save(std::uint64_t world, HudTile tile) {
+    void save(std::uint64_t world, CachedHudTile tile) {
         std::lock_guard lock(mutex_);
         constexpr auto queue_limit = 64;
         if (stopped_ || writes_.size() == queue_limit) return;
@@ -266,15 +234,15 @@ void discard_tile_disk_reads() noexcept {
 
 void stop_tile_disk_cache() noexcept { delete std::exchange(disk_cache, nullptr); }
 
-void request_disk_tiles(std::uint64_t world, std::optional<std::uint64_t> geometry, std::vector<TileKey> keys) {
-    if (disk_cache) disk_cache->request(world, geometry, std::move(keys));
+void request_disk_tiles(std::uint64_t world, std::vector<TileKey> keys) {
+    if (disk_cache) disk_cache->request(world, std::move(keys));
 }
 
 std::optional<DiskTileBatch> take_disk_tiles() noexcept {
     return disk_cache ? disk_cache->take() : std::nullopt;
 }
 
-void save_disk_tile(std::uint64_t world, HudTile tile) {
+void save_disk_tile(std::uint64_t world, CachedHudTile tile) {
     if (disk_cache) disk_cache->save(world, std::move(tile));
 }
 }

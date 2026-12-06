@@ -60,10 +60,9 @@ void wait_until(Ready ready, const char* message) {
     }
 }
 
-DiskTileBatch restore(std::uint64_t world, std::optional<std::uint64_t> geometry,
-        std::vector<minimap::TileKey> keys) {
+DiskTileBatch restore(std::uint64_t world, std::vector<minimap::TileKey> keys) {
     std::optional<DiskTileBatch> result;
-    request_disk_tiles(world, geometry, std::move(keys));
+    request_disk_tiles(world, std::move(keys));
     wait_until([&] {
         result = take_disk_tiles();
         return result.has_value();
@@ -89,27 +88,17 @@ int main() try {
         minimap::Preview::size * minimap::Preview::size, color);
 
     start_tile_disk_cache();
-    save_disk_tile(geometry, {original, pixels});
+    save_disk_tile(world, {{original, pixels}, geometry});
     wait_until([&] { return installation.slots().size() == 1; }, "first tile was not written");
     const auto file_path = installation.slots().front();
 
     stop_tile_disk_cache();
     start_tile_disk_cache();
-    const auto without_hint = restore(world, std::nullopt, {original});
-    check(!without_hint.geometry && without_hint.tiles.empty(), "missing hint was treated as verified");
-    const auto valid = restore(world, geometry, {original, {100, 100}});
-    check(valid.geometry == geometry && valid.tiles.size() == 1 && valid.tiles.front().key == original &&
-        *valid.tiles.front().pixels == *pixels,
-        "tiles did not survive a worker restart or a missing key was accepted");
-    stop_tile_disk_cache();
-    start_tile_disk_cache();
-    const auto predicted = restore(world, std::nullopt, {original});
-    check(predicted.geometry == geometry && predicted.tiles.size() == 1,
-        "hint did not locate the previously saved tiles");
-    check(restore(world + 1, std::nullopt, {original}).tiles.empty(), "hint from a different world was accepted");
-    const auto outdated = restore(world, geometry + 1, {original});
-    check(outdated.geometry == geometry + 1 && outdated.tiles.empty(), "geometry did not override the hint");
-    check(restore(world, std::nullopt, {original}).geometry == geometry + 1, "stale hint was not replaced");
+    const auto valid = restore(world, {original, {100, 100}});
+    check(valid.tiles.size() == 1 && valid.tiles.front().geometry == geometry &&
+        valid.tiles.front().tile.key == original && *valid.tiles.front().tile.pixels == *pixels,
+        "cached pixels or geometry stamp did not survive a worker restart, or a missing key was accepted");
+    check(restore(world + 1, {original}).tiles.empty(), "tile from a different world was accepted");
 
     // Keep the length and header valid so this tests pixel validation specifically.
     {
@@ -118,20 +107,19 @@ int main() try {
         file.put('\0');
         check(file.good(), "could not corrupt fixture");
     }
-    check(restore(world, geometry, {original}).tiles.empty(), "corrupt tile was accepted");
+    check(restore(world, {original}).tiles.empty(), "corrupt tile was accepted");
     {
         std::fstream file(file_path, std::ios::in | std::ios::out | std::ios::binary);
         file.seekp(-1, std::ios::end);
         file.put(static_cast<char>(color.b));
         check(file.good(), "could not restore fixture");
     }
-    check(restore(world, std::nullopt, {original}).tiles.size() == 1, "fixture was not repaired");
+    check(restore(world, {original}).tiles.size() == 1, "fixture was not repaired");
 
     stop_tile_disk_cache();
     std::ofstream(installation.root / L"Data" / L"worlds.mod", std::ios::app) << " changed";
     start_tile_disk_cache();
-    check(!restore(world, std::nullopt, {original}).geometry, "hint from outdated assets was accepted");
-    check(restore(world, geometry, {original}).tiles.empty(), "tile from outdated assets was accepted");
+    check(restore(world, {original}).tiles.empty(), "tile from outdated assets was accepted");
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());

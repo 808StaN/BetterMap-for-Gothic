@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <bitset>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -89,6 +90,86 @@ bool write_preview(const minimap::Preview& preview, unsigned number, const wchar
     return ok;
 }
 
+struct PolygonBounds {
+    double min_x{}, min_z{}, max_x{}, max_z{};
+
+    bool overlaps(const minimap::Region& region) const {
+        return region.overlaps(min_x, min_z, max_x, max_z);
+    }
+};
+
+struct PolygonSurface {
+    std::array<minimap::MapVertex, zMAX_POLY_VERTS> points;
+    PolygonBounds bounds;
+    bool have_uv{};
+};
+
+bool map_polygon(const zCPolygon& poly) {
+    return !poly.flags.portalPoly && !poly.flags.ghostOccluder && poly.vertex &&
+        poly.polyNumVert >= 3 && poly.polyNumVert <= zMAX_POLY_VERTS;
+}
+
+bool read_polygon_surface(const zCPolygon& poly, bool flat, PolygonSurface& surface) {
+    auto& [points, bounds, have_uv] = surface;
+#ifdef GOTHIC_MINIMAP_CAPTURE_TEXTURES
+    have_uv = !flat && poly.feature != nullptr;
+#endif
+    auto& [min_x, min_z, max_x, max_z] = bounds;
+    for (int i = 0; i < poly.polyNumVert; ++i) {
+        if (!poly.vertex[i]) return false;
+        const auto p = copy_vector(poly.vertex[i]->position);
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return false;
+        if (i == 0) { min_x = max_x = p.x; min_z = max_z = p.z; }
+        else {
+            if (p.x < min_x) min_x = p.x;
+            if (p.x > max_x) max_x = p.x;
+            if (p.z < min_z) min_z = p.z;
+            if (p.z > max_z) max_z = p.z;
+        }
+#ifndef GOTHIC_MINIMAP_CAPTURE_TEXTURES
+        points[i] = {p, {}};
+#else
+        const auto* feature = have_uv ? poly.feature[i] : nullptr;
+        if (!feature || !std::isfinite(feature->texu) || !std::isfinite(feature->texv)) have_uv = false;
+        points[i] = {p, have_uv ? minimap::Point{feature->texu, feature->texv} : minimap::Point{}};
+#endif
+    }
+    return true;
+}
+
+#ifdef GOTHIC_MINIMAP_UNION_HUD
+std::uint64_t fingerprint_polygon(const zCPolygon& poly, const PolygonSurface& surface) {
+    TileFingerprint hash;
+    const auto* material = poly.material;
+    const auto* texture = material ? material->texture : nullptr;
+    hash.add(poly.polyNumVert);
+    hash.add(material ? material->matGroup : zMAT_GROUP_UNDEF);
+    hash.add(material ?
+        (material->color.r | std::uint32_t(material->color.g) << 8 | std::uint32_t(material->color.b) << 16) : 0);
+    hash.add(texture != nullptr);
+    hash.add(surface.have_uv);
+    if (texture && surface.have_uv) {
+        const auto* name = texture->GetObjectName().ToChar();
+        hash.add_text<char>(name ? name : "");
+    }
+    for (int i = 0; i < poly.polyNumVert; ++i) {
+        const auto& [p, uv] = surface.points[i];
+        hash.add(std::bit_cast<std::uint32_t>(p.x));
+        hash.add(std::bit_cast<std::uint32_t>(p.y));
+        hash.add(std::bit_cast<std::uint32_t>(p.z));
+        if (surface.have_uv) {
+            hash.add(std::bit_cast<std::uint32_t>(static_cast<float>(uv.x)));
+            hash.add(std::bit_cast<std::uint32_t>(static_cast<float>(uv.y)));
+        }
+    }
+    return hash.value;
+}
+
+bool overlaps_leaf(const minimap::Region& region, const zCBspLeaf& leaf) {
+    return region.overlaps(leaf.bbox3D.mins[0], leaf.bbox3D.mins[2], leaf.bbox3D.maxs[0], leaf.bbox3D.maxs[2]);
+}
+#endif
+
 struct Capture {
     minimap::Region region;
     minimap::Preview preview;
@@ -106,6 +187,7 @@ struct Capture {
         : region{origin.x, origin.z, radius}, preview(region), forward(direction), flat(flat) {}
 
 #ifdef GOTHIC_MINIMAP_UNION_HUD
+    TileFingerprint geometry;
     unsigned reads{}, unavailable{}, cutouts_before_cache_in{};
     bool missing_texture{};
     const minimap::Texture* texture_for(zCTexture* source) {
@@ -153,34 +235,14 @@ struct Capture {
 #endif
 
     void add(const zCPolygon& poly) {
-        if (poly.flags.portalPoly || poly.flags.ghostOccluder || !poly.vertex ||
-            poly.polyNumVert < 3 || poly.polyNumVert > zMAX_POLY_VERTS) return;
+        if (!map_polygon(poly)) return;
         if (!seen.insert(reinterpret_cast<std::uintptr_t>(&poly)).second) return;
-        std::array<minimap::MapVertex, zMAX_POLY_VERTS> points;
-#ifdef GOTHIC_MINIMAP_CAPTURE_TEXTURES
-        bool have_uv = !flat && poly.feature != nullptr;
+        PolygonSurface surface;
+        if (!read_polygon_surface(poly, flat, surface) || !surface.bounds.overlaps(region)) return;
+#ifdef GOTHIC_MINIMAP_UNION_HUD
+        geometry.add_wide(fingerprint_polygon(poly, surface));
 #endif
-        double min_x{}, min_z{}, max_x{}, max_z{};
-        for (int i = 0; i < poly.polyNumVert; ++i) {
-            if (!poly.vertex[i]) return;
-            const auto p = copy_vector(poly.vertex[i]->position);
-            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return;
-            if (i == 0) { min_x = max_x = p.x; min_z = max_z = p.z; }
-            else {
-                if (p.x < min_x) min_x = p.x;
-                if (p.x > max_x) max_x = p.x;
-                if (p.z < min_z) min_z = p.z;
-                if (p.z > max_z) max_z = p.z;
-            }
-#ifndef GOTHIC_MINIMAP_CAPTURE_TEXTURES
-            points[i] = {p, {}};
-#else
-            const auto* feature = have_uv ? poly.feature[i] : nullptr;
-            if (!feature || !std::isfinite(feature->texu) || !std::isfinite(feature->texv)) have_uv = false;
-            points[i] = {p, have_uv ? minimap::Point{feature->texu, feature->texv} : minimap::Point{}};
-#endif
-        }
-        if (!region.overlaps(min_x, min_z, max_x, max_z)) return;
+        const auto& points = surface.points;
 
         const auto* material = poly.material;
         auto color = palette(material);
@@ -189,7 +251,7 @@ struct Capture {
             preview.add(points[0].position, points[i].position, points[i + 1].position, color);
 #else
         auto* source = !flat && material ? material->texture : nullptr;
-        const auto* texture = have_uv ? texture_for(source) : nullptr;
+        const auto* texture = surface.have_uv ? texture_for(source) : nullptr;
         if (!flat && material && !source) color = {material->color.r, material->color.g, material->color.b};
 #ifdef GOTHIC_MINIMAP_UNION_HUD
         // The mip is read directly from VDFS; ZenGin may not have cached the texture
@@ -215,9 +277,7 @@ struct Capture {
             if (Clock::now() >= deadline) return nullptr;
             ++work;
             const auto& leaf = tree.leafList[leaf_index];
-            if (!leaf.polyList || poly_index >= leaf.numPolys || (poly_index == 0 &&
-                !region.overlaps(leaf.bbox3D.mins[0], leaf.bbox3D.mins[2],
-                    leaf.bbox3D.maxs[0], leaf.bbox3D.maxs[2]))) {
+            if (!leaf.polyList || poly_index >= leaf.numPolys || (poly_index == 0 && !overlaps_leaf(region, leaf))) {
                 ++leaf_index;
                 poly_index = 0;
             } else if (const auto* poly = leaf.polyList[poly_index++]) {
@@ -335,14 +395,92 @@ std::optional<Capture> tile_job;
 minimap::TileKey job_key{};
 std::uintptr_t world_token{}, leaf_token{};
 int world_leaf_count{};
-TileFingerprint geometry_fingerprint;
 std::optional<std::uint64_t> world_locator;
-Clock::time_point world_check_started;
-double world_check_ms{};
-int next_leaf{}, next_polygon{};
 std::optional<minimap::HudTileBounds> last_disk_bounds;
-std::optional<DiskTileBatch> prefetched_tiles;
-std::vector<HudTile> tiles_before_fingerprint;
+
+struct TileValidation {
+    struct Candidate {
+        CachedHudTile cached;
+        minimap::Region region;
+        TileFingerprint geometry;
+    };
+
+    static constexpr int span = 2 * minimap::hud_tile_cache_radius + 1;
+    struct PolygonStamp {
+        PolygonBounds bounds;
+        std::uint64_t geometry{};
+        bool renderable{};
+        std::bitset<span * span> applied;
+    };
+
+    std::vector<Candidate> candidates;
+    std::vector<std::size_t> active;
+    // Store numeric IDs for deduplication, not geometry pointers. Reset before
+    // a world changes, and use only values copied from the live BSP.
+    std::unordered_map<std::uintptr_t, PolygonStamp> polygons;
+    int leaf_index{}, poly_index{};
+    unsigned work{};
+    double read_ms{}, verify_ms{};
+    Clock::time_point started = Clock::now();
+
+    explicit TileValidation(DiskTileBatch batch) : read_ms(batch.read_ms) {
+        if (batch.tiles.size() > span * span) return;
+        candidates.reserve(batch.tiles.size());
+        active.reserve(batch.tiles.size());
+        for (auto& tile : batch.tiles) {
+            const auto region = minimap::hud_tile_region(tile.tile.key);
+            candidates.push_back({std::move(tile), region, {}});
+        }
+    }
+
+    void add(const zCPolygon& poly) {
+        auto [entry, inserted] = polygons.try_emplace(reinterpret_cast<std::uintptr_t>(&poly));
+        auto& stamp = entry->second;
+        if (inserted) {
+            PolygonSurface surface;
+            if (read_polygon_surface(poly, false, surface)) {
+                stamp.bounds = surface.bounds;
+                stamp.geometry = fingerprint_polygon(poly, surface);
+                stamp.renderable = true;
+            }
+        }
+        if (!stamp.renderable) return;
+        for (const auto i : active) {
+            auto& candidate = candidates[i];
+            if (stamp.applied[i] || !stamp.bounds.overlaps(candidate.region)) continue;
+            stamp.applied.set(i);
+            candidate.geometry.add_wide(stamp.geometry);
+        }
+    }
+
+    bool step(const zCBspTree& tree, Clock::time_point deadline) {
+        while (leaf_index < tree.numLeafs && !candidates.empty()) {
+            if (Clock::now() >= deadline) return false;
+            const auto& leaf = tree.leafList[leaf_index];
+            if (poly_index == 0) {
+                active.clear();
+                if (leaf.polyList) {
+                    for (std::size_t i = 0; i < candidates.size(); ++i)
+                        if (overlaps_leaf(candidates[i].region, leaf)) active.push_back(i);
+                }
+            }
+            while (!active.empty() && poly_index < leaf.numPolys) {
+                if (work++ >= tile_work_limit || polygons.size() >= 200000) {
+                    candidates.clear();
+                    return true;
+                }
+                const auto* poly = leaf.polyList[poly_index++];
+                if (poly && map_polygon(*poly)) add(*poly);
+                if (poly_index % 32 == 0 && Clock::now() >= deadline) return false;
+            }
+            ++leaf_index;
+            poly_index = 0;
+        }
+        return true;
+    }
+};
+
+std::optional<TileValidation> tile_validation;
 
 void reset_tile_capture() noexcept {
     tile_job.reset();
@@ -350,94 +488,30 @@ void reset_tile_capture() noexcept {
     texture_order.clear();
     world_token = leaf_token = 0;
     world_leaf_count = 0;
-    geometry_fingerprint = {};
     world_locator.reset();
-    world_check_ms = 0;
-    next_leaf = next_polygon = 0;
     last_disk_bounds.reset();
-    prefetched_tiles.reset();
-    tiles_before_fingerprint.clear();
+    tile_validation.reset();
     discard_tile_disk_reads();
     remove_union_hud_probe();
 }
 
-void fingerprint_polygon(const zCPolygon* poly) {
-    if (!poly || !poly->vertex || poly->polyNumVert < 3 || poly->polyNumVert > zMAX_POLY_VERTS ||
-            poly->flags.portalPoly || poly->flags.ghostOccluder) {
-        geometry_fingerprint.add(0);
-        return;
-    }
-
-    geometry_fingerprint.add(poly->polyNumVert);
-    const auto* material = poly->material;
-    const auto* texture = material ? material->texture : nullptr;
-    geometry_fingerprint.add(material ? material->matGroup : zMAT_GROUP_UNDEF);
-    geometry_fingerprint.add(material ?
-        (material->color.r | std::uint32_t(material->color.g) << 8 | std::uint32_t(material->color.b) << 16) : 0);
-    geometry_fingerprint.add(texture != nullptr);
-    if (texture) {
-        const auto* name = texture->GetObjectName().ToChar();
-        geometry_fingerprint.add_text<char>(name ? name : "");
-    }
-    for (int i = 0; i < poly->polyNumVert; ++i) {
-        const auto* vertex = poly->vertex[i];
-        geometry_fingerprint.add(vertex != nullptr);
-        if (vertex) {
-            for (int axis = 0; axis < 3; ++axis)
-                geometry_fingerprint.add(std::bit_cast<std::uint32_t>(vertex->position[axis]));
-        }
-        const auto* feature = poly->feature ? poly->feature[i] : nullptr;
-        geometry_fingerprint.add(feature != nullptr);
-        if (feature) {
-            geometry_fingerprint.add(std::bit_cast<std::uint32_t>(feature->texu));
-            geometry_fingerprint.add(std::bit_cast<std::uint32_t>(feature->texv));
-        }
-    }
-}
-
-void begin_world_fingerprint(const oCWorld& world) {
-    const auto& tree = world.bspTree;
-    world_check_started = Clock::now();
+std::uint64_t world_cache_key(const oCWorld& world) {
+    TileFingerprint hash;
     const char* filename = world.worldFilename.ToChar();
     if (!filename || !*filename) filename = world.worldName.ToChar();
     std::string_view name = filename ? filename : "";
     const auto separator = name.find_last_of("/\\");
-    geometry_fingerprint.add_text(separator == std::string_view::npos ? name : name.substr(separator + 1));
+    hash.add_text(separator == std::string_view::npos ? name : name.substr(separator + 1));
     if (zoptions) {
         const auto mod = zoptions->ParmValue(zSTRING("GAME"));
         const auto* profile = mod.ToChar();
-        geometry_fingerprint.add_text<char>(profile ? profile : "");
+        hash.add_text<char>(profile ? profile : "");
     }
-    geometry_fingerprint.add(zFILE_VDFS::s_physical_first != 0);
-    geometry_fingerprint.add(tree.numLeafs);
-    geometry_fingerprint.add(tree.numPolys);
-    world_locator = geometry_fingerprint.value;
+    hash.add(zFILE_VDFS::s_physical_first != 0);
+    return hash.value;
 }
 
-bool fingerprint_world(const zCBspTree& tree, Clock::time_point deadline) {
-    // Visit the same compiled geometry the tile generator uses. Only the
-    // cursors and numeric fingerprint survive to the next frame.
-    while (next_leaf < tree.numLeafs) {
-        const auto& leaf = tree.leafList[next_leaf];
-        if (next_polygon == 0) {
-            geometry_fingerprint.add(leaf.polyList ? leaf.numPolys : 0);
-            for (int axis : {0, 2}) {
-                geometry_fingerprint.add(std::bit_cast<std::uint32_t>(leaf.bbox3D.mins[axis]));
-                geometry_fingerprint.add(std::bit_cast<std::uint32_t>(leaf.bbox3D.maxs[axis]));
-            }
-        }
-        while (leaf.polyList && next_polygon < leaf.numPolys) {
-            fingerprint_polygon(leaf.polyList[next_polygon++]);
-            if (next_polygon % 64 == 0 && Clock::now() >= deadline) return false;
-        }
-        ++next_leaf;
-        next_polygon = 0;
-        if (Clock::now() >= deadline) break;
-    }
-    return next_leaf == tree.numLeafs;
-}
-
-void request_visible_disk_tiles(minimap::Vec3 origin, double radius, bool fingerprint_ready) {
+void request_visible_disk_tiles(minimap::Vec3 origin, double radius) {
     const auto bounds = minimap::hud_tile_bounds(origin, radius);
     if (!last_disk_bounds || bounds.first != last_disk_bounds->first || bounds.last != last_disk_bounds->last) {
         std::vector<minimap::TileKey> keys;
@@ -446,35 +520,27 @@ void request_visible_disk_tiles(minimap::Vec3 origin, double radius, bool finger
                 if (!has_union_hud_tile({x, z})) keys.push_back({x, z});
             }
         }
-        if (!keys.empty()) {
-            const auto geometry = fingerprint_ready ? std::optional{geometry_fingerprint.value} : std::nullopt;
-            request_disk_tiles(*world_locator, geometry, std::move(keys));
-        }
+        if (!keys.empty()) request_disk_tiles(*world_locator, std::move(keys));
         last_disk_bounds = bounds;
     }
 }
 
-void apply_verified_disk_tiles(minimap::HudTileBounds capture_bounds) {
-    auto batch = std::exchange(prefetched_tiles, std::nullopt);
-    if (!batch) return;
-    if (batch->geometry != geometry_fingerprint.value) {
-        // A missing or stale hint falls back to the exact key, including tiles
-        // written by versions of the plugin that did not record hints.
-        last_disk_bounds.reset();
-        return;
-    }
-
-    unsigned hits{};
+void apply_verified_disk_tiles(const TileValidation& validation, minimap::HudTileBounds capture_bounds) {
+    unsigned hits{}, changed{};
     const auto& [first, last] = capture_bounds;
-    for (const auto& tile : batch->tiles) {
+    for (const auto& candidate : validation.candidates) {
+        const auto& tile = candidate.cached.tile;
         const auto [x, z] = tile.key;
         if (x < first.x || x > last.x || z < first.z || z > last.z) continue;
-        if (set_union_hud_tile(tile)) ++hits;
+        if (candidate.cached.geometry != candidate.geometry.value) ++changed;
+        else if (set_union_hud_tile(tile)) ++hits;
     }
-    if (hits) {
-        char message[152];
-        std::snprintf(message, sizeof(message), "union-hud: restored %u terrain tiles from disk (read=%.2fms, tick=%llu)",
-            hits, batch->read_ms, GetTickCount64());
+    if (hits || changed) {
+        char message[216];
+        std::snprintf(message, sizeof(message),
+            "union-hud: restored %u terrain tiles from disk (changed=%u, read=%.2fms, verify=%.2f/%.2fms work/elapsed, tick=%llu)",
+            hits, changed, validation.read_ms, validation.verify_ms,
+            std::chrono::duration<double, std::milli>(Clock::now() - validation.started).count(), GetTickCount64());
         log_line(message);
     }
 }
@@ -524,35 +590,23 @@ void update_union_hud_probe() noexcept {
         trim_union_hud_tiles(center, reach);
         const auto bounds = minimap::hud_tile_bounds(origin, reach);
         const auto [first, last] = bounds;
-        if (!world_locator) {
-            begin_world_fingerprint(*world);
-            request_visible_disk_tiles(origin, radius, false);
+        if (!world_locator) world_locator = world_cache_key(*world);
+        request_visible_disk_tiles(origin, radius);
+        if (!tile_validation) {
+            if (auto batch = take_disk_tiles(); batch && !batch->tiles.empty())
+                tile_validation.emplace(std::move(*batch));
         }
-        if (auto batch = take_disk_tiles()) prefetched_tiles = std::move(batch);
-        const bool checking = next_leaf < tree.numLeafs;
-        const auto check_start = Clock::now();
-        // Once the first tile is on hand and the disk batch is waiting, use more
-        // of the same 2 ms budget on verification instead of duplicating work.
-        const bool batch_waiting = prefetched_tiles && !prefetched_tiles->tiles.empty() && has_union_hud_tile(center);
-        const auto check_budget = std::chrono::microseconds(batch_waiting ? 1500 : 500);
-        const bool fingerprint_ready = fingerprint_world(tree, capture_start + check_budget);
-        if (checking) {
-            const auto now = Clock::now();
-            world_check_ms += std::chrono::duration<double, std::milli>(now - check_start).count();
-            if (fingerprint_ready) {
-                char message[160];
-                std::snprintf(message, sizeof(message),
-                    "union-hud: cache geometry verified (elapsed=%.2fms, work=%.2fms, prefetched=%d, tick=%llu)",
-                    std::chrono::duration<double, std::milli>(now - world_check_started).count(), world_check_ms,
-                    int(batch_waiting), GetTickCount64());
-                log_line(message);
+        if (tile_validation) {
+            // Share the usual 2 ms budget. Generate the first tile normally
+            // while verification is pending, then favor the cached terrain.
+            const auto start = Clock::now();
+            const auto budget = std::chrono::microseconds(has_union_hud_tile(center) ? 1500 : 500);
+            const bool ready = tile_validation->step(tree, capture_start + budget);
+            tile_validation->verify_ms += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+            if (ready) {
+                apply_verified_disk_tiles(*tile_validation, bounds);
+                tile_validation.reset();
             }
-        }
-        if (fingerprint_ready) apply_verified_disk_tiles(bounds);
-        request_visible_disk_tiles(origin, radius, fingerprint_ready);
-        if (fingerprint_ready && !tiles_before_fingerprint.empty()) {
-            for (auto& tile : tiles_before_fingerprint) save_disk_tile(geometry_fingerprint.value, std::move(tile));
-            tiles_before_fingerprint.clear();
         }
         if (tile_job && (job_key.x < first.x || job_key.x > last.x ||
                 job_key.z < first.z || job_key.z > last.z || has_union_hud_tile(job_key))) tile_job.reset();
@@ -587,18 +641,17 @@ void update_union_hud_probe() noexcept {
                     capture.preview.textured_coverage(), capture.work, capture.faces,
                      capture.reads, capture.unavailable, capture.cutouts_before_cache_in, world_textures.size(), stop);
                 const bool cacheable = !capture.missing_texture && std::string_view(stop) == "complete";
+                const auto geometry = capture.geometry.value;
                 HudTile tile{job_key, std::make_shared<const std::vector<Rgb>>(std::move(capture.preview).take_pixels())};
                 set_union_hud_tile(tile);
                 tile_job.reset();
                 log_line(message);
-                if (cacheable) {
-                    if (fingerprint_ready) save_disk_tile(geometry_fingerprint.value, std::move(tile));
-                    else if (tiles_before_fingerprint.size() < 64) tiles_before_fingerprint.push_back(std::move(tile));
-                }
+                if (cacheable) save_disk_tile(*world_locator, {std::move(tile), geometry});
             }
         }
     } catch (...) {
         tile_job.reset();
+        tile_validation.reset();
         log_line("union-hud: C++ error while building tile");
     }
     const double capture_ms = std::chrono::duration<double, std::milli>(Clock::now() - capture_start).count();
