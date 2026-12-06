@@ -9,6 +9,8 @@
 
 namespace minimap {
 inline constexpr int hud_tile_side = 3200;
+inline constexpr double union_hud_radius_world = 3600;
+inline constexpr int union_hud_terrain_size = 192;
 
 struct TileKey {
     int x, z;

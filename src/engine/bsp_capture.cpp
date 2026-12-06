@@ -363,7 +363,7 @@ void update_union_hud_probe() noexcept {
         if (tile_job && (std::abs(job_key.x - center.x) > 2 || std::abs(job_key.z - center.z) > 2)) tile_job.reset();
         const auto deadline = Clock::now() + std::chrono::milliseconds(2);
         if (!tile_job) {
-            constexpr auto radius = minimap::hud_radius_world;
+            constexpr auto radius = minimap::union_hud_radius_world;
             constexpr auto reach = radius + minimap::hud_tile_side;
             const auto first = minimap::hud_tile_at(origin.x - reach, origin.z - reach);
             const auto last = minimap::hud_tile_at(origin.x + reach, origin.z + reach);

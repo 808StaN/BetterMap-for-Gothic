@@ -49,6 +49,13 @@ int main() {
         "live HUD heading rotates in place without moving the viewport");
     check(hud_tile_at(-0.1, -3200) == TileKey{-1, -1} && hud_tile_at(0, 3200) == TileKey{0, 1},
         "HUD tile grid floors negative coordinates and assigns exact boundaries");
+    check(2 * union_hud_radius_world / union_hud_terrain_size == 3 * tile_texel_world,
+        "larger Union HUD keeps the same terrain filter footprint");
+    for (double position : {-3200.1, -3200.0, -0.1, 0.0, 3199.9}) {
+        const auto first = hud_tile_at(position - union_hud_radius_world, 0);
+        const auto last = hud_tile_at(position + union_hud_radius_world, 0);
+        check(last.x - first.x < 4, "larger HUD fits in four visible tiles across grid phases");
+    }
     const auto tile_region = hud_tile_region({-1, 1});
     check(tile_region.x == -1600 && tile_region.z == 4800 && tile_region.radius == 1600,
         "HUD tile region is fixed in world coordinates");
@@ -90,9 +97,21 @@ int main() {
     }
     check(sum == 120 && hud_argb4444(0x00ffffffu, 0, 0) == 0,
         "dither preserves mean midtone and transparent corners");
+    check(hud_terrain_argb1555({255, 128, 0}, 128, 128) == 0xfe00 &&
+        hud_terrain_argb1555({255, 128, 0}, 0, 0) == 0x7e00,
+        "layered terrain retains five-bit colors and transparent corners");
+    check(hud_terrain_argb1555({22, 23, 24}, 128, 128) ==
+        hud_terrain_argb1555({22, 23, 24}, 129, 128),
+        "flat terrain colors are independent of pixel position");
+    check(hud_bezel_argb4444(128, 128) == 0 && hud_bezel_argb4444(0, 0) == 0 &&
+        (hud_bezel_argb4444(128, 9) >> 12) == 15,
+        "bezel overlay leaves the terrain and corners clear and covers the terrain cutoff");
     check(hud_marker_pixel(background, {0, -1}, 128, 108, 256) != background &&
         hud_marker_pixel(background, {0, -1}, 128, 98, 256) == background,
         "the smaller arrow has a shorter tip at 256 pixels");
+    check(hud_marker_pixel(background, {0, -1}, 128, 108, 256, 2.0 / 3.0) == background &&
+        hud_marker_pixel(background, {0, -1}, 128, 116, 256, 2.0 / 3.0) != background,
+        "larger HUD keeps the arrow smaller relative to the dial");
     const auto tip_edge = hud_marker_pixel({0, 0, 0}, {0, -1}, 128, 103, 256);
     check(tip_edge.r > 0 && tip_edge.r < 0x27, "the arrow tip blends partially covered pixels");
 

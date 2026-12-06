@@ -88,8 +88,8 @@ Point heading_on_map(Vec3 forward) {
     return {forward.x / length, -forward.z / length};
 }
 
-Rgb hud_marker_pixel(Rgb background, Point heading, int x, int y, int size) {
-    const double scale = 128.0 / (0.85 * size);
+Rgb hud_marker_pixel(Rgb background, Point heading, int x, int y, int size, double marker_scale) {
+    const double scale = 128.0 / (0.85 * size * marker_scale);
     const double dx = (x + 0.5 - size / 2.0) * scale, dy = (y + 0.5 - size / 2.0) * scale;
     if ((heading.x == 0 && heading.y == 0) || std::abs(dx) >= 18 || std::abs(dy) >= 18) return background;
 
@@ -144,6 +144,24 @@ std::uint32_t hud_dial_pixel_256(Rgb map, int x, int y) {
     }();
     (void)initialized;
     return dial[y * 256 + x].compose(map);
+}
+
+std::uint16_t hud_terrain_argb1555(Rgb map, int x, int y) {
+    constexpr double half = bezel_size / 2.0;
+    constexpr double edge = half * dial_radius + 1.6;
+    const double dx = x + 0.5 - half, dy = y + 0.5 - half;
+    // Hide the terrain cutoff underneath the opaque part of the bezel.
+    const unsigned alpha = dx * dx + dy * dy < edge * edge ? 0x8000 : 0;
+    const auto channel = [](unsigned value) { return (value * 31 + 127) / 255; };
+    return static_cast<std::uint16_t>(alpha | (channel(map.r) << 10) | (channel(map.g) << 5) | channel(map.b));
+}
+
+std::uint16_t hud_bezel_argb4444(int x, int y) {
+    const auto pixel = bezel_pixel(x, y);
+    const auto channel = [&](int shift) { return (((pixel >> shift) & 255) + 8) / 17; };
+    const auto alpha = channel(24);
+    if (!alpha) return 0;
+    return static_cast<std::uint16_t>((alpha << 12) | (channel(16) << 8) | (channel(8) << 4) | channel(0));
 }
 
 std::uint16_t hud_argb4444(std::uint32_t pixel, int x, int y) {
