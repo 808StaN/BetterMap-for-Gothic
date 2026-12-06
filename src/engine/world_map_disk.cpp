@@ -1,0 +1,222 @@
+#include <Windows.h>
+
+#include "core/log.hpp"
+#include "engine/world_map_disk.hpp"
+
+#include <condition_variable>
+#include <fstream>
+#include <mutex>
+#include <thread>
+
+namespace Gothic_II_Addon {
+namespace {
+namespace fs = std::filesystem;
+constexpr auto tile_pixels = minimap::Preview::detail_size * minimap::Preview::detail_size;
+constexpr auto tile_bytes = std::uint64_t(tile_pixels) * sizeof(minimap::Rgb);
+constexpr auto record_size = tile_bytes + sizeof(std::uint32_t);
+constexpr std::uint32_t archive_version = 0x31414d47; // GMA1
+
+struct Header {
+    std::uint32_t version, slots;
+    std::uint64_t world, assets, revision;
+    bool operator==(const Header&) const = default;
+};
+static_assert(sizeof(Header) == 32);
+
+struct Command {
+    AtlasDiskOperation operation;
+    std::uint64_t world{}, revision{};
+    std::size_t slots{}, slot{};
+    bool rebuild{};
+    HudTilePixels pixels;
+    std::vector<std::size_t> requested;
+};
+
+class Archive {
+    std::ifstream input_;
+    std::ofstream output_;
+    fs::path path_, staging_;
+    std::optional<std::uint64_t> assets_;
+    std::vector<bool> written_;
+    Header header_{};
+
+    void close() {
+        input_.close();
+        input_.clear();
+        output_.close();
+        output_.clear();
+        if (!staging_.empty()) DeleteFileW(staging_.c_str());
+        staging_.clear();
+    }
+
+    bool open_existing() {
+        std::error_code error;
+        if (fs::file_size(path_, error) != sizeof(Header) + header_.slots * record_size || error) return false;
+        input_.open(path_, std::ios::binary);
+        Header actual{};
+        if (input_.read(reinterpret_cast<char*>(&actual), sizeof(actual)) && actual == header_) return true;
+        input_.close();
+        input_.clear();
+        return false;
+    }
+
+    AtlasDiskResult open(const Command& command) {
+        close();
+        wchar_t directory[32768];
+        if (!system_path(directory, ARRAYSIZE(directory), L"GothicMinimapAtlas")) return {command.operation};
+        const fs::path cache(directory);
+        fs::create_directory(cache);
+        const auto flags = GetFileAttributesW(directory);
+        if (flags == INVALID_FILE_ATTRIBUTES || (flags & FILE_ATTRIBUTE_REPARSE_POINT)) return {command.operation};
+        if (!assets_) assets_ = map_installation_fingerprint(cache.parent_path(), true);
+        path_ = cache / (std::to_wstring(command.world) + L".atlas");
+        header_ = {archive_version, std::uint32_t(command.slots), command.world, *assets_, command.revision};
+        if (!command.rebuild && open_existing()) return {command.operation, true, true};
+        staging_ = path_;
+        staging_ += L"-" + std::to_wstring(GetCurrentProcessId()) + L".tmp";
+        output_.open(staging_, std::ios::binary | std::ios::trunc);
+        written_.assign(command.slots, false);
+        return {command.operation, bool(output_.write(reinterpret_cast<const char*>(&header_), sizeof(header_)))};
+    }
+
+    static std::streamoff offset(std::size_t slot) { return std::streamoff(sizeof(Header) + slot * record_size); }
+
+    bool write(std::size_t slot, const HudTilePixels& pixels) {
+        if (!output_ || slot >= written_.size() || !pixels || pixels->size() != tile_pixels) return false;
+        const auto checksum = map_tile_checksum(*pixels);
+        output_.seekp(offset(slot));
+        output_.write(reinterpret_cast<const char*>(&checksum), sizeof(checksum));
+        output_.write(reinterpret_cast<const char*>(pixels->data()), tile_bytes);
+        if (!output_) return false;
+        written_[slot] = true;
+        return true;
+    }
+
+    HudTilePixels read(std::size_t slot) {
+        if (!input_.is_open() || slot >= header_.slots) return {};
+        auto pixels = std::make_shared<std::vector<minimap::Rgb>>(tile_pixels);
+        std::uint32_t checksum{};
+        input_.seekg(offset(slot));
+        if (!input_.read(reinterpret_cast<char*>(&checksum), sizeof(checksum)) ||
+                !input_.read(reinterpret_cast<char*>(pixels->data()), tile_bytes) ||
+                checksum != map_tile_checksum(*pixels)) return {};
+        return pixels;
+    }
+
+public:
+    ~Archive() { close(); }
+
+    AtlasDiskResult execute(const Command& command) {
+        switch (command.operation) {
+        case AtlasDiskOperation::open:
+            return open(command);
+        case AtlasDiskOperation::write:
+            return {command.operation, write(command.slot, command.pixels)};
+        case AtlasDiskOperation::read: {
+            AtlasDiskResult result{command.operation, true};
+            for (const auto slot : command.requested) {
+                auto pixels = read(slot);
+                if (!pixels) return {command.operation};
+                result.tiles.emplace_back(slot, std::move(pixels));
+            }
+            return result;
+        }
+        case AtlasDiskOperation::publish:
+            if (!output_.is_open() || std::find(written_.begin(), written_.end(), false) != written_.end()) return {command.operation};
+            output_.close();
+            if (!output_ || !MoveFileExW(staging_.c_str(), path_.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+                return {command.operation};
+            staging_.clear();
+            return {command.operation, open_existing(), true};
+        case AtlasDiskOperation::discard:
+            close();
+            return {command.operation, true};
+        }
+        return {command.operation};
+    }
+};
+
+class AtlasDisk {
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    bool stopped_{};
+    std::uint64_t generation_{};
+    std::optional<Command> pending_;
+    std::optional<AtlasDiskResult> result_;
+    std::thread thread_;
+
+    void run() {
+        Archive archive;
+        for (;;) {
+            std::unique_lock lock(mutex_);
+            changed_.wait(lock, [&] { return stopped_ || pending_; });
+            if (stopped_) return;
+            auto command = std::move(*pending_);
+            pending_.reset();
+            const auto generation = generation_;
+            lock.unlock();
+            AtlasDiskResult result{command.operation};
+            try { result = archive.execute(command); }
+            catch (...) { log_line("world-map: atlas I/O failed"); }
+            lock.lock();
+            if (generation == generation_ && command.operation != AtlasDiskOperation::discard) result_ = std::move(result);
+        }
+    }
+
+public:
+    AtlasDisk() : thread_([this] { run(); }) {}
+    ~AtlasDisk() {
+        {
+            std::lock_guard lock(mutex_);
+            stopped_ = true;
+        }
+        changed_.notify_one();
+        thread_.join();
+    }
+
+    void submit(Command command) {
+        std::lock_guard lock(mutex_);
+        pending_ = std::move(command);
+        changed_.notify_one();
+    }
+
+    std::optional<AtlasDiskResult> take() {
+        std::lock_guard lock(mutex_);
+        return std::exchange(result_, std::nullopt);
+    }
+
+    void discard() {
+        std::lock_guard lock(mutex_);
+        ++generation_;
+        pending_ = Command{AtlasDiskOperation::discard};
+        result_.reset();
+        changed_.notify_one();
+    }
+};
+
+AtlasDisk* disk{};
+}
+
+void open_atlas_archive(std::uint64_t world, std::uint64_t revision, std::size_t slots, bool rebuild) {
+    if (!disk) disk = new AtlasDisk;
+    disk->submit({AtlasDiskOperation::open, world, revision, slots, 0, rebuild});
+}
+
+void write_atlas_tile(std::size_t slot, HudTilePixels pixels) {
+    Command command{AtlasDiskOperation::write};
+    command.slot = slot;
+    command.pixels = std::move(pixels);
+    disk->submit(std::move(command));
+}
+
+void read_atlas_tiles(std::vector<std::size_t> slots) {
+    Command command{AtlasDiskOperation::read};
+    command.requested = std::move(slots);
+    disk->submit(std::move(command));
+}
+
+void publish_atlas_archive() { disk->submit({AtlasDiskOperation::publish}); }
+std::optional<AtlasDiskResult> take_atlas_disk_result() { return disk ? disk->take() : std::nullopt; }
+void discard_atlas_disk_work() noexcept { if (disk) disk->discard(); }
+void stop_atlas_disk() noexcept { delete std::exchange(disk, nullptr); }
+}

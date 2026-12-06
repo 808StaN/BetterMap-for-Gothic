@@ -5,6 +5,7 @@
 #ifdef GOTHIC_MINIMAP_UNION_HUD
 #include "engine/union_hud_probe.hpp"
 #include "engine/world_map.hpp"
+#include "engine/world_map_disk.hpp"
 #include "engine/zoom_keys.hpp"
 #endif
 
@@ -100,6 +101,7 @@ void __cdecl on_game_init() {
 
 void __cdecl on_game_exit() {
     Gothic_II_Addon::reset_world_map();
+    Gothic_II_Addon::stop_atlas_disk();
     Gothic_II_Addon::remove_zoom_key_menu_hook();
     Gothic_II_Addon::shutdown_union_hud();
 }

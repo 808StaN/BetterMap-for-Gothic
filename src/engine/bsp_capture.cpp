@@ -16,6 +16,7 @@
 #include "engine/interior_map.hpp"
 #include "engine/union_hud_probe.hpp"
 #include "engine/world_map.hpp"
+#include "engine/world_map_disk.hpp"
 #include "map/hud_layout.hpp"
 #include "map/interior_plan.hpp"
 #endif
@@ -30,6 +31,7 @@
 #include <deque>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -202,6 +204,7 @@ struct Capture {
     unsigned reads{}, unavailable{}, cutouts_before_cache_in{};
     bool missing_texture{};
     bool occlude_models{};
+    bool fingerprint = true;
     Capture(minimap::Region region, const minimap::InteriorPlan& plan, bool detailed = false)
         : region(region), preview(region, &plan, detailed), forward{}, flat(false), detailed(detailed),
           floor_band{{plan.mins().y - minimap::Preview::interior_below_floor,
@@ -216,19 +219,16 @@ struct Capture {
         if (!source) return nullptr;
         auto name = compiled_world_texture_name(*source);
         if (name.empty()) return nullptr;
-        // The large world-map tiles benefit from more raster pixels, but
-        // still cover too much ground for the highest source texture mips.
-        const bool high_mip = detailed && region.radius <= minimap::hud_tile_side;
-        auto& [textures, order] = high_mip ? detail_textures : world_textures;
+        auto& [textures, order] = detailed ? detail_textures : world_textures;
         auto entry = textures.find(name);
         if (entry == textures.end()) {
-            const std::size_t limit = high_mip ? 128 : 512;
+            const std::size_t limit = detailed ? 128 : 512;
             if (textures.size() >= limit) {
                 textures.erase(order.front());
                 order.pop_front();
             }
             const char* failure = nullptr;
-            auto texture = read_compiled_world_texture(name, &failure, high_mip);
+            auto texture = read_compiled_world_texture(name, &failure, detailed);
             ++reads;
             if (failure) {
                 ++unavailable;
@@ -268,7 +268,7 @@ struct Capture {
         if (!read_polygon_surface(poly, flat, surface) || !surface.bounds.overlaps(region)) return;
         const auto points = std::span(surface.points).first(poly.polyNumVert);
 #ifdef GOTHIC_MINIMAP_UNION_HUD
-        if (!floor_band && !occlude_models) geometry.add_wide(fingerprint_polygon(poly, surface));
+        if (fingerprint && !floor_band && !occlude_models) geometry.add_wide(fingerprint_polygon(poly, surface));
 #endif
         draw_surface(points, surface.have_uv, poly.material);
     }
@@ -436,12 +436,8 @@ struct TileModels {
         return false;
     }
 
-    bool draw_vob(Capture& capture, const zCVob* vob, double min_model_span) {
+    bool draw_vob(Capture& capture, const zCVob* vob) {
         if (!vob || !capture.overlaps(vob->bbox3D)) return true;
-        if (min_model_span > 0) {
-            const auto& box = vob->bbox3D;
-            if ((std::max)(box.maxs[0] - box.mins[0], box.maxs[2] - box.mins[2]) < min_model_span) return true;
-        }
         const auto id = reinterpret_cast<std::uintptr_t>(vob);
         if (seen.contains(id)) return true;
         const bool scenery = vob->type == zVOB_TYPE_NORMAL || vob->type == zVOB_TYPE_LEVEL_COMPONENT ||
@@ -501,8 +497,7 @@ struct TileModels {
         return true;
     }
 
-    bool step(Capture& capture, const zCBspTree& tree, Clock::time_point deadline,
-            double min_model_span = 0, bool overview = false) {
+    bool step(Capture& capture, const zCBspTree& tree, Clock::time_point deadline, bool overview = false) {
         const auto work_limit = overview ? overview_work_limit : tile_work_limit;
         const auto face_limit = overview ? overview_polygon_limit : tile_polygon_limit;
         while (leaf_index < tree.numLeafs && work < work_limit && capture.faces < face_limit) {
@@ -517,7 +512,7 @@ struct TileModels {
                 continue;
             }
             const auto* vob = leaf.leafVobList[vob_index];
-            if (draw_vob(capture, vob, min_model_span)) {
+            if (draw_vob(capture, vob)) {
                 if (vob && capture.overlaps(vob->bbox3D)) seen.insert(reinterpret_cast<std::uintptr_t>(vob));
                 ++vob_index;
                 vob_id = visual_id = 0;
@@ -640,12 +635,12 @@ struct TileValidation {
     double read_ms{}, verify_ms{};
     Clock::time_point started = Clock::now();
 
-    explicit TileValidation(DiskTileBatch batch, int level = 0) : read_ms(batch.read_ms) {
+    explicit TileValidation(DiskTileBatch batch) : read_ms(batch.read_ms) {
         if (batch.tiles.size() > span * span) return;
         candidates.reserve(batch.tiles.size());
         active.reserve(batch.tiles.size());
         for (auto& tile : batch.tiles) {
-            const auto region = minimap::world_map_tile_region(tile.tile.key, level);
+            const auto region = minimap::hud_tile_region(tile.tile.key);
             candidates.push_back({std::move(tile), region, {}});
         }
     }
@@ -670,9 +665,7 @@ struct TileValidation {
         }
     }
 
-    bool step(const zCBspTree& tree, Clock::time_point deadline, bool overview = false) {
-        const auto work_limit = overview ? overview_work_limit : tile_work_limit;
-        const auto polygon_limit = overview ? overview_polygon_limit : 200000u;
+    bool step(const zCBspTree& tree, Clock::time_point deadline) {
         while (leaf_index < tree.numLeafs && !candidates.empty()) {
             if (Clock::now() >= deadline) return false;
             const auto& leaf = tree.leafList[leaf_index];
@@ -684,7 +677,7 @@ struct TileValidation {
                 }
             }
             while (!active.empty() && poly_index < leaf.numPolys) {
-                if (work++ >= work_limit || polygons.size() >= polygon_limit) {
+                if (work++ >= tile_work_limit || polygons.size() >= 200000) {
                     candidates.clear();
                     return true;
                 }
@@ -700,82 +693,6 @@ struct TileValidation {
 };
 
 std::optional<TileValidation> tile_validation;
-
-struct WorldMapCapture {
-    minimap::TileKey key;
-    Capture capture;
-
-    WorldMapCapture(minimap::TileKey key, minimap::Region region) :
-        key(key), capture({float(region.x), 0, float(region.z)}, {}, false, region.radius, true) {}
-};
-
-std::optional<WorldMapCapture> atlas_job;
-std::optional<WorldMapTileRequest> atlas_batch;
-bool capturing_atlas{};
-void clear_atlas_decoration_job() noexcept;
-
-void set_atlas_capture(bool active) {
-    if (capturing_atlas == active) return;
-    capturing_atlas = active;
-    tile_validation.reset();
-    atlas_batch.reset();
-    atlas_job.reset();
-    clear_atlas_decoration_job();
-    last_disk_bounds.reset();
-    discard_tile_disk_reads();
-}
-
-void update_atlas_tiles(const zCBspTree& tree, std::uint64_t identity) {
-    auto wanted = world_map_tile_request();
-    if (!wanted) return;
-    const auto level = wanted->level;
-    // Keep the 512px atlas tiles separate from the existing 256px HUD cache.
-    TileFingerprint hash{identity};
-    hash.add_text<char>("world-map-512");
-    hash.add(level);
-    const auto cache_key = hash.value;
-    if (!atlas_batch || atlas_batch->level != level || !std::ranges::includes(atlas_batch->keys, wanted->keys)) {
-        if (!atlas_batch || atlas_batch->level != level) atlas_job.reset();
-        request_disk_tiles(cache_key, wanted->keys, minimap::Preview::detail_size);
-        tile_validation.reset();
-        atlas_batch = *wanted;
-    }
-    if (atlas_job && !std::ranges::binary_search(wanted->keys, atlas_job->key)) atlas_job.reset();
-
-    const auto start = Clock::now();
-    if (!tile_validation) {
-        if (auto disk = take_disk_tiles(); disk && !disk->tiles.empty())
-            tile_validation.emplace(std::move(*disk), level);
-    }
-    if (tile_validation && tile_validation->step(tree, start + std::chrono::milliseconds(2), level > 0)) {
-        for (auto& candidate : tile_validation->candidates) {
-            auto& tile = candidate.cached.tile;
-            if (!std::ranges::binary_search(wanted->keys, tile.key) || candidate.cached.geometry != candidate.geometry.value)
-                continue;
-            if (atlas_job && atlas_job->key == tile.key) atlas_job.reset();
-            set_world_map_tile(level, std::move(tile));
-        }
-        tile_validation.reset();
-        return;
-    }
-    if (tile_validation) return;
-    if (!atlas_job) {
-        const auto best = std::ranges::min_element(wanted->keys, {}, [&](minimap::TileKey key) {
-            return std::abs(key.x - wanted->nearest.x) + std::abs(key.z - wanted->nearest.z);
-        });
-        atlas_job.emplace(*best, minimap::world_map_tile_region(*best, level));
-    }
-    auto& [key, capture] = *atlas_job;
-    if (const auto* stop = capture.step_tile(tree, start + std::chrono::milliseconds(2), level > 0)) {
-        const bool cacheable = !capture.missing_texture && std::string_view(stop) == "complete";
-        const auto geometry = capture.geometry.value;
-        HudTile tile{key, std::make_shared<const std::vector<Rgb>>(std::move(capture.preview).take_pixels())};
-        atlas_job.reset();
-        set_world_map_tile(level, tile);
-        if (cacheable) save_disk_tile(cache_key, {std::move(tile), geometry});
-        if (std::string_view(stop) != "complete") log_line("world-map: tile capture reached its work limit");
-    }
-}
 
 struct InteriorTileStamp {
     std::uint64_t hash{};
@@ -920,14 +837,14 @@ struct DecorationCapture {
     explicit DecorationCapture(minimap::TileKey key, minimap::Region region, bool detailed = false)
         : key(key), capture({float(region.x), 0, float(region.z)}, {}, false, region.radius, detailed) {}
 
-    bool step(const zCBspTree& tree, Clock::time_point deadline, double min_model_span = 0, bool overview = false) {
+    bool step(const zCBspTree& tree, Clock::time_point deadline) {
         if (!models_done) {
-            if (!models.step(capture, tree, deadline, min_model_span, overview)) return false;
+            if (!models.step(capture, tree, deadline)) return false;
             models_done = true;
             capture.occlude_models = true;
             capture.faces = 0;
         }
-        const auto* stop = capture.preview.coverage() ? capture.step_tile(tree, deadline, overview) : "complete";
+        const auto* stop = capture.preview.coverage() ? capture.step_tile(tree, deadline) : "complete";
         if (!stop) return false;
         complete = std::string_view(stop) == "complete";
         if (complete && capture.preview.coverage())
@@ -946,37 +863,189 @@ struct DecorationCapture {
     }
 };
 
-std::optional<DecorationCapture> atlas_decoration_job;
-int atlas_decoration_level{};
+struct AtlasCapture {
+    Capture capture;
+    TileModels models;
+    bool terrain_done{};
 
-void clear_atlas_decoration_job() noexcept { atlas_decoration_job.reset(); }
-
-void update_atlas_decorations(const zCBspTree& tree, Clock::time_point deadline) {
-    if (Clock::now() >= deadline) return;
-    const auto request = world_map_decoration_request();
-    if (!request) {
-        clear_atlas_decoration_job();
-        return;
+    explicit AtlasCapture(minimap::Region region) :
+        capture({float(region.x), 0, float(region.z)}, {}, false, region.radius, true) {
+        capture.fingerprint = false;
     }
-    const auto level = request->level;
-    if (atlas_decoration_job && (atlas_decoration_level != level ||
-            !std::ranges::binary_search(request->keys, atlas_decoration_job->key))) clear_atlas_decoration_job();
-    if (!atlas_decoration_job) {
-        const auto best = std::ranges::min_element(request->keys, {}, [&](minimap::TileKey key) {
+
+    bool step(const zCBspTree& tree, Clock::time_point deadline) {
+        if (!terrain_done) {
+            const auto* stop = capture.step_tile(tree, deadline, true);
+            if (!stop) return false;
+            if (std::string_view(stop) != "complete") throw std::runtime_error("atlas terrain work limit");
+            terrain_done = true;
+            capture.faces = 0;
+        }
+        if (!models.step(capture, tree, deadline, true)) return false;
+        if (models.leaf_index < tree.numLeafs) throw std::runtime_error("atlas decoration work limit");
+        return true;
+    }
+};
+
+struct AtlasBake {
+    using Id = minimap::WorldMapTileId;
+    enum class State { checking, building, ready, failed };
+
+    const minimap::WorldMapPyramid plan = world_map_pyramid();
+    std::vector<Id> order;
+    std::map<Id, std::size_t> slots;
+    std::map<Id, std::vector<Rgb>> parents;
+    std::optional<AtlasCapture> leaf;
+    std::size_t next{};
+    std::uint64_t identity, revision;
+    State state = State::checking;
+    bool disk_busy = true, rebuilding{};
+
+    void add_subtree(Id id) {
+        if (!plan.contains(id)) return;
+        if (id.level > plan.finest_level()) {
+            for (int x = 0; x < 2; ++x)
+                for (int z = 0; z < 2; ++z) add_subtree({id.level - 1, {2 * id.key.x + x, 2 * id.key.z + z}});
+        }
+        slots.emplace(id, order.size());
+        order.push_back(id);
+    }
+
+    AtlasBake(const zCBspTree& tree, std::uint64_t world) : identity(world) {
+        const auto& [first, last] = plan.bounds.front();
+        for (int x = first.x; x <= last.x; ++x)
+            for (int z = first.z; z <= last.z; ++z) add_subtree({plan.overview_level, {x, z}});
+        TileFingerprint hash;
+        hash.add(tree.numPolys);
+        hash.add(tree.numLeafs);
+        hash.add(zFILE_VDFS::s_physical_first != 0);
+        for (int axis = 0; axis < 3; ++axis) {
+            hash.add(std::bit_cast<std::uint32_t>(tree.bspRoot->bbox3D.mins[axis]));
+            hash.add(std::bit_cast<std::uint32_t>(tree.bspRoot->bbox3D.maxs[axis]));
+        }
+        for (const auto& id : order) {
+            hash.add(id.level);
+            hash.add(id.key.x);
+            hash.add(id.key.z);
+        }
+        revision = hash.value;
+        open_atlas_archive(identity, revision, order.size());
+    }
+
+    void fail() {
+        state = State::failed;
+        disk_busy = false;
+        leaf.reset();
+        parents.clear();
+        discard_atlas_disk_work();
+        set_world_map_progress(-2);
+        log_line("world-map: could not prepare atlas");
+    }
+
+    void finish_disk(AtlasDiskResult result) {
+        disk_busy = false;
+        if (!result.ok) {
+            if (result.operation == AtlasDiskOperation::read && !rebuilding) {
+                log_line("world-map: rebuilding damaged atlas");
+                clear_world_map_tiles();
+                rebuilding = disk_busy = true;
+                state = State::checking;
+                set_world_map_progress(-1);
+                next = 0;
+                open_atlas_archive(identity, revision, order.size(), true);
+            } else {
+                fail();
+            }
+            return;
+        }
+        switch (result.operation) {
+        case AtlasDiskOperation::open:
+            state = result.ready ? State::ready : State::building;
+            set_world_map_progress(result.ready ? 100 : 0);
+            log_line(result.ready ? "world-map: opened baked atlas" : "world-map: baking atlas");
+            break;
+        case AtlasDiskOperation::write:
+            ++next;
+            set_world_map_progress(int(99 * next / order.size()));
+            break;
+        case AtlasDiskOperation::publish:
+            state = State::ready;
+            set_world_map_progress(100);
+            log_line("world-map: atlas baked and saved");
+            break;
+        case AtlasDiskOperation::read:
+            for (auto& [slot, pixels] : result.tiles) {
+                const auto& id = order[slot];
+                set_world_map_tile(id.level, {id.key, std::move(pixels)});
+            }
+            break;
+        case AtlasDiskOperation::discard:
+            break;
+        }
+    }
+
+    void bake(const zCBspTree& tree, Clock::time_point deadline) {
+        if (next == order.size()) {
+            publish_atlas_archive();
+            disk_busy = true;
+            return;
+        }
+
+        constexpr int side = minimap::Preview::detail_size;
+        const auto id = order[next];
+        std::vector<Rgb> pixels;
+        if (id.level == plan.finest_level()) {
+            if (!leaf) leaf.emplace(minimap::world_map_tile_region(id.key, id.level));
+            if (!leaf->step(tree, deadline)) return;
+            pixels = std::move(leaf->capture.preview).take_pixels();
+            leaf.reset();
+        } else {
+            auto parent = parents.extract(id);
+            if (parent.empty()) throw std::runtime_error("missing atlas tile quadrants");
+            pixels = std::move(parent.mapped());
+        }
+        if (id.level < plan.overview_level) {
+            const Id parent{id.level + 1, minimap::world_map_parent(id.key)};
+            auto entry = parents.try_emplace(parent, side * side, minimap::preview_background).first;
+            minimap::world_map_reduce(pixels, entry->second, side, id.key);
+        }
+        auto baked = std::make_shared<const std::vector<Rgb>>(std::move(pixels));
+        if (id.level == plan.overview_level) set_world_map_tile(id.level, {id.key, baked});
+        write_atlas_tile(next, std::move(baked));
+        disk_busy = true;
+    }
+
+    void read_visible() {
+        auto request = world_map_tile_request();
+        if (!request) return;
+        std::ranges::stable_sort(request->keys, {}, [&](minimap::TileKey key) {
             return std::abs(key.x - request->nearest.x) + std::abs(key.z - request->nearest.z);
         });
-        atlas_decoration_level = level;
-        atlas_decoration_job.emplace(*best, minimap::world_map_tile_region(*best, level), true);
+        std::vector<std::size_t> wanted;
+        for (const auto& key : request->keys) {
+            const auto entry = slots.find({request->level, key});
+            if (entry != slots.end()) wanted.push_back(entry->second);
+            if (wanted.size() == 8) break;
+        }
+        if (wanted.empty()) return;
+        read_atlas_tiles(std::move(wanted));
+        disk_busy = true;
     }
-    auto& job = *atlas_decoration_job;
-    // Small props enter naturally as the map gets close enough to depict them.
-    const double min_span = 1.5 * minimap::world_map_tile_side(level) / minimap::Preview::detail_size;
-    if (job.step(tree, deadline, min_span, level > 0)) {
-        set_world_map_decorations(level, job.key,
-            job.pixels ? std::span<const minimap::Texel>(*job.pixels) : std::span<const minimap::Texel>{});
-        clear_atlas_decoration_job();
+
+    void step(const zCBspTree& tree, Clock::time_point deadline) {
+        if (disk_busy) {
+            auto result = take_atlas_disk_result();
+            if (!result) return;
+            finish_disk(std::move(*result));
+        }
+        if (disk_busy) return;
+        if (state == State::building) bake(tree, deadline);
+        else if (state == State::ready) read_visible();
     }
-}
+};
+
+std::optional<AtlasBake> atlas_bake;
+bool atlas_start_failed{};
 
 std::optional<DecorationCapture> decoration_job;
 
@@ -1100,7 +1169,9 @@ void update_detail_tiles(const zCBspTree& tree, Vec3 origin, double reach, Clock
 
 void reset_tile_capture() noexcept {
     reset_world_map();
-    set_atlas_capture(false);
+    atlas_bake.reset();
+    atlas_start_failed = false;
+    discard_atlas_disk_work();
     tile_job.reset();
     decoration_job.reset();
     detail_job.reset();
@@ -1191,21 +1262,18 @@ void update_union_hud_probe() noexcept {
     const bool in_world = world && player->GetHomeWorld() == world;
     if (!in_world) {
         close_world_map();
-        set_atlas_capture(false);
         update_union_hud_zoom_input(false);
         return;
     }
     const auto& tree = world->bspTree;
     if (!tree.leafList || tree.numLeafs <= 0) {
         close_world_map();
-        set_atlas_capture(false);
         return;
     }
     const auto origin = copy_vector(player->GetPositionWorld());
     if (!std::isfinite(origin.x) || !std::isfinite(origin.y) || !std::isfinite(origin.z) ||
         std::abs(origin.x) > 1e8 || std::abs(origin.z) > 1e8) {
         close_world_map();
-        set_atlas_capture(false);
         return;
     }
     const auto heading = copy_vector(player->GetAtVectorWorld());
@@ -1219,18 +1287,24 @@ void update_union_hud_probe() noexcept {
     }
 
     try {
-        set_atlas_capture(update_world_map(*world, origin, heading));
-        if (capturing_atlas) {
-            const auto deadline = Clock::now() + std::chrono::milliseconds(3);
-            if (!world_locator) world_locator = world_cache_key(*world);
+        if (update_world_map(*world, origin, heading)) {
             update_union_hud_zoom_input(false);
-            update_atlas_tiles(tree, *world_locator);
-            update_atlas_decorations(tree, deadline);
+            if (atlas_start_failed) return;
+            try {
+                if (!atlas_bake) atlas_bake.emplace(tree, world_map_identity());
+                atlas_bake->step(tree, Clock::now() + std::chrono::milliseconds(4));
+            } catch (const std::exception& error) {
+                log_line(error.what());
+                if (atlas_bake) atlas_bake->fail();
+                else {
+                    atlas_start_failed = true;
+                    set_world_map_progress(-2);
+                }
+            }
             return;
         }
     } catch (...) {
         close_world_map();
-        set_atlas_capture(false);
         log_line("world-map: C++ error while updating map");
     }
     update_union_hud_zoom_input(true);

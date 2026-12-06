@@ -33,7 +33,9 @@ struct TileHeader {
 };
 static_assert(sizeof(TileHeader) == 32);
 
-std::uint32_t pixel_checksum(const std::vector<Rgb>& pixels) noexcept {
+} // namespace
+
+std::uint32_t map_tile_checksum(const std::vector<Rgb>& pixels) noexcept {
     std::uint32_t hash = 2166136261u;
     for (const auto& pixel : pixels) {
         hash = (hash ^ (pixel.r | std::uint32_t(pixel.g) << 8 | std::uint32_t(pixel.b) << 16)) * 16777619u;
@@ -41,11 +43,12 @@ std::uint32_t pixel_checksum(const std::vector<Rgb>& pixels) noexcept {
     return hash;
 }
 
-std::uint64_t installation_fingerprint(const fs::path& system) {
+std::uint64_t map_installation_fingerprint(const fs::path& system, bool workshop) {
     const auto root = system.parent_path();
     std::vector<fs::path> assets{system / L"Gothic2.exe"};
-    for (const auto* folder : {L"Data", L"_work/Data"}) {
-        const auto data = root / folder;
+    std::vector directories{root / L"Data", root / L"_work/Data"};
+    if (workshop) directories.push_back(root.parent_path().parent_path() / L"workshop/content/39510");
+    for (const auto& data : directories) {
         if (!fs::exists(data)) continue;
         for (const auto& entry : fs::recursive_directory_iterator(data)) {
             const auto ext = entry.path().extension();
@@ -65,6 +68,8 @@ std::uint64_t installation_fingerprint(const fs::path& system) {
     }
     return hash.value;
 }
+
+namespace {
 
 fs::path slot_path(const fs::path& directory, std::uint64_t world, TileKey key) {
     TileFingerprint hash;
@@ -86,13 +91,13 @@ std::optional<CachedHudTile> read_tile(const fs::path& directory, std::uint64_t 
     auto pixels = std::make_shared<std::vector<Rgb>>(side * side);
     if (!input.read(reinterpret_cast<char*>(pixels->data()), pixels->size() * sizeof(Rgb)) ||
             input.peek() != std::char_traits<char>::eof() || input.bad() ||
-            pixel_checksum(*pixels) != header.checksum) return {};
+            map_tile_checksum(*pixels) != header.checksum) return {};
     return CachedHudTile{{key, std::move(pixels)}, header.geometry};
 }
 
 void write_tile(const fs::path& directory, std::uint64_t world, const CachedHudTile& cached) {
     const auto& tile = cached.tile;
-    const TileHeader header{world, cached.geometry, format, tile.key.x, tile.key.z, pixel_checksum(*tile.pixels)};
+    const TileHeader header{world, cached.geometry, format, tile.key.x, tile.key.z, map_tile_checksum(*tile.pixels)};
     const auto file = slot_path(directory, world, tile.key);
     // Each process writes its own staging file. The slot is replaced atomically.
     const auto temporary = file.parent_path() / (std::to_wstring(GetCurrentProcessId()) + L".tmp");
@@ -138,7 +143,7 @@ class TileDiskCache {
             fs::create_directory(directory);
             const auto flags = GetFileAttributesW(path);
             if (flags == INVALID_FILE_ATTRIBUTES || (flags & FILE_ATTRIBUTE_REPARSE_POINT)) return;
-            const auto installation = installation_fingerprint(directory.parent_path());
+            const auto installation = map_installation_fingerprint(directory.parent_path(), false);
             const auto storage_key = [installation](std::uint64_t world) {
                 TileFingerprint key{installation};
                 key.add_wide(world);

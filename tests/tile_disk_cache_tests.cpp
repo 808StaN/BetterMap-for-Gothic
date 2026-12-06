@@ -2,6 +2,7 @@
 
 #include "core/log.hpp"
 #include "engine/tile_disk_cache.hpp"
+#include "engine/world_map_disk.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -30,6 +31,7 @@ struct TestInstallation {
     }
 
     ~TestInstallation() {
+        stop_atlas_disk();
         stop_tile_disk_cache();
         std::error_code error;
         fs::remove_all(root, error);
@@ -67,6 +69,16 @@ DiskTileBatch restore(std::uint64_t world, std::vector<minimap::TileKey> keys, i
         result = take_disk_tiles();
         return result.has_value();
     }, "cache worker did not answer");
+    return std::move(*result);
+}
+
+AtlasDiskResult await_atlas(AtlasDiskOperation operation) {
+    std::optional<AtlasDiskResult> result;
+    wait_until([&] {
+        result = take_atlas_disk_result();
+        return result.has_value();
+    }, "atlas worker did not answer");
+    check(result->operation == operation && result->ok, "atlas operation failed");
     return std::move(*result);
 }
 }
@@ -131,6 +143,29 @@ int main() try {
     check(restore(world, {original}).tiles.empty(), "512px atlas tile was accepted as a 256px tile");
     const auto atlas = restore(world, {original}, atlas_side);
     check(atlas.tiles.size() == 1 && *atlas.tiles.front().tile.pixels == *atlas_pixels, "512px atlas tile did not round-trip");
+
+    open_atlas_archive(world, geometry, 2);
+    check(!await_atlas(AtlasDiskOperation::open).ready, "new atlas was already available");
+    write_atlas_tile(1, atlas_pixels);
+    await_atlas(AtlasDiskOperation::write);
+    stop_atlas_disk();
+    open_atlas_archive(world, geometry, 2);
+    check(!await_atlas(AtlasDiskOperation::open).ready, "interrupted bake was published");
+    write_atlas_tile(1, atlas_pixels);
+    await_atlas(AtlasDiskOperation::write);
+    write_atlas_tile(0, atlas_pixels);
+    await_atlas(AtlasDiskOperation::write);
+    publish_atlas_archive();
+    await_atlas(AtlasDiskOperation::publish);
+    stop_atlas_disk();
+    open_atlas_archive(world, geometry, 2);
+    check(await_atlas(AtlasDiskOperation::open).ready, "completed bake was lost on restart");
+    read_atlas_tiles({1});
+    const auto loaded = await_atlas(AtlasDiskOperation::read);
+    check(loaded.tiles.size() == 1 && loaded.tiles.front().first == 1 && *loaded.tiles.front().second == *atlas_pixels,
+        "visible atlas tile did not round-trip");
+    open_atlas_archive(world, geometry + 1, 2);
+    check(!await_atlas(AtlasDiskOperation::open).ready, "atlas from a different world revision was accepted");
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());

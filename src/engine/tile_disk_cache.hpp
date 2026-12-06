@@ -4,6 +4,7 @@
 
 #include <memory>
 #include <optional>
+#include <filesystem>
 #include <string_view>
 #include <type_traits>
 
@@ -50,4 +51,6 @@ void stop_tile_disk_cache() noexcept;
 void request_disk_tiles(std::uint64_t world, std::vector<minimap::TileKey> keys, int side = minimap::Preview::size);
 std::optional<DiskTileBatch> take_disk_tiles() noexcept;
 void save_disk_tile(std::uint64_t world, CachedHudTile tile);
+std::uint64_t map_installation_fingerprint(const std::filesystem::path& system, bool workshop);
+std::uint32_t map_tile_checksum(const std::vector<minimap::Rgb>& pixels) noexcept;
 }

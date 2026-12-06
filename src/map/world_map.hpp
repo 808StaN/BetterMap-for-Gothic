@@ -2,6 +2,8 @@
 
 #include "map/hud_tile.hpp"
 
+#include <span>
+
 namespace minimap {
 
 struct MapRect {
@@ -32,14 +34,12 @@ inline bool clip_map_segment(MapRect rect, Point& from, Point& to) {
 }
 
 inline double world_map_tile_side(int level) { return std::ldexp(double(hud_tile_side), level); }
-inline constexpr int world_map_finest_level = -3;
-
-inline int world_map_detail_level(double pixels_per_unit, double viewport_span, int overview_level) {
+inline int world_map_detail_level(double pixels_per_unit, double viewport_span, int overview_level, int finest_level) {
     // Keep texels near screen size while limiting the number of visible tiles
     // at high display resolutions. Negative levels split the usual HUD tiles.
     const double pixels_per_tile = (std::max)(360.0, viewport_span / 4);
     const auto exact = std::log2(pixels_per_tile / (pixels_per_unit * hud_tile_side));
-    return std::clamp(int(std::round(exact)), world_map_finest_level, overview_level);
+    return std::clamp(int(std::round(exact)), finest_level, overview_level);
 }
 
 inline TileKey world_map_tile_at(double x, double z, int level) {
@@ -51,6 +51,58 @@ inline Region world_map_tile_region(TileKey key, int level) {
     const double side = world_map_tile_side(level);
     return {(key.x + 0.5) * side, (key.z + 0.5) * side, side * 0.5};
 }
+
+struct WorldMapTileId {
+    int level;
+    TileKey key;
+    auto operator<=>(const WorldMapTileId&) const = default;
+};
+
+inline TileKey world_map_parent(TileKey key) {
+    const auto half = [](int coordinate) { return coordinate / 2 - (coordinate % 2 < 0); };
+    return {half(key.x), half(key.z)};
+}
+
+// Each 512px child contributes one 256px quadrant to its parent. Z grows
+// northwards in the tile grid, while raster rows grow southwards.
+inline void world_map_reduce(std::span<const Rgb> child, std::span<Rgb> parent, int side, TileKey key) {
+    const auto base = world_map_parent(key);
+    const int half = side / 2;
+    const int left = (key.x - 2 * base.x) * half, top = (1 - (key.z - 2 * base.z)) * half;
+    for (int y = 0; y < half; ++y) {
+        for (int x = 0; x < half; ++x) {
+            const auto corner = (2 * y) * side + 2 * x;
+            const auto& a = child[corner];
+            const auto& b = child[corner + 1];
+            const auto& c = child[corner + side];
+            const auto& d = child[corner + side + 1];
+            const auto average = [&](std::uint8_t Rgb::* channel) {
+                return std::uint8_t((a.*channel + b.*channel + c.*channel + d.*channel + 2) / 4);
+            };
+            parent[(top + y) * side + left + x] = {average(&Rgb::r), average(&Rgb::g), average(&Rgb::b)};
+        }
+    }
+}
+
+struct WorldMapPyramid {
+    static constexpr int level_count = 5; // Up to 16 fine tiles along the longest world axis, plus edge tiles.
+    int overview_level{};
+    std::array<HudTileBounds, level_count> bounds{};
+
+    explicit WorldMapPyramid(MapRect world, int overview) : overview_level(overview) {
+        for (int level = overview; level >= finest_level(); --level)
+            bounds[overview - level] = {world_map_tile_at(world.left, -world.bottom, level),
+                world_map_tile_at(world.right, -world.top, level)};
+    }
+
+    int finest_level() const { return overview_level - level_count + 1; }
+
+    bool contains(WorldMapTileId tile) const {
+        if (tile.level > overview_level || tile.level < finest_level()) return false;
+        const auto& [first, last] = bounds[overview_level - tile.level];
+        return tile.key.x >= first.x && tile.key.x <= last.x && tile.key.z >= first.z && tile.key.z <= last.z;
+    }
+};
 
 struct WorldMapCamera {
     MapRect viewport{};

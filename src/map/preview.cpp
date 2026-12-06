@@ -43,7 +43,7 @@ Point Region::project(Vec3 point, int size) const {
 
 Preview::Preview(Region region, const InteriorPlan* interior, bool detailed)
     : region_(region), side_(detailed ? detail_size : size),
-      pixels_(side_ * side_, interior ? Rgb{22, 23, 24} : Rgb{25, 27, 24}),
+      pixels_(side_ * side_, interior ? Rgb{22, 23, 24} : preview_background),
       height_(side_ * side_, empty), textured_(side_ * side_) {
     if (!std::isfinite(region.x) || !std::isfinite(region.z) ||
         !std::isfinite(region.radius) || region.radius <= 0) {

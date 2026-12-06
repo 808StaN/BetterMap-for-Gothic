@@ -13,6 +13,7 @@ namespace minimap {
 struct Vec3 { float x, y, z; };
 struct Point { double x, y; };
 struct MapVertex { Vec3 position; Point uv; };
+inline constexpr Rgb preview_background{25, 27, 24};
 
 // ZenGin uses Y as elevation. This diagnostic orientation is +Z up, +X right.
 struct Region {

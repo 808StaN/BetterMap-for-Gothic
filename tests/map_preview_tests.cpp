@@ -451,13 +451,22 @@ int main() {
     const auto atlas_tile = world_map_tile_region(atlas_key, 0), hud_tile = hud_tile_region(atlas_key);
     check(atlas_key == TileKey{-1, -2} && atlas_tile.x == hud_tile.x && atlas_tile.z == hud_tile.z &&
         atlas_tile.radius == hud_tile.radius, "level zero aligns with HUD tiles across the origin");
-    const auto fit_level = world_map_detail_level(0.01, 1600, 6);
-    const auto zoomed_level = world_map_detail_level(1.0, 1600, 6);
+    const auto fit_level = world_map_detail_level(0.01, 1600, 6, 2);
+    const auto zoomed_level = world_map_detail_level(1.0, 1600, 6, -3);
     const auto zoomed_key = world_map_tile_at(-1, -401, zoomed_level);
     const auto zoomed_tile = world_map_tile_region(zoomed_key, zoomed_level);
     check(fit_level == 4 && zoomed_level == -3 && zoomed_key == TileKey{-1, -2} &&
         zoomed_tile.x + zoomed_tile.radius == 0 && zoomed_tile.z + zoomed_tile.radius == -400,
         "world map selects sharper tiles at full view and subdivides the grid on deep zoom");
+    const WorldMapPyramid pyramid({-1400, -1600, 3700, 400}, 1);
+    check(pyramid.finest_level() == -3 && pyramid.contains({-3, {-1, -1}}) &&
+        !pyramid.contains({-3, {-20, -1}}), "baked world bounds cap the finest tile grid");
+    std::array<Rgb, 16> child{};
+    std::array<Rgb, 16> parent{};
+    child[0] = {200, 80, 40};
+    world_map_reduce(child, parent, 4, {-1, -1});
+    check(world_map_parent({-1, -1}) == TileKey{-1, -1} && parent[2] == Rgb{50, 20, 10} && parent[10] == Rgb{},
+        "pyramid averages the actual baked pixels into the northeast quadrant across negative coordinates");
     Point from{-40, 10}, to{440, 10};
     check(clip_map_segment({0, 0, 400, 30}, from, to) && from.x == 0 && to.x == 400 && from.y == to.y,
         "route segments crossing both sides are clipped to the map frame");
