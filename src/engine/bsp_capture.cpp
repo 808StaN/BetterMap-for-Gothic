@@ -602,11 +602,42 @@ struct TileValidation {
 
 std::optional<TileValidation> tile_validation;
 
+struct InteriorTileStamp {
+    std::uint64_t hash{};
+    unsigned cells{};
+};
+
+InteriorTileStamp interior_stamp(const minimap::InteriorPlan& plan, minimap::Region region) {
+    constexpr int spacing = minimap::InteriorPlan::spacing;
+    constexpr double half = spacing * 0.5;
+    const double first_x = std::ceil((region.x - region.radius - half) / spacing) * spacing;
+    const double first_z = std::ceil((region.z - region.radius - half) / spacing) * spacing;
+    TileFingerprint hash;
+    unsigned cells{};
+    unsigned index{};
+    for (double z = first_z; z < region.z + region.radius + half; z += spacing) {
+        for (double x = first_x; x < region.x + region.radius + half; x += spacing, ++index) {
+            if (const auto y = plan.floor_at(float(x), float(z))) {
+                hash.add(index);
+                hash.add(std::bit_cast<std::uint32_t>(*y));
+                ++cells;
+            }
+        }
+    }
+    return {hash.value, cells};
+}
+
+struct InteriorTileEntry {
+    InteriorTileStamp stamp;
+    InteriorTilePixels pixels;
+};
+using InteriorTileCache = std::map<minimap::TileKey, InteriorTileEntry>;
+
 struct InteriorTileCapture {
     InteriorMapSnapshot snapshot;
     std::vector<minimap::TileKey> keys;
-    InteriorTileSet tiles;
     std::optional<Capture> capture;
+    InteriorTileStamp stamp;
     InteriorModels models;
     bool bsp_done{};
 
@@ -626,10 +657,19 @@ struct InteriorTileCapture {
         });
     }
 
-    bool step(const zCBspTree& tree, Clock::time_point deadline) {
-        if (keys.empty() || Clock::now() >= deadline) return false;
+    bool step(const zCBspTree& tree, InteriorTileCache& tiles, Clock::time_point deadline) {
+        while (!capture && !keys.empty() && Clock::now() < deadline) {
+            const auto key = keys.back();
+            const auto region = minimap::hud_tile_region(key);
+            stamp = interior_stamp(*snapshot.plan, region);
+            const auto found = tiles.find(key);
+            const bool reusable = found != tiles.end() && (found->second.stamp.hash == stamp.hash ||
+                (!snapshot.complete && found->second.stamp.cells >= stamp.cells));
+            if (stamp.cells && !reusable) capture.emplace(region, *snapshot.plan);
+            else keys.pop_back();
+        }
+        if (!capture || Clock::now() >= deadline) return false;
         const auto key = keys.back();
-        if (!capture) capture.emplace(minimap::hud_tile_region(key), *snapshot.plan);
         if (!bsp_done) {
             bsp_done = capture->step_tile(tree, deadline) != nullptr;
             if (!bsp_done) return false;
@@ -642,8 +682,9 @@ struct InteriorTileCapture {
             key.x, key.z, snapshot.plan->seed().y, capture->preview.coverage(),
             capture->preview.textured_coverage(), models.work);
         log_line(message);
-        if (capture->preview.coverage())
-            tiles.try_emplace(key, std::make_shared<const std::vector<minimap::Texel>>(capture->preview.overlay_pixels()));
+        auto pixels = capture->preview.coverage() ?
+            std::make_shared<const std::vector<minimap::Texel>>(capture->preview.overlay_pixels()) : nullptr;
+        tiles.insert_or_assign(key, InteriorTileEntry{stamp, std::move(pixels)});
         keys.pop_back();
         capture.reset();
         models = {};
@@ -653,30 +694,41 @@ struct InteriorTileCapture {
 };
 
 std::optional<InteriorTileCapture> interior_job;
+InteriorTileCache interior_cache;
 unsigned shown_interior_layer{};
 
-void update_interior_tiles(const InteriorMapSnapshot& snapshot, const zCBspTree& tree, Clock::time_point deadline) {
+void update_interior_tiles(const InteriorMapSnapshot& snapshot, const zCBspTree& tree,
+        Vec3 origin, double reach, Clock::time_point deadline) {
     if (!snapshot.plan) {
         if (interior_job) {
             interior_job.reset();
+            interior_cache.clear();
             shown_interior_layer = 0;
             set_union_hud_interior(std::nullopt, true);
         }
         return;
     }
-    if (!interior_job || interior_job->snapshot.layer != snapshot.layer ||
+    const bool new_job_layer = !interior_job || interior_job->snapshot.layer != snapshot.layer;
+    if (new_job_layer ||
         (interior_job->keys.empty() && interior_job->snapshot.plan != snapshot.plan)) {
         interior_job.emplace(snapshot);
+        if (new_job_layer) interior_cache.clear();
     }
     auto& job = *interior_job;
-    if (job.step(tree, deadline)) {
-        const bool new_layer = shown_interior_layer != job.snapshot.layer;
-        // Show the nearby floor early on a transition. During ordinary
-        // recentering replace the tiles together, without flashing gaps.
-        if (new_layer || job.keys.empty()) {
-            set_union_hud_interior(job.tiles, new_layer);
-            shown_interior_layer = job.snapshot.layer;
-        }
+    const auto [first, last] = minimap::hud_tile_bounds(origin,
+        (std::max)(reach + 2 * minimap::hud_tile_side, double(job.snapshot.plan->reach())));
+    const bool trimmed = std::erase_if(interior_cache, [&](const auto& entry) {
+        const auto key = entry.first;
+        return key.x < first.x || key.x > last.x || key.z < first.z || key.z > last.z;
+    }) != 0;
+    const bool changed = job.step(tree, interior_cache, deadline);
+    const bool new_layer = shown_interior_layer != job.snapshot.layer;
+    if (changed || trimmed || (new_layer && job.keys.empty())) {
+        InteriorTileSet tiles;
+        for (const auto& [key, entry] : interior_cache)
+            if (entry.pixels) tiles.emplace(key, entry.pixels);
+        set_union_hud_interior(std::move(tiles), new_layer);
+        shown_interior_layer = job.snapshot.layer;
     }
 }
 
@@ -691,6 +743,7 @@ void reset_tile_capture() noexcept {
     tile_validation.reset();
     reset_interior_map();
     interior_job.reset();
+    interior_cache.clear();
     shown_interior_layer = 0;
     discard_tile_disk_reads();
     remove_union_hud_probe();
@@ -785,20 +838,21 @@ void update_union_hud_probe() noexcept {
     const auto capture_start = Clock::now();
     const auto center = minimap::hud_tile_at(origin.x, origin.z);
     const auto deadline = capture_start + std::chrono::milliseconds(2);
+    const auto radius = union_hud_capture_radius();
     bool scanning_interior{};
     try {
-        const auto& plan = update_interior_map(*world, *player, origin, capture_start + std::chrono::milliseconds(1));
-        update_interior_tiles(plan, tree, capture_start + std::chrono::microseconds(1400));
+        const auto& plan = update_interior_map(*world, *player, origin, radius, capture_start + std::chrono::milliseconds(1));
+        update_interior_tiles(plan, tree, origin, radius, capture_start + std::chrono::microseconds(1400));
         scanning_interior = plan.active;
     } catch (...) {
         reset_interior_map();
         interior_job.reset();
+        interior_cache.clear();
         shown_interior_layer = 0;
         set_union_hud_interior(std::nullopt, true);
         log_line("union-hud: C++ error while building interior plan");
     }
     try {
-        const double radius = union_hud_capture_radius();
         const double reach = (std::min)(radius + minimap::hud_tile_side,
             double(minimap::hud_tile_cache_radius * minimap::hud_tile_side));
         trim_union_hud_tiles(center, reach);

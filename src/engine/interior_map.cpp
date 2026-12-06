@@ -2,6 +2,7 @@
 
 #include "core/log.hpp"
 #include "engine/interior_map.hpp"
+#include "map/hud_tile.hpp"
 #include "map/interior_plan.hpp"
 
 #include <chrono>
@@ -22,7 +23,7 @@ constexpr int trace_flags = zTRACERAY_STAT_POLY | zTRACERAY_POLY_IGNORE_TRANSP |
 constexpr float ceiling_start = 85;
 constexpr float ceiling_reach = 2400;
 constexpr float layer_change = 145;
-constexpr float recenter_distance = 480;
+constexpr int look_ahead = minimap::hud_tile_side;
 
 // TraceRayNearestHit overwrites the world's report. Copy only heights and
 // booleans into the map; leave the game's report as it was before our probes.
@@ -71,7 +72,7 @@ private:
 
 std::unique_ptr<InteriorPlanBuilder> builder;
 InteriorMapSnapshot snapshot;
-Clock::time_point next_detection;
+Clock::time_point next_detection, next_publish;
 std::optional<Clock::time_point> mode_change, floor_change;
 std::size_t published_coverage{};
 bool replace_floor{};
@@ -89,9 +90,10 @@ bool has_roof(InteriorTrace& trace, const oCNpc& hero, Vec3 floor) {
     return false;
 }
 
-void begin_plan(Vec3 floor, bool switching_floor) {
-    builder = std::make_unique<InteriorPlanBuilder>(floor);
+void begin_plan(Vec3 floor, int reach, bool switching_floor) {
+    builder = std::make_unique<InteriorPlanBuilder>(floor, reach);
     published_coverage = 0;
+    next_publish = {};
     replace_floor = switching_floor;
     floor_change.reset();
 }
@@ -121,7 +123,8 @@ void reset_interior_map() noexcept {
     replace_floor = checked_roof = false;
 }
 
-const InteriorMapSnapshot& update_interior_map(oCWorld& world, oCNpc& hero, Vec3 position, Clock::time_point deadline) {
+const InteriorMapSnapshot& update_interior_map(oCWorld& world, oCNpc& hero, Vec3 position,
+        double visible_reach, Clock::time_point deadline) {
     const auto now = Clock::now();
     const bool detect = now >= next_detection;
     if (!detect && (!builder || builder->complete())) return snapshot;
@@ -130,32 +133,36 @@ const InteriorMapSnapshot& update_interior_map(oCWorld& world, oCNpc& hero, Vec3
     const bool enclosed_world = world.bspTree.bspTreeMode == zBSP_MODE_INDOOR;
     if (detect) {
         next_detection = now + 75ms;
+        const int reach = (int(std::ceil(visible_reach / look_ahead)) + 1) * look_ahead;
         if (const auto y = trace.floor(position, 25, 155)) {
             const Vec3 floor{position.x, *y, position.z};
             const bool indoors = enclosed_world || has_roof(trace, hero, floor);
             const bool mode_confirmed = confirm_mode(indoors, now);
             if (indoors) {
                 if (!builder && mode_confirmed) {
-                    begin_plan(floor, true);
+                    begin_plan(floor, reach, true);
                     snapshot.active = true;
                     log_line("union-hud: interior plan entered");
                 } else if (builder) {
                     const auto& plan = builder->plan();
                     const Vec3 seed = plan.seed();
                     const auto mapped = plan.floor_at(floor.x, floor.z);
-                    const float distance = std::hypot(floor.x - seed.x, floor.z - seed.z);
+                    const float distance = (std::max)(std::abs(floor.x - seed.x), std::abs(floor.z - seed.z));
                     // When a route slopes continuously, compare against the
                     // mapped floor at the current position rather than the seed.
-                    const bool different_floor = mapped ? std::abs(*mapped - floor.y) > layer_change :
-                        std::abs(seed.y - floor.y) > layer_change && distance >= InteriorPlan::spacing;
+                    const bool different_floor = mapped && std::abs(*mapped - floor.y) > layer_change;
                     if (different_floor) {
                         if (!floor_change) floor_change = now;
-                        if (now - *floor_change >= 75ms) begin_plan(floor, true);
-                    } else if (distance >= 3 * recenter_distance || (builder->complete() &&
-                        (distance >= recenter_distance || (!mapped && distance >= 2 * InteriorPlan::spacing)))) {
-                        begin_plan(floor, replace_floor);
+                        if (now - *floor_change >= 75ms) begin_plan(floor, reach, true);
                     } else {
                         floor_change.reset();
+                        const bool moved_ahead = distance >= look_ahead / 2 &&
+                            distance + visible_reach + look_ahead / 2 >= plan.reach();
+                        const bool left_known_floor = !mapped && distance >= 3 * InteriorPlan::spacing;
+                        if (reach > plan.reach() || distance >= plan.reach() ||
+                            (builder->complete() && (moved_ahead || left_known_floor))) {
+                            begin_plan(floor, reach, replace_floor);
+                        }
                     }
                 }
             } else {
@@ -180,14 +187,16 @@ const InteriorMapSnapshot& update_interior_map(oCWorld& world, oCNpc& hero, Vec3
             builder->advance([&](Vec3 from, Vec3 to) { return trace.connected_floor(from, to, enclosed_world); });
         }
         const auto coverage = builder->coverage();
-        // Two snapshots at most: the nearby floor on entry, then the full
-        // connected area. Recentring on the same floor publishes once.
-        const bool ready = builder->complete() || (replace_floor && coverage >= 12);
-        if (ready && coverage != published_coverage) {
+        const bool complete = builder->complete();
+        const bool grown = coverage >= published_coverage + 128 && now >= next_publish;
+        const bool ready = complete || grown || (replace_floor && coverage >= 12);
+        if (ready && (coverage != published_coverage || (complete && !snapshot.complete))) {
             snapshot.plan = std::make_shared<const InteriorPlan>(builder->plan());
             if (replace_floor) ++snapshot.layer;
             published_coverage = coverage;
             replace_floor = false;
+            next_publish = now + 200ms;
+            snapshot.complete = complete;
         }
     }
     return snapshot;

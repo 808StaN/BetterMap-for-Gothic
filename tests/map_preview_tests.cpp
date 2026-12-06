@@ -54,6 +54,15 @@ int main() {
     }
     check(lower.plan().floor_at(240, 0) == 120 && upper.plan().floor_at(240, 0) == 600,
         "the same horizontal position keeps the layer connected to the seed through a ramp");
+    InteriorPlanBuilder distant({0, 0, 0}, int(hud_world_radius(hud_min_zoom_percent)));
+    while (!distant.complete()) {
+        distant.advance([](Vec3, Vec3 to) -> std::optional<float> {
+            if (to.z != 0 || to.x < 0) return {};
+            return 0.f;
+        });
+    }
+    check(distant.plan().floor_at(14400, 0) == 0 && !distant.plan().floor_at(14460, 0),
+        "the connected floor extends to the zoomed-out reach and stops at its configured bound");
     check(lower.plan().floor_at(60, 0) == 30,
         "a blocked edge still lets the plan reach a floor via another route");
     check(!lower.plan().floor_at(0, -60) && !upper.plan().floor_at(0, -60),
