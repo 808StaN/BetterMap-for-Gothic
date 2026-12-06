@@ -13,15 +13,23 @@ inline constexpr int arrow_size = 32;
 struct HudLayout { Point center; float half; };
 struct TextureWindow { Point center; float radius; };
 
+struct HudDial {
+    double scale = 1.0;
+    // Keep the padding outside the rim fixed as the map face grows.
+    constexpr double canvas_scale() const { return (1.0 - dial_radius) + dial_radius * scale; }
+    constexpr double edge() const { return bezel_size / 2.0 * dial_radius * scale; }
+    constexpr double terrain_window_scale() const { return canvas_scale() / scale; }
+};
+
 HudLayout hud_layout(int width, int height);
 bool map_window(Region page, Vec3 player, TextureWindow& window);
 Point heading_on_map(Vec3 forward);
 Rgb hud_marker_pixel(Rgb background, Point heading, int x, int y, int size, double marker_scale = 1.0);
 std::uint32_t bezel_pixel(int x, int y);
-std::uint32_t hud_dial_pixel(Rgb map, int x, int y, int size);
+std::uint32_t hud_dial_pixel(Rgb map, int x, int y, int size, HudDial dial = {});
 std::uint32_t hud_dial_pixel_256(Rgb map, int x, int y);
-std::uint16_t hud_terrain_argb1555(Rgb map, int x, int y);
-std::uint16_t hud_bezel_argb4444(int x, int y, int size);
+std::uint16_t hud_terrain_argb1555(Rgb map, int x, int y, int size = bezel_size, HudDial dial = {});
+std::uint16_t hud_bezel_argb4444(int x, int y, int size, HudDial dial = {});
 std::uint16_t hud_argb4444(std::uint32_t argb, int x, int y);
 std::uint32_t arrow_pixel(int x, int y);
 

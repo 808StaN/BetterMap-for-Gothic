@@ -105,3 +105,16 @@ instance MenuItem_Settings_DialogueChoice(MinimapOptionChoice)
     posy = 3650;
     onchgsetoption = "DialogueBehavior";
 };
+
+instance MenuItem_Settings_Size(MinimapOptionLabel)
+{
+    text[0] = "Minimap size";
+    posy = 4320;
+};
+
+instance MenuItem_Settings_SizeChoice(MinimapOptionChoice)
+{
+    text[0] = "50%|75%|100%|125%|150%|175%|200%";
+    posy = 4200;
+    onchgsetoption = "MinimapSize";
+};

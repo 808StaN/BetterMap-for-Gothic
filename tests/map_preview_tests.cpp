@@ -115,6 +115,19 @@ int main() {
         "512px bezel keeps the same normalized layout");
     check(hud_bezel_argb4444(259, 28, 512) == 0x8cb7,
         "a partially covered compass tick has smooth alpha without darkening its brass color");
+    const HudDial default_dial{};
+    for (const HudDial dial : {HudDial{0.5}, HudDial{2.0}}) {
+        const double half = bezel_size / 2.0 * dial.canvas_scale();
+        const double world_edge = union_hud_radius_world * dial.terrain_window_scale() * dial.edge() / half;
+        check(std::abs(world_edge - union_hud_radius_world * dial_radius) < 1e-6,
+            "resizing the dial retains the same visible world span");
+        check(std::abs(half - dial.edge() - (bezel_size / 2.0 - default_dial.edge())) < 1e-6,
+            "resizing the dial leaves the padding outside the rim fixed");
+    }
+    check((hud_terrain_argb1555(red, 256, 9, 512, HudDial{2.0}) & 0x8000) != 0 &&
+        (hud_terrain_argb1555(red, 256, 7, 512, HudDial{2.0}) & 0x8000) == 0 &&
+        (hud_bezel_argb4444(512, 20, 1024, HudDial{2.0}) >> 12) == 15,
+        "the enlarged terrain cutoff stays underneath the enlarged bezel");
     check(hud_marker_pixel(background, {0, -1}, 128, 108, 256) != background &&
         hud_marker_pixel(background, {0, -1}, 128, 98, 256) == background,
         "the smaller arrow has a shorter tip at 256 pixels");
