@@ -514,6 +514,8 @@ public:
         fill({port.right, port.top, double(psizex), port.bottom}, ink);
         fill({port.left, port.top, port.right, port.top + 1}, brass);
         fill({port.left, port.bottom - 1, port.right, port.bottom}, brass);
+        fill({port.left, port.top + 1, port.left + 1, port.bottom - 1}, brass);
+        fill({port.right - 1, port.top + 1, port.right, port.bottom - 1}, brass);
 
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
         auto* font = GetFont();
