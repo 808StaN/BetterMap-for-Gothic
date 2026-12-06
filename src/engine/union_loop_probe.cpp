@@ -127,7 +127,7 @@ const bool can_register = recognized_engine;
 #endif
 auto* const application = can_register ? UnionCore::CApplication::CreateRefApplication(
 #ifdef GOTHIC_MINIMAP_UNION_HUD
-    nullptr, &on_game_init, &Gothic_II_Addon::remove_union_hud_probe,
+    nullptr, &on_game_init, &Gothic_II_Addon::shutdown_union_hud,
     nullptr, &on_game_loop, nullptr, &on_menu_loop,
     nullptr, nullptr,
     &Gothic_II_Addon::begin_union_hud_load, &Gothic_II_Addon::end_union_hud_load,

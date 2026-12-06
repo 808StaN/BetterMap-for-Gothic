@@ -10,6 +10,7 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
 bool refresh_union_hud_presentation() noexcept;
 void read_union_hud_options(bool menu_preview);
 void __cdecl remove_union_hud_probe() noexcept;
+void __cdecl shutdown_union_hud() noexcept;
 void update_union_hud_probe() noexcept;
 void __cdecl begin_union_hud_load() noexcept;
 void __cdecl end_union_hud_load() noexcept;
