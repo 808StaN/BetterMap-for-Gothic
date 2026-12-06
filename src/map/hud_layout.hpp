@@ -9,6 +9,23 @@ inline constexpr double recenter_distance = 1000;
 inline constexpr float dial_radius = 0.925f; // In units of half the HUD square.
 inline constexpr int bezel_size = 256;
 inline constexpr int arrow_size = 32;
+inline constexpr Point hud_north{0, -1};
+
+struct HudRotation {
+    double cosine = 1, sine = 0;
+    bool operator==(const HudRotation&) const = default;
+
+    static constexpr HudRotation following(Point heading) { return {-heading.y, heading.x}; }
+
+    // Both spaces use X right and Y down. World offsets here are north-up.
+    constexpr Point to_world(Point screen) const {
+        return {cosine * screen.x - sine * screen.y, sine * screen.x + cosine * screen.y};
+    }
+
+    constexpr Point to_screen(Point world) const {
+        return {cosine * world.x + sine * world.y, -sine * world.x + cosine * world.y};
+    }
+};
 
 struct HudLayout { Point center; float half; };
 struct TextureWindow { Point center; float radius; };

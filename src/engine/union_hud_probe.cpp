@@ -23,22 +23,24 @@
 namespace Gothic_II_Addon {
 namespace {
 zCView* view{};
-zCView* bezel{};
 zCView* parent{};
 zCView* zoom_notice{};
 ULONGLONG zoom_notice_until{};
 int zoom_notice_percent{};
 zCTexture* front_texture{};
 zCTexture* spare_texture{};
+zCTexture* bezel_texture{};
+zCTexture* arrow_texture{};
+bool solid_arrow{};
 zCRenderer* texture_renderer{};
 bool reuse_texture{};
 using TerrainPixels = std::vector<minimap::Rgb>;
 std::map<minimap::TileKey, std::shared_ptr<const TerrainPixels>> tiles;
 minimap::Vec3 last_position{};
-minimap::Point last_heading{};
+minimap::Point live_heading{};
 bool tiles_changed{};
 bool upload_failed{};
-enum class HudFormat { full_color, layered, dithered, square, bezel };
+enum class HudFormat { full_color, layered, dithered, square };
 HudFormat format{};
 int terrain_size{};
 ULONGLONG next_upload{};
@@ -48,6 +50,7 @@ bool hud_enabled = true;
 bool preferred_on_left{};
 InventoryBehavior inventory_behavior = InventoryBehavior::move_left;
 CompassLabels compass_labels = CompassLabels::north_only;
+bool follow_heading = true;
 bool show_during_dialogue{};
 bool hud_visible = true;
 bool hud_on_left{};
@@ -184,45 +187,142 @@ void save_zoom_option() noexcept {
     zoom_changed_since_save = false;
 }
 
-void set_panel_visibility() {
-    view->SetAlphaBlendFunc(hud_visible && format == HudFormat::square ?
-        zRND_ALPHA_FUNC_NONE : zRND_ALPHA_FUNC_BLEND);
-    view->SetTransparency(hud_visible ? 255 : 0);
-    if (bezel) bezel->SetTransparency(hud_visible ? 255 : 0);
+using minimap::HudRotation;
+using minimap::Point;
+
+zTRndSimpleVertex hud_vertex(Point position, Point uv, zCOLOR color = zCOLOR(255, 255, 255, 255)) {
+    return {zVEC2(float(position.x), float(position.y)), 1.0f, zVEC2(float(uv.x), float(uv.y)), color};
 }
 
-void update_compass_labels() {
-    view->ClrPrintwin();
-    if (!hud_visible || compass_labels == CompassLabels::none) return;
-    auto* font = view->GetFont();
-    if (!font) return;
+void draw_hud_quad(zCRenderer& renderer, zCTexture* texture, Point center, double half, HudRotation rotation) {
+    constexpr Point uv[]{{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+    std::array<zTRndSimpleVertex, 4> quad;
+    for (unsigned i = 0; i < quad.size(); ++i) {
+        const auto offset = rotation.to_screen({(2 * uv[i].x - 1) * half, (2 * uv[i].y - 1) * half});
+        quad[i] = hud_vertex({center.x + offset.x, center.y + offset.y}, uv[i]);
+    }
+    renderer.DrawPolySimple(texture, quad.data(), static_cast<int>(quad.size()));
+}
 
-    constexpr int center = screen_extent / 2;
-    const auto dial = attached_dimensions.dial();
-    const int radius = format == HudFormat::square ? center :
-        int(std::lround(dial.edge() * screen_extent / (minimap::bezel_size * dial.canvas_scale())));
-    const zSTRING north("N"), east("E"), south("S"), west("W");
+void draw_square_fallback(zCRenderer& renderer, zCTexture* texture, Point center, double half, HudRotation rotation) {
+    // Clip the opaque fallback to the circle that is covered at every heading.
+    constexpr int sides = 36;
+    static_assert(sides + 2 <= zMAX_POLY_CLIP_VERTS);
+    static const auto perimeter = [] {
+        std::array<Point, sides> points;
+        for (int i = 0; i < sides; ++i) {
+            const double angle = 6.283185307179586 * i / sides;
+            points[i] = {std::cos(angle), std::sin(angle)};
+        }
+        return points;
+    }();
+    std::array<zTRndSimpleVertex, sides + 2> fan;
+    fan[0] = hud_vertex(center, {0.5, 0.5});
+    for (int i = 0; i < sides; ++i) {
+        const auto direction = perimeter[i];
+        const auto source = rotation.to_world(direction);
+        fan[i + 1] = hud_vertex({center.x + direction.x * half, center.y + direction.y * half},
+            {0.5 + source.x * 0.5, 0.5 + source.y * 0.5});
+    }
+    fan.back() = fan[1];
+    renderer.DrawPolySimple(texture, fan.data(), static_cast<int>(fan.size()));
+}
+
+void draw_player_arrow(zCRenderer& renderer, Point center, double half, HudRotation rotation) {
+    if (!arrow_texture) return;
+    if (!solid_arrow) {
+        draw_hud_quad(renderer, arrow_texture, center, half, rotation);
+        return;
+    }
+    // A renderer that only accepts opaque textures can still draw the arrow silhouette.
+    constexpr Point shape[]{{0, -0.875}, {0.625, 0.6875}, {0, 0.375},
+        {0, -0.875}, {0, 0.375}, {-0.625, 0.6875}};
+    std::array<zTRndSimpleVertex, 6> vertices;
+    for (unsigned i = 0; i < vertices.size(); ++i) {
+        const auto offset = rotation.to_screen({shape[i].x * half, shape[i].y * half});
+        vertices[i] = hud_vertex({center.x + offset.x, center.y + offset.y}, {0.5, 0.5});
+    }
+    renderer.DrawPolySimple(arrow_texture, vertices.data(), 3);
+    renderer.DrawPolySimple(arrow_texture, vertices.data() + 3, 3);
+}
+
+void draw_compass_labels(zCRenderer& renderer, zCFont* font, Point center, double half, HudRotation rotation) {
+    if (!font || compass_labels == CompassLabels::none) return;
+    auto* texture = font->GetFontTexture();
+    if (!texture) return;
+    constexpr unsigned char letters[]{'N', 'E', 'S', 'W'};
+    constexpr Point directions[]{minimap::hud_north, {1, 0}, {0, 1}, {-1, 0}};
     const int font_height = font->GetFontY();
-    const int font_width = (std::max)({font->GetFontX(north), font->GetFontX(east),
-        font->GetFontX(south), font->GetFontX(west)});
-    // Keep every letter the same distance from its tick. Allow room for the
-    // longest inward tip of the brass tick and the largest glyph.
-    const int tick_inset = format == HudFormat::square ? 0 :
-        int(std::lround(7.0 * screen_extent / (minimap::bezel_size * dial.canvas_scale())));
-    const int padding = ((std::max)(font_width, font_height) + 1) / 2 + 3;
-    const int inset_x = (std::max)(0, radius - tick_inset - view->anx(padding));
-    const int inset_y = (std::max)(0, radius - tick_inset - view->any(padding));
-    const auto print = [&](int x, int y, const zSTRING& letter) {
-        view->Print(x - view->anx(font->GetFontX(letter)) / 2, y - view->any(font_height) / 2, letter);
-    };
-
-    print(center, center - inset_y, north);
-    if (compass_labels == CompassLabels::all) {
-        print(center + inset_x, center, east);
-        print(center, center + inset_y, south);
-        print(center - inset_x, center, west);
+    const auto dial = attached_dimensions.dial();
+    const double inside_ticks = format == HudFormat::square ? half :
+        2 * half * (dial.edge() - 7) / (minimap::bezel_size * dial.canvas_scale());
+    const double radius = (std::max)(0.0, inside_ticks - font_height / 2.0 - 4.0);
+    const int count = compass_labels == CompassLabels::all ? 4 : 1;
+    for (int i = 0; i < count; ++i) {
+        int width{};
+        zVEC2 uv1, uv2;
+        if (!font->GetFontData(letters[i], width, uv1, uv2) || width <= 0) continue;
+        const auto direction = rotation.to_screen(directions[i]);
+        const double x = center.x + direction.x * radius - width / 2.0;
+        const double y = center.y + direction.y * radius - font_height / 2.0;
+        renderer.DrawTile(texture, zVEC2(float(x), float(y)),
+            zVEC2(float(x + width), float(y + font_height)), 1.0f, uv1, uv2, zCOLOR(255, 242, 207, 255));
     }
 }
+
+class MinimapView final : public zCView {
+public:
+    MinimapView(int x, HudDimensions dimensions) :
+        zCView(x, hud_margin, x + dimensions.width, hud_margin + dimensions.height) {}
+
+    void Blit() override {
+        if (this != view || !hud_visible || parent != screen || !front_texture ||
+                !zrenderer || texture_renderer != zrenderer || zrenderer->GetSurfaceLost()) return;
+
+        Point heading = live_heading;
+        const bool has_heading = heading.x != 0 || heading.y != 0;
+        if (!has_heading) heading = minimap::hud_north;
+        const auto rotation = follow_heading ? HudRotation::following(heading) : HudRotation{};
+        const Point center{pposx + psizex * 0.5, pposy + psizey * 0.5};
+        const double half = psizey * 0.5;
+
+        auto& renderer = *zrenderer;
+        const auto alpha = renderer.GetAlphaBlendFunc();
+        const auto alpha_source = renderer.GetAlphaBlendSource();
+        const auto depth_compare = renderer.GetZBufferCompare();
+        const auto depth_write = renderer.GetZBufferWriteEnabled();
+        const auto fog = renderer.GetFog();
+        const auto bilinear = renderer.GetBilerpFilterEnabled();
+        renderer.SetZBufferWriteEnabled(false);
+        renderer.SetZBufferCompare(zRND_ZBUFFER_CMP_ALWAYS);
+        renderer.SetFog(false);
+        renderer.SetBilerpFilterEnabled(true);
+        renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
+        renderer.SetAlphaBlendFunc(format == HudFormat::square ? zRND_ALPHA_FUNC_NONE : zRND_ALPHA_FUNC_BLEND);
+        if (format == HudFormat::square && follow_heading)
+            draw_square_fallback(renderer, front_texture, center, half, rotation);
+        else
+            draw_hud_quad(renderer, front_texture, center, half, rotation);
+
+        renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
+        if (bezel_texture) draw_hud_quad(renderer, bezel_texture, center, half, rotation);
+        if (follow_heading || has_heading) {
+            const double arrow_half = half * (0.85 * 0.5 / 4) / attached_dimensions.dial().terrain_window_scale();
+            if (solid_arrow) renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
+            const auto arrow_rotation = follow_heading ? HudRotation{} : HudRotation{-heading.y, -heading.x};
+            draw_player_arrow(renderer, center, arrow_half, arrow_rotation);
+            if (solid_arrow) renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
+        }
+        draw_compass_labels(renderer, GetFont(), center, half, rotation);
+
+        renderer.SetAlphaBlendSource(alpha_source);
+        renderer.SetAlphaBlendFunc(alpha);
+        renderer.SetBilerpFilterEnabled(bilinear);
+        renderer.SetFog(fog);
+        renderer.SetZBufferCompare(depth_compare);
+        renderer.SetZBufferWriteEnabled(depth_write);
+    }
+};
 
 template<int Size>
 const auto& terrain_mask(minimap::HudDial dial) {
@@ -245,7 +345,6 @@ const auto& terrain_mask(minimap::HudDial dial) {
 
 struct TerrainRequest {
     minimap::Vec3 position;
-    minimap::Point heading;
     HudFormat mode;
     minimap::HudDial dial;
     int size;
@@ -254,12 +353,11 @@ struct TerrainRequest {
     std::shared_ptr<const TerrainPixels> visible[terrain_tile_span][terrain_tile_span];
 };
 
-TerrainRequest terrain_request(minimap::Vec3 position, minimap::Point heading,
-        HudFormat mode, minimap::HudDial dial, int size) {
+TerrainRequest terrain_request(minimap::Vec3 position, HudFormat mode, minimap::HudDial dial, int size) {
     // The face keeps the same world span. Only the space behind the fixed-width rim changes.
     const double radius = terrain_radius(terrain_zoom, mode == HudFormat::square ? 1.0 : dial.terrain_window_scale());
     const auto [first, last] = minimap::hud_tile_bounds(position, terrain_reach(radius, size));
-    TerrainRequest request{position, heading, mode, dial, size, radius, first, {}};
+    TerrainRequest request{position, mode, dial, size, radius, first, {}};
     // Take ownership of the visible CPU tiles without making copies of their pixels.
     for (int z = first.z; z <= last.z; ++z) {
         for (int x = first.x; x <= last.x; ++x) {
@@ -272,13 +370,8 @@ TerrainRequest terrain_request(minimap::Vec3 position, minimap::Point heading,
 
 template<int Size>
 void write_terrain(void* buffer, int pitch, const TerrainRequest& request) {
-    const auto& [position, heading, mode, dial, size, radius, first, visible] = request;
+    const auto& [position, mode, dial, size, radius, first, visible] = request;
     const double step = 2 * radius / Size;
-    // Scale with the map face, excluding the fixed padding around the rim.
-    const double marker_scale = 0.5 / dial.terrain_window_scale();
-    const double marker_half = 18 * (0.85 * Size * marker_scale) / 128.0;
-    const int marker_start = int(std::floor(Size / 2.0 - marker_half));
-    const int marker_end = Size - marker_start;
     constexpr int filter_radius = terrain_filter_radius(Size);
     const auto fetch = [&](minimap::TileKey key, int x, int y) {
         const int tx = key.x - first.x, tz = key.z - first.z;
@@ -310,18 +403,16 @@ void write_terrain(void* buffer, int pitch, const TerrainRequest& request) {
         const auto active = filter.prepare(x_taps, z_taps, fetch);
         for (int x = start; x < end; ++x) {
             const auto color = filter.pixel(active, z_taps, x);
-            const auto marked = x >= marker_start && x < marker_end && y >= marker_start && y < marker_end
-                ? minimap::hud_marker_pixel(color, heading, x, y, Size, marker_scale) : color;
             if (mode == HudFormat::square) {
-                const auto [r, g, b] = marked;
+                const auto [r, g, b] = color;
                 reinterpret_cast<std::uint16_t*>(row)[x] = static_cast<std::uint16_t>(((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3));
             } else if (mode == HudFormat::layered) {
                 const unsigned alpha = x >= opaque && x < Size - opaque ? 0x8000 : 0;
-                reinterpret_cast<std::uint16_t*>(row)[x] = static_cast<std::uint16_t>(alpha | minimap::hud_rgb555(marked));
+                reinterpret_cast<std::uint16_t*>(row)[x] = static_cast<std::uint16_t>(alpha | minimap::hud_rgb555(color));
             } else {
                 const auto pixel = Size == 256 && dial.scale == 1.0
-                    ? minimap::hud_dial_pixel_256(marked, x, y)
-                    : minimap::hud_dial_pixel(marked, x, y, Size, dial);
+                    ? minimap::hud_dial_pixel_256(color, x, y)
+                    : minimap::hud_dial_pixel(color, x, y, Size, dial);
                 if (mode == HudFormat::full_color) reinterpret_cast<std::uint32_t*>(row)[x] = pixel;
                 else reinterpret_cast<std::uint16_t*>(row)[x] = minimap::hud_argb4444(pixel, x, y);
             }
@@ -369,8 +460,9 @@ class TerrainWorker {
 
             const auto start = Clock::now();
             try {
-                const int pitch = request.size * (request.mode == HudFormat::full_color ? 4 : 2);
-                const auto bytes = static_cast<std::size_t>(pitch) * request.size;
+                const int size = request.size;
+                const int pitch = size * (request.mode == HudFormat::full_color ? 4 : 2);
+                const auto bytes = static_cast<std::size_t>(pitch) * size;
                 if (frame.capacity < bytes) {
                     frame.pixels = std::make_unique_for_overwrite<unsigned char[]>(bytes);
                     frame.capacity = bytes;
@@ -422,22 +514,18 @@ TerrainWorker* terrain_worker{};
 TerrainFrame terrain_frame;
 bool worker_start_failed{};
 
-zCTexture* upload_preview(minimap::Vec3 position, minimap::Point heading, HudFormat mode,
-        int upload_size, minimap::HudDial geometry, zCTexture* reusable = nullptr,
-        const TerrainFrame* frame = nullptr, double* compose_ms = nullptr) {
+template<class Write>
+zCTexture* upload_surface(zTRnd_TextureFormat pixel_format, int size, zCTexture* reusable, Write write) {
     auto* texture = reusable ? reusable : zrenderer->CreateTexture();
     if (!texture) return nullptr;
-    const bool dial = mode != HudFormat::square;
-    const bool full_color = mode == HudFormat::full_color;
-    const bool layered = mode == HudFormat::layered;
+    const bool alpha = pixel_format != zRND_TEX_FORMAT_RGB_565;
+    const int row_bytes = size * (pixel_format == zRND_TEX_FORMAT_ARGB_8888 ? 4 : 2);
     zCTextureInfo info;
-    info.texFormat = full_color ? zRND_TEX_FORMAT_ARGB_8888 :
-        layered ? zRND_TEX_FORMAT_ARGB_1555 :
-        dial ? zRND_TEX_FORMAT_ARGB_4444 : zRND_TEX_FORMAT_RGB_565;
-    info.sizeX = info.refSizeX = info.sizeY = info.refSizeY = upload_size;
+    info.texFormat = pixel_format;
+    info.sizeX = info.refSizeX = info.sizeY = info.refSizeY = size;
     info.numMipMap = 1;
     texture->canBeCachedOut = false;
-    texture->hasAlpha = dial;
+    texture->hasAlpha = alpha;
     if (!texture->Lock(zTEX_LOCK_WRITE)) {
         texture->Release();
         return nullptr;
@@ -447,30 +535,15 @@ zCTexture* upload_preview(minimap::Vec3 position, minimap::Point heading, HudFor
     const bool configured = reusable || texture->SetTextureInfo(info) != 0;
     const bool allocated = configured && texture->GetTextureBuffer(0, buffer, pitch);
     const auto actual = configured ? texture->GetTextureInfo() : info;
-    const bool ready = allocated && buffer && pitch >= upload_size * (full_color ? 4 : 2) &&
-        actual.texFormat == info.texFormat && actual.sizeX == upload_size && actual.sizeY == upload_size;
-    if (ready && mode == HudFormat::bezel) {
-        for (int y = 0; y < upload_size; ++y) {
-            auto* row = reinterpret_cast<std::uint16_t*>(static_cast<unsigned char*>(buffer) + y * pitch);
-            for (int x = 0; x < upload_size; ++x) row[x] = minimap::hud_bezel_argb4444(x, y, upload_size, geometry);
-        }
-    } else if (ready && frame) {
-        const int row_bytes = upload_size * (full_color ? 4 : 2);
-        const auto* pixels = frame->pixels.get();
-        for (int y = 0; y < upload_size; ++y) {
-            std::memcpy(static_cast<unsigned char*>(buffer) + y * pitch, pixels + y * row_bytes, row_bytes);
-        }
-    } else if (ready) {
-        const auto start = compose_ms ? Clock::now() : Clock::time_point{};
-        compose_terrain(buffer, pitch, terrain_request(position, heading, mode, geometry, upload_size));
-        if (compose_ms) *compose_ms += elapsed_ms(start, Clock::now());
-    }
+    const bool ready = allocated && buffer && pitch >= row_bytes &&
+        actual.texFormat == pixel_format && actual.sizeX == size && actual.sizeY == size;
+    if (ready) write(static_cast<unsigned char*>(buffer), pitch, row_bytes);
     const bool unlocked = texture->Unlock() != 0;
     if (unlocked && ready && texture->cacheState == zRES_CACHED_IN) return texture;
-    if (dial) {
+    if (alpha) {
         char message[192];
         std::snprintf(message, sizeof(message), "union-hud: dial upload failed (size=%d format=%d actual=%d configured=%d buffer=%d pitch=%d unlock=%d cache=%u)",
-            upload_size, int(info.texFormat), configured ? int(actual.texFormat) : -1, int(configured), int(allocated && buffer),
+            size, int(pixel_format), configured ? int(actual.texFormat) : -1, int(configured), int(allocated && buffer),
             pitch, int(unlocked), unsigned(texture->cacheState));
         log_line(message);
     }
@@ -478,24 +551,62 @@ zCTexture* upload_preview(minimap::Vec3 position, minimap::Point heading, HudFor
     return nullptr;
 }
 
+zCTexture* upload_preview(minimap::Vec3 position, HudFormat mode, int size, minimap::HudDial geometry,
+        zCTexture* reusable = nullptr, const TerrainFrame* frame = nullptr, double* compose_ms = nullptr) {
+    const auto pixel_format = mode == HudFormat::full_color ? zRND_TEX_FORMAT_ARGB_8888 :
+        mode == HudFormat::layered ? zRND_TEX_FORMAT_ARGB_1555 :
+        mode == HudFormat::dithered ? zRND_TEX_FORMAT_ARGB_4444 : zRND_TEX_FORMAT_RGB_565;
+    return upload_surface(pixel_format, size, reusable, [&](unsigned char* buffer, int pitch, int row_bytes) {
+        if (frame) {
+            const auto* pixels = frame->pixels.get();
+            for (int y = 0; y < size; ++y) std::memcpy(buffer + y * pitch, pixels + y * row_bytes, row_bytes);
+        } else {
+            const auto start = compose_ms ? Clock::now() : Clock::time_point{};
+            compose_terrain(buffer, pitch, terrain_request(position, mode, geometry, size));
+            if (compose_ms) *compose_ms += elapsed_ms(start, Clock::now());
+        }
+    });
+}
+
+zCTexture* upload_bezel(int size, minimap::HudDial geometry) {
+    return upload_surface(zRND_TEX_FORMAT_ARGB_4444, size, nullptr, [&](unsigned char* buffer, int pitch, int) {
+        for (int y = 0; y < size; ++y) {
+            auto* row = reinterpret_cast<std::uint16_t*>(buffer + y * pitch);
+            for (int x = 0; x < size; ++x) row[x] = minimap::hud_bezel_argb4444(x, y, size, geometry);
+        }
+    });
+}
+
+zCTexture* upload_arrow(zTRnd_TextureFormat pixel_format) {
+    return upload_surface(pixel_format, minimap::arrow_size, nullptr, [&](unsigned char* buffer, int pitch, int) {
+        for (int y = 0; y < minimap::arrow_size; ++y) {
+            for (int x = 0; x < minimap::arrow_size; ++x) {
+                if (pixel_format == zRND_TEX_FORMAT_ARGB_8888) {
+                    reinterpret_cast<std::uint32_t*>(buffer + y * pitch)[x] = minimap::arrow_pixel(x, y);
+                } else {
+                    reinterpret_cast<std::uint16_t*>(buffer + y * pitch)[x] = pixel_format == zRND_TEX_FORMAT_RGB_565 ?
+                        0xf6b3 : minimap::hud_argb4444(minimap::arrow_pixel(x, y), x, y);
+                }
+            }
+        }
+    });
+}
+
 void release_panel() noexcept {
     if (terrain_worker) terrain_worker->discard();
     clear_zoom_notice();
     auto* panel = std::exchange(view, nullptr);
-    auto* overlay = std::exchange(bezel, nullptr);
     auto* root = std::exchange(parent, nullptr);
     if (auto* texture = std::exchange(front_texture, nullptr)) texture->Release();
     if (auto* texture = std::exchange(spare_texture, nullptr)) texture->Release();
+    if (auto* texture = std::exchange(bezel_texture, nullptr)) texture->Release();
+    if (auto* texture = std::exchange(arrow_texture, nullptr)) texture->Release();
     texture_renderer = nullptr;
     timing = {};
     if (!panel) return;
     if (root != screen) {
         log_line("union-hud: screen root changed; not touching the old view");
         return;
-    }
-    if (overlay) {
-        panel->RemoveItem(overlay);
-        delete overlay;
     }
     root->RemoveItem(panel);
     delete panel;
@@ -504,63 +615,53 @@ void release_panel() noexcept {
 bool attach_panel(HudDimensions dimensions, HudFormat mode, zCTexture* texture, zCTexture* rim_texture) {
     const int x = hud_x(dimensions.width);
     zCView* panel{};
-    zCView* overlay{};
     try {
-        panel = new zCView(x, hud_margin, x + dimensions.width, hud_margin + dimensions.height);
-        if (rim_texture) overlay = new zCView(0, 0, screen_extent, screen_extent);
+        panel = new MinimapView(x, dimensions);
     } catch (...) {
         // The view uses the engine's class-specific allocator.
     }
-    if (!panel || (rim_texture && !overlay)) {
-        delete panel;
+    if (!panel) {
         log_line("union-hud: could not create screen view");
         return false;
-    }
-    panel->InsertBack(texture);
-    panel->SetColor(zCOLOR(255, 255, 255, 255));
-    if (overlay) {
-        overlay->InsertBack(rim_texture);
-        overlay->SetColor(zCOLOR(255, 255, 255, 255));
-        overlay->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
     }
     release_panel();
     parent = screen;
     parent->InsertItem(panel);
-    if (overlay) panel->InsertItem(overlay);
     view = panel;
-    bezel = overlay;
     panel->SetFont(zSTRING("font_old_10_white.tga"));
-    panel->SetFontColor(zCOLOR(255, 242, 207));
-    // The view holds its own reference. Keep ours so the retired surface can
-    // be updated while the last successful image stays attached to the view.
+    // Keep ownership of the surfaces while the view uses them for drawing.
     texture->AddRef();
     front_texture = texture;
+    if (rim_texture) rim_texture->AddRef();
+    bezel_texture = rim_texture;
+    arrow_texture = upload_arrow(mode == HudFormat::full_color ? zRND_TEX_FORMAT_ARGB_8888 : zRND_TEX_FORMAT_ARGB_4444);
+    solid_arrow = !arrow_texture;
+    if (solid_arrow) arrow_texture = upload_arrow(zRND_TEX_FORMAT_RGB_565);
+    if (!arrow_texture) log_line("union-hud: could not create arrow texture");
     texture_renderer = zrenderer;
     reuse_texture = true;
     format = mode;
     attached_dimensions = dimensions;
-    set_panel_visibility();
-    update_compass_labels();
     return true;
 }
 
-bool rebuild_panel(HudDimensions dimensions, minimap::Vec3 position, minimap::Point heading) {
+bool rebuild_panel(HudDimensions dimensions, minimap::Vec3 position) {
     const auto geometry = dimensions.dial();
     const auto try_upload = [&](HudFormat mode, int size) {
-        auto* texture = upload_preview(position, heading, mode, size, geometry);
+        auto* texture = upload_preview(position, mode, size, geometry);
         if (!texture) return false;
         zCTexture* rim{};
         int rim_size = 0;
         if (mode == HudFormat::layered) {
             for (rim_size = std::clamp(dimensions.texture_size * 2, 256, 1024);
                     rim_size >= 256; rim_size /= 2) {
-                rim = upload_preview({}, {}, HudFormat::bezel, rim_size, geometry);
+                rim = upload_bezel(rim_size, geometry);
                 if (rim) break;
             }
         }
         const bool attached = (mode != HudFormat::layered || rim) && attach_panel(dimensions, mode, texture, rim);
         if (rim) rim->Release();
-        texture->Release(); // InsertBack retains its own reference.
+        texture->Release(); // The panel keeps its own reference.
         if (attached) {
             terrain_size = size;
             char message[192];
@@ -623,10 +724,6 @@ bool refresh_union_hud_presentation() noexcept {
     }
     if (hud_visible != visible) {
         hud_visible = visible;
-        if (view && parent == screen) {
-            set_panel_visibility();
-            update_compass_labels();
-        }
         if (!visible && terrain_worker) terrain_worker->discard();
         if (visible) {
             tiles_changed = true;
@@ -648,6 +745,7 @@ void read_union_hud_options(bool menu_preview) {
     show_during_dialogue = zoptions->ReadInt(section, "DialogueBehavior", 0) == 1;
     const int size_index = zoptions->ReadInt(section, "MinimapSize", 2);
     const int compass_index = zoptions->ReadInt(section, "CompassLabels", 0);
+    follow_heading = zoptions->ReadInt(section, "Orientation", 0) != 1;
     if (!menu_preview) {
         const auto read_key = [&](const char* option, int fallback) {
             const int index = zoptions->ReadInt(section, option, fallback);
@@ -671,13 +769,11 @@ void read_union_hud_options(bool menu_preview) {
     }
 
     if (menu_preview && view && parent == screen) refresh_union_hud_presentation();
-    const auto previous_labels = compass_labels;
     switch (compass_index) {
     case 1: compass_labels = CompassLabels::all; break;
     case 2: compass_labels = CompassLabels::none; break;
     default: compass_labels = CompassLabels::north_only; break;
     }
-    if (compass_labels != previous_labels && view && parent == screen) update_compass_labels();
 }
 
 void update_union_hud_zoom_input(bool gameplay) noexcept {
@@ -720,6 +816,8 @@ void update_union_hud_zoom_input(bool gameplay) noexcept {
 }
 
 void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double capture_ms) noexcept {
+    const auto heading = minimap::heading_on_map(direction);
+    if (!follow_heading || heading.x != 0 || heading.y != 0) live_heading = heading;
     if (tiles.empty() || !screen || !zrenderer) return;
     if (view && parent != screen) release_panel();
     const auto dimensions = hud_dimensions();
@@ -759,15 +857,12 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
     }
     if (!timing.since) timing.since = now;
     timing.capture.add(capture_ms);
-    const auto heading = minimap::heading_on_map(direction);
     const bool changed = tiles_changed || std::abs(position.x - last_position.x) >= 8 ||
-        std::abs(position.z - last_position.z) >= 8 ||
-        std::hypot(heading.x - last_heading.x, heading.y - last_heading.y) >= 0.035;
+        std::abs(position.z - last_position.z) >= 8;
 
     const auto schedule_next = [&] {
         next_upload = now + 34;
         last_position = position;
-        last_heading = heading;
         tiles_changed = false;
     };
     const auto retry_later = [&] {
@@ -783,7 +878,7 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
     if (rebuild) {
         if (now < next_upload) return;
         if (terrain_worker) terrain_worker->discard();
-        if (rebuild_panel(dimensions, position, heading)) {
+        if (rebuild_panel(dimensions, position)) {
             upload_failed = false;
             schedule_next();
         } else retry_later();
@@ -809,7 +904,7 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
             frame = &terrain_frame;
         }
         if (changed && now >= next_upload) {
-            terrain_worker->submit(terrain_request(position, heading, format, dimensions.dial(), terrain_size));
+            terrain_worker->submit(terrain_request(position, format, dimensions.dial(), terrain_size));
             schedule_next();
         }
         if (!frame) return;
@@ -821,18 +916,16 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
     const auto start = Clock::now();
     double compose_ms{};
     auto* reusable = std::exchange(spare_texture, nullptr);
-    auto* texture = upload_preview(position, heading, format, terrain_size, dimensions.dial(), reusable, frame, &compose_ms);
+    auto* texture = upload_preview(position, format, terrain_size, dimensions.dial(), reusable, frame, &compose_ms);
     if (!texture && reusable) {
         reuse_texture = false;
         log_line("union-hud: reusable surface rejected; switching to new textures");
-        texture = upload_preview(position, heading, format, terrain_size, dimensions.dial(), nullptr, frame, &compose_ms);
+        texture = upload_preview(position, format, terrain_size, dimensions.dial(), nullptr, frame, &compose_ms);
     }
     if (!texture) {
         retry_later();
         return;
     }
-    view->InsertBack(texture);
-    set_panel_visibility();
     auto* previous = std::exchange(front_texture, texture);
     if (reuse_texture) spare_texture = previous;
     else previous->Release();
@@ -857,6 +950,7 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
 
 void __cdecl remove_union_hud_probe() noexcept {
     tiles.clear();
+    live_heading = {};
     attached_dimensions = {};
     terrain_zoom = requested_zoom;
     tiles_changed = false;
