@@ -497,14 +497,6 @@ public:
         const auto& port = camera.viewport;
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
         draw_route();
-        if (!route.reaches_pin && !route.points.empty()) {
-            const auto& end = route.points.back();
-            const auto point = camera.project({end.x, -end.z});
-            if (camera.viewport.contains(point)) {
-                diamond(point, 6, gold);
-                diamond(point, 3, shadow);
-            }
-        }
         if (destination) {
             const auto point = camera.project(*destination);
             if (port.contains(point)) draw_destination_pin(point);
@@ -532,7 +524,7 @@ public:
             bake_percent == -1 ? "Checking world map cache..." : bake_percent < 100 ? progress :
             !have_terrain ? "Loading world map..." : pin_save_failed ? "Destination could not be saved." :
             !destination ? "Double-click the map to set a destination." : route.points.empty() ? "No route to this pin." :
-            route.reaches_pin ? "Route to selected pin" : "Route ends at the hollow marker. The pin is off the route.";
+            route.reaches_pin ? "Route to selected pin" : "The route stops short of the selected pin.";
         draw_text(font, int(port.left), int(port.bottom) + 3, status, gold, int(port.right));
         const int help_y = int(port.bottom) + 24;
         draw_text(font, int(port.left), help_y, "2x LMB: Route   Drag: Move   Wheel: Zoom   RMB: Clear   Esc: Close",
