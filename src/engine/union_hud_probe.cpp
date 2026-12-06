@@ -47,6 +47,9 @@ bool hud_on_left{};
 int hud_size_percent = 100;
 int requested_zoom = minimap::hud_default_zoom;
 int terrain_zoom = minimap::hud_default_zoom;
+// The original five levels were saved as 0–4, with 2 for the default.
+constexpr int default_zoom_option = 2;
+constexpr int zoom_option_offset = minimap::hud_default_zoom - default_zoom_option;
 // Keep in the same order as the choice boxes in GothicMinimapMenu.d.
 constexpr std::array zoom_keys{KEY_PGUP, KEY_PGDN, KEY_HOME, KEY_END, KEY_INSERT, KEY_DELETE, KEY_ADD, KEY_SUBTRACT, 0};
 int zoom_out_key = zoom_keys[0];
@@ -78,8 +81,6 @@ constexpr int screen_extent = 8192;
 constexpr int hud_margin = 272;
 constexpr int hud_height = 2304;
 constexpr minimap::HudDial minimum_dial{0.25};
-constexpr int terrain_tile_span = 6;
-
 constexpr int terrain_filter_radius(int size) { return size >= 512 ? 1 : size == 256 ? 2 : 3; }
 
 constexpr double terrain_radius(int zoom, double window_scale) {
@@ -92,9 +93,9 @@ constexpr double terrain_reach(double radius, int texture_size) {
 
 constexpr auto max_terrain_reach = terrain_reach(
     terrain_radius(0, minimum_dial.terrain_window_scale()), 128);
-static_assert(2 * max_terrain_reach < (terrain_tile_span - 1) * minimap::hud_tile_side);
-static_assert(max_terrain_reach + minimap::hud_tile_side / 2 <=
-    minimap::hud_tile_cache_radius * minimap::hud_tile_side);
+// The interval can start just before a tile boundary and straddle both ends.
+constexpr int terrain_tile_span = int(2 * max_terrain_reach / minimap::hud_tile_side) + 2;
+static_assert(max_terrain_reach <= minimap::hud_tile_cache_radius * minimap::hud_tile_side);
 
 struct HudDimensions {
     int width{}, height{}, texture_size{};
@@ -554,9 +555,10 @@ void read_union_hud_options(bool menu_preview) {
         };
         zoom_out_key = read_key("ZoomOutKey", 0);
         zoom_in_key = read_key("ZoomInKey", 1);
-        const int zoom = zoptions->ReadInt(section, "ZoomLevel", minimap::hud_default_zoom);
-        requested_zoom = zoom >= 0 && zoom < int(minimap::hud_zoom_radius_scales.size()) ?
-            zoom : minimap::hud_default_zoom;
+        const int zoom = zoptions->ReadInt(section, "ZoomLevel", default_zoom_option);
+        requested_zoom = zoom >= -zoom_option_offset &&
+            zoom < int(minimap::hud_zoom_radius_scales.size()) - zoom_option_offset ?
+            zoom + zoom_option_offset : minimap::hud_default_zoom;
     }
     zoptions->m_bReadTemp = previous_read_mode;
 
@@ -587,7 +589,7 @@ void update_union_hud_zoom_input(bool gameplay) noexcept {
     if (zoom == requested_zoom) return;
     requested_zoom = zoom;
     // Use the committed option so the normal game option save also persists zoom.
-    if (zoptions) zoptions->WriteInt(zSTRING("GothicMinimap"), "ZoomLevel", zoom, 0);
+    if (zoptions) zoptions->WriteInt(zSTRING("GothicMinimap"), "ZoomLevel", zoom - zoom_option_offset, 0);
 }
 
 void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double capture_ms) noexcept {

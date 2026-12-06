@@ -12,8 +12,8 @@ namespace minimap {
 inline constexpr int hud_tile_side = 3200;
 inline constexpr double union_hud_radius_world = 3600;
 // Indices run from the widest view to the closest.
-inline constexpr std::array hud_zoom_radius_scales{1.5625, 1.25, 1.0, 0.8, 0.64};
-inline constexpr int hud_default_zoom = 2;
+inline constexpr std::array hud_zoom_radius_scales{1.953125, 1.5625, 1.25, 1.0, 0.8, 0.64, 0.512};
+inline constexpr int hud_default_zoom = 3;
 inline constexpr int hud_tile_cache_radius = 3;
 
 struct TileKey {

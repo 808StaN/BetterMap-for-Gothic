@@ -49,8 +49,8 @@ int main() {
         "live HUD heading rotates in place without moving the viewport");
     check(hud_tile_at(-0.1, -3200) == TileKey{-1, -1} && hud_tile_at(0, 3200) == TileKey{0, 1},
         "HUD tile grid floors negative coordinates and assigns exact boundaries");
-    for (double position : {-3200.1, -3200.0, -0.1, 0.0, 3199.9}) {
-        const Vec3 origin{float(position), 0, float(-position)};
+    for (float position : {-3200.1f, -3200.0f, -1600.0f, -0.1f, 0.0f, 1600.0f, 3199.9f}) {
+        const Vec3 origin{position, 0, -position};
         const auto center = hud_tile_at(origin.x, origin.z);
         constexpr auto default_radius = union_hud_radius_world * hud_zoom_radius_scales[hud_default_zoom];
         constexpr auto widest_radius = union_hud_radius_world * hud_zoom_radius_scales.front();
