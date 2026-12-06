@@ -164,8 +164,11 @@ int main() {
     check(hud_bezel_argb4444(256, 256, 512) == 0 && hud_bezel_argb4444(0, 0, 512) == 0 &&
         (hud_bezel_argb4444(256, 18, 512) >> 12) == 15,
         "512px bezel keeps the same normalized layout");
-    check(hud_bezel_argb4444(259, 28, 512) == 0x8cb7,
-        "a partially covered compass tick has smooth alpha without darkening its brass color");
+    check(hud_bezel_argb4444(259, 28, 512) == 0x8cb7 &&
+        hud_bezel_argb4444(483, 259, 512) == 0x8cb7 &&
+        hud_bezel_argb4444(252, 483, 512) == 0x8cb7 &&
+        hud_bezel_argb4444(28, 252, 512) == 0x8cb7,
+        "all four compass ticks have the same brass color and smooth edges under rotation");
     const HudDial default_dial{};
     for (const HudDial dial : {HudDial{0.5}, HudDial{2.0}}) {
         const double half = bezel_size / 2.0 * dial.canvas_scale();

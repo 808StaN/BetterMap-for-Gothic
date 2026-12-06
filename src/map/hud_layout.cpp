@@ -26,10 +26,9 @@ std::uint32_t arrow_at(Point p) {
 }
 
 std::uint32_t bezel_at(double dx, double dy, double r, double edge) {
-    // Four engraved ticks, with the longer brass notch marking +Z.
-    if (std::abs(dx) < 1.7 && dy < -(edge - 7) && dy > -(edge + 5)) return argb(0xd0b57d, 1);
-    if (((std::abs(dx) < 1.4 && dy > edge - 4) || (std::abs(dy) < 1.4 && std::abs(dx) > edge - 4)) &&
-        r < edge + 3) return argb(0xb39a69, 0.93);
+    // Use the same brass tick along each of the four compass axes.
+    const auto [across, along] = std::minmax({std::abs(dx), std::abs(dy)});
+    if (across < 1.7 && along > edge - 7 && along < edge + 5) return argb(0xd0b57d, 1);
     if (r < edge - 3.2) return 0;
     if (r < edge - 0.6) return argb(0x28251c, (r - edge + 3.2) / 2.2);
     if (r < edge + 1.6) return argb(dy < 0 ? 0xb69b67 : 0x8c744f, 0.95);
