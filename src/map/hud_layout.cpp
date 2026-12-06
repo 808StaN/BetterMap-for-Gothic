@@ -12,17 +12,18 @@ std::uint32_t argb(std::uint32_t rgb, double opacity) {
     return (alpha << 24) | rgb;
 }
 
-double edge_distance(Point a, Point b, Point p) {
-    return ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) /
-        std::hypot(b.x - a.x, b.y - a.y);
-}
+constexpr std::uint32_t arrow_outline = 0x272017;
 
-std::uint32_t arrow_at(Point p) {
-    const Point tip{16, 2}, right{26, 27}, notch{16, 22}, left{6, 27};
-    const double sides = std::min(edge_distance(tip, right, p), edge_distance(left, tip, p));
-    const double tail = p.x < 16 ? edge_distance(notch, left, p) : edge_distance(right, notch, p);
-    const double depth = std::min(sides, tail);
-    return argb(depth < 1.65 ? 0x272017 : p.x < 16 ? 0xf6d598 : 0xc49b59, depth + 1.0);
+std::uint32_t arrow_at(Point p, double feather = 1.0) {
+    constexpr Point tip{16, 2}, right{26, 27}, notch{16, 22};
+    constexpr double width = right.x - tip.x, side_height = right.y - tip.y, tail_height = right.y - notch.y;
+    static const double side_normalize = 1 / std::hypot(width, side_height);
+    static const double tail_normalize = 1 / std::hypot(width, tail_height);
+    const double across = std::abs(p.x - tip.x);
+    const double side = (width * (p.y - tip.y) - side_height * across) * side_normalize;
+    const double tail = (width * (notch.y - p.y) + tail_height * across) * tail_normalize;
+    const double depth = std::min(side, tail);
+    return argb(depth < 1.65 ? arrow_outline : p.x < 16 ? 0xf6d598 : 0xc49b59, (depth + 0.5) / feather + 0.5);
 }
 
 std::uint32_t bezel_at(double dx, double dy, double r, double edge) {
@@ -196,6 +197,30 @@ std::uint16_t hud_argb4444(std::uint32_t pixel, int x, int y) {
 
 std::uint32_t arrow_pixel(int x, int y) {
     return arrow_at({x + 0.5, y + 0.5});
+}
+
+std::uint32_t arrow_texture_pixel(int x, int y, int size, double screen_size) {
+    const double texel = double(arrow_size) / size;
+    // At small HUD sizes, cover one screen pixel rather than letting bilinear
+    // filtering pick a tiny patch of the much larger texture.
+    const double footprint = std::max(texel, arrow_size / std::max(1.0, screen_size));
+    constexpr double offsets[]{-0.375, -0.125, 0.125, 0.375};
+    unsigned alpha{}, r{}, g{}, b{};
+    for (double sy : offsets) {
+        for (double sx : offsets) {
+            const auto pixel = arrow_at({(x + 0.5) * texel + sx * footprint,
+                (y + 0.5) * texel + sy * footprint}, footprint / 4);
+            const auto opacity = pixel >> 24;
+            alpha += opacity;
+            r += ((pixel >> 16) & 255) * opacity;
+            g += ((pixel >> 8) & 255) * opacity;
+            b += (pixel & 255) * opacity;
+        }
+    }
+    // Keep the outline color just outside the silhouette for bilinear sampling.
+    if (!alpha) return arrow_outline;
+    const auto channel = [alpha](unsigned weighted) { return (weighted + alpha / 2) / alpha; };
+    return (((alpha + 8) / 16) << 24) | (channel(r) << 16) | (channel(g) << 8) | channel(b);
 }
 
 } // namespace minimap

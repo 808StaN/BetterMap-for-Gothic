@@ -145,6 +145,10 @@ struct HudDimensions {
     }
 };
 
+double arrow_screen_size(double panel_height, minimap::HudDial dial) {
+    return panel_height * (0.85 * 0.5 / 4) / dial.terrain_window_scale();
+}
+
 HudDimensions attached_dimensions{};
 
 HudDimensions hud_dimensions() {
@@ -336,7 +340,7 @@ public:
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
         if (bezel_texture) draw_hud_quad(renderer, bezel_texture, center, half, rotation);
         if (follow_heading || has_heading) {
-            const double arrow_half = half * (0.85 * 0.5 / 4) / attached_dimensions.dial().terrain_window_scale();
+            const double arrow_half = arrow_screen_size(psizey, attached_dimensions.dial()) * 0.5;
             if (solid_arrow) renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
             const auto arrow_rotation = follow_heading ? HudRotation{} : HudRotation{-heading.y, -heading.x};
             draw_player_arrow(renderer, center, arrow_half, arrow_rotation);
@@ -702,15 +706,22 @@ zCTexture* upload_bezel(int size, minimap::HudDial geometry) {
     });
 }
 
-zCTexture* upload_arrow(zTRnd_TextureFormat pixel_format) {
-    return upload_surface(pixel_format, minimap::arrow_size, nullptr, [&](unsigned char* buffer, int pitch, int) {
-        for (int y = 0; y < minimap::arrow_size; ++y) {
-            for (int x = 0; x < minimap::arrow_size; ++x) {
+zCTexture* upload_arrow(zTRnd_TextureFormat pixel_format, int size, double screen_size) {
+    return upload_surface(pixel_format, size, nullptr, [&](unsigned char* buffer, int pitch, int) {
+        for (int y = 0; y < size; ++y) {
+            for (int x = 0; x < size; ++x) {
+                if (pixel_format == zRND_TEX_FORMAT_RGB_565) {
+                    reinterpret_cast<std::uint16_t*>(buffer + y * pitch)[x] = 0xf6b3;
+                    continue;
+                }
+                const auto pixel = minimap::arrow_texture_pixel(x, y, size, screen_size);
                 if (pixel_format == zRND_TEX_FORMAT_ARGB_8888) {
-                    reinterpret_cast<std::uint32_t*>(buffer + y * pitch)[x] = minimap::arrow_pixel(x, y);
+                    reinterpret_cast<std::uint32_t*>(buffer + y * pitch)[x] = pixel;
                 } else {
-                    reinterpret_cast<std::uint16_t*>(buffer + y * pitch)[x] = pixel_format == zRND_TEX_FORMAT_RGB_565 ?
-                        0xf6b3 : minimap::hud_argb4444(minimap::arrow_pixel(x, y), x, y);
+                    // Round without dithering, retaining edge color at zero alpha.
+                    const auto channel = [pixel](int shift) { return (((pixel >> shift) & 255) + 8) / 17; };
+                    reinterpret_cast<std::uint16_t*>(buffer + y * pitch)[x] = static_cast<std::uint16_t>(
+                        (channel(24) << 12) | (channel(16) << 8) | (channel(8) << 4) | channel(0));
                 }
             }
         }
@@ -759,9 +770,14 @@ bool attach_panel(HudDimensions dimensions, HudFormat mode, zCTexture* texture, 
     front_texture = texture;
     if (rim_texture) rim_texture->AddRef();
     bezel_texture = rim_texture;
-    arrow_texture = upload_arrow(mode == HudFormat::full_color ? zRND_TEX_FORMAT_ARGB_8888 : zRND_TEX_FORMAT_ARGB_4444);
+    const auto arrow_format = mode == HudFormat::full_color ? zRND_TEX_FORMAT_ARGB_8888 : zRND_TEX_FORMAT_ARGB_4444;
+    const auto arrow_size = arrow_screen_size(screen->nay(dimensions.height), dimensions.dial());
+    arrow_texture = upload_arrow(arrow_format, minimap::arrow_texture_size, arrow_size);
+    if (!arrow_texture && arrow_format == zRND_TEX_FORMAT_ARGB_8888)
+        arrow_texture = upload_arrow(zRND_TEX_FORMAT_ARGB_4444, minimap::arrow_texture_size, arrow_size);
+    if (!arrow_texture) arrow_texture = upload_arrow(zRND_TEX_FORMAT_ARGB_4444, minimap::arrow_size, arrow_size);
     solid_arrow = !arrow_texture;
-    if (solid_arrow) arrow_texture = upload_arrow(zRND_TEX_FORMAT_RGB_565);
+    if (solid_arrow) arrow_texture = upload_arrow(zRND_TEX_FORMAT_RGB_565, minimap::arrow_size, arrow_size);
     if (!arrow_texture) log_line("union-hud: could not create arrow texture");
     texture_renderer = zrenderer;
     reuse_texture = true;

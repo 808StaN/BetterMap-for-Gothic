@@ -418,5 +418,13 @@ int main() {
     check(bezel_pixel(0, 0) >> 24 == 0 && bezel_pixel(128, 128) >> 24 == 0 && bezel_pixel(128, 9) >> 24 > 200,
         "bezel retains transparent corners and center");
     check(arrow_pixel(0, 0) >> 24 == 0 && arrow_pixel(16, 16) >> 24 == 255, "arrow mask has a solid interior");
+    const auto live_arrow = [](int x, int y, double screen_size) {
+        return arrow_texture_pixel(x, y, arrow_texture_size, screen_size);
+    };
+    check(live_arrow(0, 0, 48) >> 24 == 0 && live_arrow(55, 64, 48) == 0xfff6d598 &&
+        live_arrow(72, 64, 48) == 0xffc49b59, "high-resolution arrow preserves the two gold faces and transparent padding");
+    const auto small_edge = live_arrow(87, 64, 24);
+    check((small_edge >> 24) > 0 && (small_edge >> 24) < (live_arrow(87, 64, 96) >> 24) &&
+        (small_edge & 0x00ffffff) == 0x272017, "small HUD sizes filter the dark arrow edge over the screen pixel");
     return failures ? 1 : 0;
 }
