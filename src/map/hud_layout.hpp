@@ -11,6 +11,9 @@ inline constexpr int bezel_size = 256;
 inline constexpr int arrow_size = 32;
 inline constexpr int arrow_texture_size = 128;
 inline constexpr double arrow_tip_uv = 2.0 / arrow_size;
+inline constexpr int destination_pin_texture_size = 64;
+inline constexpr double destination_pin_canvas = 28.0;
+inline constexpr double destination_pin_tip_inset = 1.0; // From the bottom of the canvas.
 inline constexpr Point hud_north{0, -1};
 
 struct HudRotation {
@@ -56,5 +59,6 @@ std::uint16_t hud_bezel_argb4444(int x, int y, int size, HudDial dial = {});
 std::uint16_t hud_argb4444(std::uint32_t argb, int x, int y);
 std::uint32_t arrow_pixel(int x, int y);
 std::uint32_t arrow_texture_pixel(int x, int y, int size, double screen_size, bool white = false);
+std::uint32_t destination_pin_texture_pixel(int x, int y);
 
 } // namespace minimap

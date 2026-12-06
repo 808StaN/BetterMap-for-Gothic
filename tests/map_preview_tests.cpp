@@ -532,6 +532,20 @@ int main() {
     check(corner[6 * stroke_side + 12] == 0xfff9cb70 &&
             corner == render_stroke({{4, 17}, {12, 6}, {18, 19}, {12, 6}, {4, 17}}),
         "rounded route joins keep the gold core and overlapping segments do not increase opacity");
+    const auto straight = render_stroke({{0, 12}, {24, 12}});
+    check(straight[10 * stroke_side + 12] == 0xfff9cb70 &&
+            straight[9 * stroke_side + 12] == 0xff281f17 &&
+            straight[8 * stroke_side + 12] >> 24 == 128,
+        "the wider core adds a screen pixel row while retaining the dark antialiased border");
+
+    constexpr int pin_center = destination_pin_texture_size / 2;
+    const auto stone = destination_pin_texture_pixel(pin_center, 20);
+    check((stone >> 24) == 255 && ((stone >> 16) & 255) > 2 * ((stone >> 8) & 255),
+        "the destination pin has an opaque red stone");
+    const auto tip = destination_pin_texture_pixel(pin_center, destination_pin_texture_size - 4) >> 24;
+    check(tip > 0 && tip < 255 &&
+            destination_pin_texture_pixel(pin_center, destination_pin_texture_size - 1) >> 24 == 0,
+        "the destination pin tapers to a point with transparent padding beneath it");
 
     const auto bend = round_route({{0, 0}, {1000, 0}, {1000, 1000}});
     const auto middle = bend[bend.size() / 2];

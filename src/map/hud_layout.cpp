@@ -30,6 +30,51 @@ std::uint32_t arrow_at(Point p, double feather = 1.0, bool white = false) {
     return argb(color, (depth + 0.5) / feather + 0.5);
 }
 
+constexpr std::uint32_t pin_outline = 0x2d2119;
+
+std::uint32_t destination_pin_at(Point p) {
+    const double across = std::abs(p.x);
+    // Broad shield shoulders, a shallow crest, and a taper into the metal point.
+    const double head_depth = std::min({9.0 - across, (p.y + 26.0 - 0.30 * across) / 1.04,
+        (-7.5 - p.y - 0.95 * across) / 1.38});
+    if (head_depth >= 0) {
+        const bool lit = p.x < 0;
+        const double stone = across / 4.7 + std::abs(p.y + 18.0) / 5.2;
+        if (head_depth < 0.85) return 0xff000000 | pin_outline;
+        if (head_depth < 2.0) return lit ? 0xffd5af6c : 0xff906339;
+        if (stone < 1.0) {
+            if (stone > 0.78) return 0xff523024;
+            if (p.y < -18.0) return lit ? 0xffb25845 : 0xff863b31;
+            return lit ? 0xff913c30 : 0xff622a25;
+        }
+        return lit ? 0xffab7e48 : 0xff76502e;
+    }
+
+    if (p.y < -16.0 || p.y > 0 || across > -0.24 * p.y) return pin_outline;
+    if (-0.24 * p.y - across < 0.70) return 0xff000000 | pin_outline;
+    return p.x < 0 ? 0xffbdad88 : 0xff79684f;
+}
+
+template<class Sample>
+std::uint32_t sample_marker(const Sample& sample, std::uint32_t transparent_color) {
+    constexpr double offsets[]{-0.375, -0.125, 0.125, 0.375};
+    unsigned alpha{}, r{}, g{}, b{};
+    for (double sy : offsets) {
+        for (double sx : offsets) {
+            const auto pixel = sample(sx, sy);
+            const auto opacity = pixel >> 24;
+            alpha += opacity;
+            r += ((pixel >> 16) & 255) * opacity;
+            g += ((pixel >> 8) & 255) * opacity;
+            b += (pixel & 255) * opacity;
+        }
+    }
+    // Keep the outline color just outside the silhouette for bilinear sampling.
+    if (!alpha) return transparent_color;
+    const auto channel = [alpha](unsigned weighted) { return (weighted + alpha / 2) / alpha; };
+    return (((alpha + 8) / 16) << 24) | (channel(r) << 16) | (channel(g) << 8) | channel(b);
+}
+
 std::uint32_t bezel_at(double dx, double dy, double r, double edge) {
     // Use the same brass tick along each of the four compass axes.
     const auto [across, along] = std::minmax({std::abs(dx), std::abs(dy)});
@@ -208,23 +253,19 @@ std::uint32_t arrow_texture_pixel(int x, int y, int size, double screen_size, bo
     // At small HUD sizes, cover one screen pixel rather than letting bilinear
     // filtering pick a tiny patch of the much larger texture.
     const double footprint = std::max(texel, arrow_size / std::max(1.0, screen_size));
-    constexpr double offsets[]{-0.375, -0.125, 0.125, 0.375};
-    unsigned alpha{}, r{}, g{}, b{};
-    for (double sy : offsets) {
-        for (double sx : offsets) {
-            const auto pixel = arrow_at({(x + 0.5) * texel + sx * footprint,
-                (y + 0.5) * texel + sy * footprint}, footprint / 4, white);
-            const auto opacity = pixel >> 24;
-            alpha += opacity;
-            r += ((pixel >> 16) & 255) * opacity;
-            g += ((pixel >> 8) & 255) * opacity;
-            b += (pixel & 255) * opacity;
-        }
-    }
-    // Keep the outline color just outside the silhouette for bilinear sampling.
-    if (!alpha) return white ? cursor_outline : arrow_outline;
-    const auto channel = [alpha](unsigned weighted) { return (weighted + alpha / 2) / alpha; };
-    return (((alpha + 8) / 16) << 24) | (channel(r) << 16) | (channel(g) << 8) | channel(b);
+    return sample_marker([&](double sx, double sy) {
+        return arrow_at({(x + 0.5) * texel + sx * footprint,
+            (y + 0.5) * texel + sy * footprint}, footprint / 4, white);
+    }, white ? cursor_outline : arrow_outline);
+}
+
+std::uint32_t destination_pin_texture_pixel(int x, int y) {
+    constexpr double texel = destination_pin_canvas / destination_pin_texture_size;
+    const Point center{(x + 0.5) * texel - destination_pin_canvas / 2,
+        (y + 0.5) * texel - destination_pin_canvas + destination_pin_tip_inset};
+    return sample_marker([&](double sx, double sy) {
+        return destination_pin_at({center.x + sx, center.y + sy});
+    }, pin_outline);
 }
 
 } // namespace minimap

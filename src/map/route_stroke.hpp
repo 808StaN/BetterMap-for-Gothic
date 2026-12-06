@@ -11,8 +11,9 @@ struct RouteCoverage {
     std::uint16_t outline{}, core{};
 };
 
-inline constexpr double route_outline_radius = 3.0;
-inline constexpr double route_core_radius = 1.6;
+inline constexpr double route_core_radius = 2.0;
+inline constexpr double route_border_width = 1.4;
+inline constexpr double route_outline_radius = route_core_radius + route_border_width;
 
 // Work in world space so the same bend follows the same terrain at every zoom.
 inline std::vector<Point> round_route(std::vector<Point> points) {

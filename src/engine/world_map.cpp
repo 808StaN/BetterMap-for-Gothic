@@ -55,6 +55,7 @@ zCRenderer* texture_renderer{};
 zCTexture* white{};
 zCTexture* hero_arrow{};
 zCTexture* mouse_arrow{};
+zCTexture* destination_pin{};
 constexpr int route_tile_side = 128;
 std::map<TileKey, zCTexture*> route_textures;
 std::optional<std::array<double, 7>> route_projection;
@@ -367,13 +368,27 @@ void draw_route() {
     }
     // Keep a visible route if the renderer cannot allocate the alpha textures.
     const auto& port = camera.viewport;
-    const MapRect clip{port.left - 3, port.top - 3, port.right + 3, port.bottom + 3};
-    for (const auto& [width, color] : {std::pair{6.0, shadow}, std::pair{3.2, gold}}) {
+    constexpr auto radius = minimap::route_outline_radius;
+    const MapRect clip{port.left - radius, port.top - radius, port.right + radius, port.bottom + radius};
+    for (const auto& [width, color] : {std::pair{2 * radius, shadow}, std::pair{2 * minimap::route_core_radius, gold}}) {
         for (std::size_t i = 1; i < route_line.size(); ++i) {
             auto from = camera.project(route_line[i - 1]), to = camera.project(route_line[i]);
             if (minimap::clip_map_segment(clip, from, to)) stroke(from, to, width, color);
         }
     }
+}
+
+void draw_destination_pin(Point tip) {
+    if (destination_pin) {
+        constexpr auto canvas = minimap::destination_pin_canvas;
+        const double bottom = tip.y + minimap::destination_pin_tip_inset;
+        quad(destination_pin, {tip.x - canvas / 2, bottom - canvas, tip.x + canvas / 2, bottom},
+            {0, 0, 1, 1}, untinted);
+        return;
+    }
+    draw_triangle({tip.x - 4, tip.y - 16}, {tip.x + 4, tip.y - 16}, tip, shadow);
+    diamond({tip.x, tip.y - 17}, 8, brass);
+    diamond({tip.x, tip.y - 17}, 4, {134, 59, 49});
 }
 
 void draw_arrow(zCTexture* texture, Point center, Point heading, Rgb fallback) {
@@ -490,11 +505,7 @@ public:
         }
         if (destination) {
             const auto point = camera.project(*destination);
-            if (port.contains(point)) {
-                diamond(point, 11, shadow);
-                diamond(point, 9, gold);
-                diamond(point, 2, shadow);
-            }
+            if (port.contains(point)) draw_destination_pin(point);
         }
         const auto hero = camera.project({hero_position.x, -hero_position.z});
         if (camera.viewport.contains(hero)) {
@@ -597,6 +608,7 @@ void release_textures() {
     release_texture(white);
     release_texture(hero_arrow);
     release_texture(mouse_arrow);
+    release_texture(destination_pin);
     release_route_textures();
     route_retry_upload = 0;
     for (auto& [key, tile] : tiles) {
@@ -618,6 +630,13 @@ void upload_map_art() {
     };
     hero_arrow = upload_arrow(false);
     mouse_arrow = upload_arrow(true);
+
+    constexpr int pin_side = minimap::destination_pin_texture_size;
+    std::array<std::uint32_t, pin_side * pin_side> pin;
+    for (int y = 0; y < pin_side; ++y)
+        for (int x = 0; x < pin_side; ++x)
+            pin[y * pin_side + x] = minimap::destination_pin_texture_pixel(x, y);
+    destination_pin = upload_world_map_argb(pin, pin_side);
 }
 
 bool prepare_textures() {
