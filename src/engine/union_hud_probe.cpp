@@ -24,7 +24,12 @@ bool upload_failed{};
 enum class HudFormat { full_color, layered, dithered, square, bezel };
 HudFormat format{};
 ULONGLONG next_upload{};
+enum class InventoryBehavior { move_left = 0, keep_position = 1, hide = 2 };
 bool hud_enabled = true;
+bool preferred_on_left{};
+InventoryBehavior inventory_behavior = InventoryBehavior::move_left;
+bool show_during_dialogue{};
+bool hud_visible = true;
 bool hud_on_left{};
 
 constexpr int screen_extent = 8192;
@@ -38,10 +43,10 @@ int hud_x(int width) {
 }
 
 void set_panel_visibility() {
-    view->SetAlphaBlendFunc(hud_enabled && format == HudFormat::square ?
+    view->SetAlphaBlendFunc(hud_visible && format == HudFormat::square ?
         zRND_ALPHA_FUNC_NONE : zRND_ALPHA_FUNC_BLEND);
-    view->SetTransparency(hud_enabled ? 255 : 0);
-    if (bezel) bezel->SetTransparency(hud_enabled ? 255 : 0);
+    view->SetTransparency(hud_visible ? 255 : 0);
+    if (bezel) bezel->SetTransparency(hud_visible ? 255 : 0);
 }
 
 template<int Size>
@@ -152,16 +157,15 @@ void trim_union_hud_tiles(minimap::TileKey center) noexcept {
     }) != 0;
 }
 
-bool union_hud_enabled() noexcept { return hud_enabled; }
-
-void read_union_hud_options(bool menu_preview) {
-    if (!zoptions) return;
-    const zSTRING section("GothicMinimap");
-    // The menu edits the temporary values; gameplay uses the committed ones.
-    const int previous_read_mode = std::exchange(zoptions->m_bReadTemp, menu_preview ? 1 : 0);
-    const bool enabled = zoptions->ReadInt(section, "ShowMinimap", 1) != 0;
-    const bool on_left = zoptions->ReadInt(section, "Position", 0) == 1;
-    zoptions->m_bReadTemp = previous_read_mode;
+bool refresh_union_hud_presentation() noexcept {
+    const bool in_game = ogame && player;
+    const bool in_inventory = in_game && player->inventory2.IsOpen();
+    const bool hide_for_dialogue = in_game && !show_during_dialogue &&
+        !oCInformationManager::GetInformationManager().HasFinished();
+    const bool visible = hud_enabled && !hide_for_dialogue &&
+        !(in_inventory && inventory_behavior == InventoryBehavior::hide);
+    const bool on_left = preferred_on_left ||
+        (in_inventory && inventory_behavior == InventoryBehavior::move_left);
 
     if (hud_on_left != on_left) {
         hud_on_left = on_left;
@@ -171,14 +175,35 @@ void read_union_hud_options(bool menu_preview) {
             view->SetPos(hud_x(width), hud_margin);
         }
     }
-    if (hud_enabled != enabled) {
-        hud_enabled = enabled;
+    if (hud_visible != visible) {
+        hud_visible = visible;
         if (view && parent == screen) set_panel_visibility();
-        if (enabled) {
+        if (visible) {
             tiles_changed = true;
             next_upload = 0;
         }
     }
+    return visible;
+}
+
+void read_union_hud_options(bool menu_preview) {
+    if (!zoptions) return;
+    const zSTRING section("GothicMinimap");
+    // The menu edits the temporary values; gameplay uses the committed ones.
+    const int previous_read_mode = std::exchange(zoptions->m_bReadTemp, menu_preview ? 1 : 0);
+    hud_enabled = zoptions->ReadInt(section, "ShowMinimap", 1) != 0;
+    preferred_on_left = zoptions->ReadInt(section, "Position", 0) == 1;
+    const int inventory = zoptions->ReadInt(section, "InventoryBehavior", 0);
+    show_during_dialogue = zoptions->ReadInt(section, "DialogueBehavior", 0) == 1;
+    zoptions->m_bReadTemp = previous_read_mode;
+
+    switch (inventory) {
+    case 1: inventory_behavior = InventoryBehavior::keep_position; break;
+    case 2: inventory_behavior = InventoryBehavior::hide; break;
+    default: inventory_behavior = InventoryBehavior::move_left; break;
+    }
+
+    if (menu_preview && view && parent == screen) refresh_union_hud_presentation();
 }
 
 void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction) noexcept {

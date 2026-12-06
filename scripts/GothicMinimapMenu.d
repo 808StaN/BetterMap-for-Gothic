@@ -79,3 +79,29 @@ instance MenuItem_Settings_PositionChoice(MinimapOptionChoice)
     posy = 2550;
     onchgsetoption = "Position";
 };
+
+instance MenuItem_Settings_Inventory(MinimapOptionLabel)
+{
+    text[0] = "During inventory";
+    posy = 3220;
+};
+
+instance MenuItem_Settings_InventoryChoice(MinimapOptionChoice)
+{
+    text[0] = "Move to left|Keep position|Hide";
+    posy = 3100;
+    onchgsetoption = "InventoryBehavior";
+};
+
+instance MenuItem_Settings_Dialogue(MinimapOptionLabel)
+{
+    text[0] = "During dialogue";
+    posy = 3770;
+};
+
+instance MenuItem_Settings_DialogueChoice(MinimapOptionChoice)
+{
+    text[0] = "Hide|Show";
+    posy = 3650;
+    onchgsetoption = "DialogueBehavior";
+};
