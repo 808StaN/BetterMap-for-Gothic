@@ -432,6 +432,17 @@ int main() {
         (white_arrow(87, 64) & 0x00ffffff) == 0x252525u, "white cursor preserves the minimap arrow's coverage and dark outline");
 
     WorldMapCamera atlas{{25, 45, 1225, 645}, {-6000, -3000, 6000, 3000}};
+    auto starting_view = atlas;
+    constexpr Point hero{1300, -420};
+    starting_view.start_at(hero, 2);
+    check(starting_view.zoom > 1 &&
+        std::abs(starting_view.zoom * starting_view.zoom - starting_view.maximum_zoom(2)) < 1e-8 &&
+        starting_view.center.x == hero.x && starting_view.center.y == hero.y,
+        "first world map view is halfway through the wheel zoom range and centered on the hero");
+    starting_view.start_at({5990, 2950}, 2);
+    const auto starting_bounds = starting_view.visible_world();
+    check(starting_bounds.right == atlas.bounds.right && starting_bounds.bottom == atlas.bounds.bottom,
+        "first world map view near a world edge stays inside the map");
     atlas.constrain();
     const Point cursor{775, 420};
     const auto pin = atlas.unproject(cursor);
@@ -452,6 +463,8 @@ int main() {
     check(atlas_key == TileKey{-1, -2} && atlas_tile.x == hud_tile.x && atlas_tile.z == hud_tile.z &&
         atlas_tile.radius == hud_tile.radius, "level zero aligns with HUD tiles across the origin");
     const auto fit_level = world_map_detail_level(0.01, 1600, 6, 2);
+    check(world_map_detail_level(0.073, 1200, 4, -4) == 0,
+        "smaller world map viewports pick sharper tiles before visible upscaling");
     const auto zoomed_level = world_map_detail_level(1.0, 1600, 6, -3);
     const auto zoomed_key = world_map_tile_at(-1, -401, zoomed_level);
     const auto zoomed_tile = world_map_tile_region(zoomed_key, zoomed_level);

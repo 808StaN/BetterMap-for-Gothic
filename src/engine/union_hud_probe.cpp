@@ -1094,6 +1094,7 @@ void read_union_hud_options(bool menu_preview) {
     follow_heading = zoptions->ReadInt(section, "Orientation", 0) != 1;
     if (!menu_preview) {
         set_map_animations(zoptions->ReadInt(section, "MapAnimations", 1) != 0);
+        set_world_map_animations(animations_enabled);
         const auto [out_key, in_key, world_key] = read_map_keys();
         zoom_out_key = out_key;
         zoom_in_key = in_key;

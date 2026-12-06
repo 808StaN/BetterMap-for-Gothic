@@ -46,7 +46,7 @@ inline double world_map_max_zoom(double fit_scale, int overview_level) {
 inline int world_map_detail_level(double pixels_per_unit, double viewport_span, int overview_level, int finest_level) {
     // Keep texels near screen size while limiting the number of visible tiles
     // at high display resolutions. Negative levels split the usual HUD tiles.
-    const double pixels_per_tile = (std::max)(360.0, viewport_span / 4);
+    const double pixels_per_tile = (std::max)(320.0, viewport_span / 4);
     const auto exact = std::log2(pixels_per_tile / (pixels_per_unit * hud_tile_side));
     return std::clamp(int(std::round(exact)), finest_level, overview_level);
 }
@@ -121,6 +121,17 @@ struct WorldMapCamera {
 
     double scale() const {
         return (std::min)(viewport.width() / bounds.width(), viewport.height() / bounds.height()) * zoom;
+    }
+
+    double maximum_zoom(int overview_level) const {
+        return world_map_max_zoom(scale() / zoom, overview_level);
+    }
+
+    void start_at(Point hero, int overview_level) {
+        // The wheel changes scale multiplicatively, so use the geometric midpoint.
+        zoom = std::sqrt(maximum_zoom(overview_level));
+        center = hero;
+        constrain();
     }
 
     Point project(Point world) const {

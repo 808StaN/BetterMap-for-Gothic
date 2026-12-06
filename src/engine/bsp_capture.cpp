@@ -898,7 +898,7 @@ struct AtlasBake {
     std::optional<AtlasCapture> leaf;
     std::optional<Id> local;
     std::optional<AtlasCapture> local_capture;
-    unsigned prewarm_remaining = 3;
+    unsigned prewarm_remaining = 24;
     std::size_t next{};
     std::uint64_t identity, revision;
     State state = State::checking;
@@ -1036,28 +1036,24 @@ struct AtlasBake {
         disk_busy = true;
     }
 
-    bool read_visible() {
-        auto request = world_map_tile_request();
-        if (!request) return false;
-        std::ranges::stable_sort(request->keys, {}, [&](minimap::TileKey key) {
-            return std::abs(key.x - request->nearest.x) + std::abs(key.z - request->nearest.z);
+    void read_visible(WorldMapTileRequest request) {
+        std::ranges::stable_sort(request.keys, {}, [&](minimap::TileKey key) {
+            return std::abs(key.x - request.nearest.x) + std::abs(key.z - request.nearest.z);
         });
         std::vector<std::size_t> wanted;
-        for (const auto& key : request->keys) {
-            const auto entry = slots.find({request->level, key});
+        for (const auto& key : request.keys) {
+            const auto entry = slots.find({request.level, key});
             if (entry != slots.end()) wanted.push_back(entry->second);
             if (wanted.size() == 8) break;
         }
-        if (wanted.empty()) return false;
+        if (wanted.empty()) return;
         read_atlas_tiles(std::move(wanted));
         disk_busy = true;
-        return true;
     }
 
-    void step_local(const zCBspTree& tree, Vec3 origin, Clock::time_point deadline) {
+    void step_local(const zCBspTree& tree, const std::optional<WorldMapTileRequest>& request, Clock::time_point deadline) {
         const bool prewarm = !world_map_is_open();
         if (prewarm && !prewarm_remaining && !local) return;
-        const auto request = world_map_local_request(origin);
         const bool still_needed = request && local && request->level == local->level &&
             std::ranges::binary_search(request->keys, local->key);
         if (!still_needed) {
@@ -1101,7 +1097,11 @@ struct AtlasBake {
         }
         if (disk_busy) return;
         if (state == State::building && Clock::now() < deadline) bake(tree, deadline);
-        else if (state == State::ready && !read_visible()) step_local(tree, origin, deadline);
+        if (state == State::ready) {
+            auto request = world_map_tile_request(origin);
+            if (request && request->level >= plan.finest_level()) read_visible(std::move(*request));
+            else step_local(tree, request, deadline);
+        }
     }
 };
 

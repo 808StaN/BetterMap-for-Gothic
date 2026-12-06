@@ -23,10 +23,10 @@ bool update_world_map(oCWorld& world, minimap::Vec3 position, minimap::Vec3 head
 bool prepare_world_map(oCWorld& world);
 bool world_map_is_open() noexcept;
 void set_world_map_key(int key) noexcept;
+void set_world_map_animations(bool enabled) noexcept;
 void close_world_map() noexcept;
 void reset_world_map() noexcept;
-std::optional<WorldMapTileRequest> world_map_tile_request();
-std::optional<WorldMapTileRequest> world_map_local_request(minimap::Vec3 hero_position);
+std::optional<WorldMapTileRequest> world_map_tile_request(minimap::Vec3 hero_position);
 void set_world_map_tile(int level, HudTile tile);
 void skip_world_map_detail(minimap::WorldMapTileId id);
 
