@@ -85,6 +85,21 @@ int main() {
         overlay[90 * Preview::size + 96].color == painted_floor &&
         overlay[180 * Preview::size + 52].alpha == 0,
         "the interior overlay preserves the original terrain wherever no floor is drawn");
+    Preview decorations({0, 0, 100});
+    const MapVertex da{{-80, 10, 80}, {}}, db{{80, 10, 80}, {}}, dc{{-80, 10, -80}, {}};
+    decorations.add_surface(da, db, dc, red, &floor_texture, false);
+    const auto model_coverage = decorations.coverage();
+    const MapVertex oa{{-80, 0, 80}, {}}, ob{{80, 30, 80}, {}}, oc{{-80, 0, -80}, {}};
+    const auto transparent_occluder = Texture::decode(TextureFormat::rgba8, 1, 1, 4,
+        std::array<std::uint8_t, 4>{0, 0, 0, 0});
+    decorations.add_surface(oa, ob, oc, {}, &transparent_occluder, true, true);
+    check(decorations.coverage() == model_coverage, "transparent terrain does not hide scenery");
+    decorations.add_surface(oa, ob, oc, {}, nullptr, false, true);
+    const auto visible_models = decorations.overlay_pixels();
+    check(visible_models[50 * Preview::size + 50].alpha == 255 &&
+        visible_models[50 * Preview::size + 170].alpha == 0 &&
+        decorations.coverage() < model_coverage && decorations.textured_coverage() == decorations.coverage(),
+        "only the part of a textured model below opaque terrain is removed from the overlay");
     const auto half_fade = hud_fade_weight(250, 500);
     const auto fading_floor = hud_mix_overlay({}, {red, 255}, half_fade);
     check(hud_fade_weight(0, 500) == 0 && half_fade == 128 && hud_fade_weight(600, 500) == 255 &&

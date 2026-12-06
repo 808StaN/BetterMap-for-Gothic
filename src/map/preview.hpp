@@ -30,7 +30,7 @@ public:
     static constexpr float interior_above_floor = 53;
     void add(Vec3 a, Vec3 b, Vec3 c, Rgb color);
     void add_surface(MapVertex a, MapVertex b, MapVertex c, Rgb fallback,
-        const Texture* texture, bool cutout);
+        const Texture* texture, bool cutout, bool occlude = false);
     void mark_origin(Vec3 forward);
     std::vector<std::uint8_t> bmp() const;
     std::size_t coverage() const { return coverage_; }
@@ -43,7 +43,7 @@ public:
 
 private:
     void rasterize(MapVertex a, MapVertex b, MapVertex c, Rgb color,
-        const Texture* texture, bool cutout, double shade);
+        const Texture* texture, bool cutout, double shade, bool occlude = false);
     Region region_;
     std::vector<Rgb> pixels_;
     std::vector<double> height_;

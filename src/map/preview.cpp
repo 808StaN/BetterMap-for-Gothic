@@ -79,15 +79,15 @@ std::vector<Texel> Preview::overlay_pixels() const {
 }
 
 void Preview::add_surface(MapVertex a, MapVertex b, MapVertex c, Rgb fallback,
-    const Texture* texture, bool cutout) {
+    const Texture* texture, bool cutout, bool occlude) {
     if (!finite(a.position) || !finite(b.position) || !finite(c.position)) return;
     const auto finite_uv = [](Point p) { return std::isfinite(p.x) && std::isfinite(p.y); };
     if (texture && (texture->empty() || !finite_uv(a.uv) || !finite_uv(b.uv) || !finite_uv(c.uv))) texture = nullptr;
-    rasterize(a, b, c, fallback, texture, cutout, slope_shade(a.position, b.position, c.position));
+    rasterize(a, b, c, fallback, texture, cutout, occlude ? 1 : slope_shade(a.position, b.position, c.position), occlude);
 }
 
 void Preview::rasterize(MapVertex a, MapVertex b, MapVertex c, Rgb color,
-    const Texture* texture, bool cutout, double shade) {
+    const Texture* texture, bool cutout, double shade, bool occlude) {
     if (!finite(a.position) || !finite(b.position) || !finite(c.position)) return;
     const auto pa = region_.project(a.position, size);
     auto pb = region_.project(b.position, size);
@@ -124,7 +124,7 @@ void Preview::rasterize(MapVertex a, MapVertex b, MapVertex c, Rgb color,
                 if (offset > interior_above_floor || offset < -interior_below_floor) continue;
                 priority = -std::abs(offset);
             }
-            if (priority <= height_[idx]) continue;
+            if (occlude ? (height_[idx] == empty || priority < height_[idx]) : priority <= height_[idx]) continue;
             auto pixel = fallback;
             if (texture) {
                 const double u = (wa * a.uv.x + wb * b.uv.x + wc * c.uv.x) * inverse_area;
@@ -132,10 +132,16 @@ void Preview::rasterize(MapVertex a, MapVertex b, MapVertex c, Rgb color,
                 const auto texel = texture->sample_repeat(u, v);
                 if (cutout && texel.alpha < 128) continue;
                 pixel = shaded(texel.color);
-                if (!textured_[idx]) ++textured_coverage_;
-            } else if (textured_[idx]) {
-                --textured_coverage_;
             }
+            if (occlude) {
+                --coverage_;
+                if (textured_[idx]) --textured_coverage_;
+                height_[idx] = empty;
+                textured_[idx] = false;
+                continue;
+            }
+            textured_coverage_ += texture != nullptr;
+            textured_coverage_ -= textured_[idx];
             textured_[idx] = texture != nullptr;
             if (height_[idx] == empty) ++coverage_;
             height_[idx] = priority;
