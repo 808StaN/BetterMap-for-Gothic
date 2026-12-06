@@ -1,6 +1,7 @@
 #include "map/preview.hpp"
 #include "map/hud_layout.hpp"
 #include "map/hud_tile.hpp"
+#include "map/interior_plan.hpp"
 
 #include <array>
 #include <cmath>
@@ -40,6 +41,26 @@ int main() {
     check(map.pixel(128, 120) == Rgb{241, 202, 115} && map.pixel(128, 136) != Rgb{241, 202, 115},
         "forward +Z points toward top, not bottom");
     check(map.coverage() == covered, "marker does not count as geometry");
+
+    const auto stacked_corridors = [](Vec3 from, Vec3 to) -> std::optional<float> {
+        if (to.x < -60 || to.x > 240 || to.z < -60 || to.z > 60) return {};
+        if (from.z == 0 && to.z == 0 && from.x == 0 && to.x == 60) return {}; // wall
+        if (to.z == -60) return 1000.f; // separated vertical shaft
+        return (from.y > 320 ? 480.f : 0.f) + to.x * 0.5f;
+    };
+    InteriorPlanBuilder lower({0, 0, 0}), upper({0, 480, 0});
+    for (auto* builder : {&lower, &upper}) {
+        while (!builder->complete()) builder->advance(stacked_corridors);
+    }
+    check(lower.plan().floor_at(240, 0) == 120 && upper.plan().floor_at(240, 0) == 600,
+        "the same horizontal position keeps the layer connected to the seed through a ramp");
+    check(lower.plan().floor_at(60, 0) == 30,
+        "a blocked edge still lets the plan reach a floor via another route");
+    check(!lower.plan().floor_at(0, -60) && !upper.plan().floor_at(0, -60),
+        "an opening with too large a vertical step does not extend the plan");
+    check(lower.plan().pixel(0, -26) != lower.plan().pixel(0, 0) &&
+        lower.plan().pixel(0, -32) == Rgb{22, 23, 24},
+        "interior borders distinguish reachable floors from empty space");
 
     const Preview blank({0, 0, 4000});
     const auto background = blank.pixel(0, 0);

@@ -13,6 +13,7 @@
 #endif
 #include "map/preview.hpp"
 #ifdef GOTHIC_MINIMAP_UNION_HUD
+#include "engine/interior_map.hpp"
 #include "engine/union_hud_probe.hpp"
 #include "map/hud_layout.hpp"
 #endif
@@ -491,6 +492,7 @@ void reset_tile_capture() noexcept {
     world_locator.reset();
     last_disk_bounds.reset();
     tile_validation.reset();
+    reset_interior_map();
     discard_tile_disk_reads();
     remove_union_hud_probe();
 }
@@ -561,7 +563,7 @@ void __cdecl end_union_hud_load() noexcept {
 void update_union_hud_probe() noexcept {
     const bool can_update = !union_load_depth && ogame && player && !ogame->inLoadSaveGame &&
         !ogame->inLevelChange && !ogame->load_screen && screen && zrenderer;
-    const auto* world = can_update ? ogame->GetGameWorld() : nullptr;
+    auto* world = can_update ? ogame->GetGameWorld() : nullptr;
     const bool in_world = world && player->GetHomeWorld() == world;
     update_union_hud_zoom_input(in_world);
     if (!in_world) return;
@@ -569,7 +571,7 @@ void update_union_hud_probe() noexcept {
     const auto& tree = world->bspTree;
     if (!tree.leafList || tree.numLeafs <= 0) return;
     const auto origin = copy_vector(player->GetPositionWorld());
-    if (!std::isfinite(origin.x) || !std::isfinite(origin.z) ||
+    if (!std::isfinite(origin.x) || !std::isfinite(origin.y) || !std::isfinite(origin.z) ||
         std::abs(origin.x) > 1e8 || std::abs(origin.z) > 1e8) return;
     const auto heading = copy_vector(player->GetAtVectorWorld());
     const auto world_id = reinterpret_cast<std::uintptr_t>(world);
@@ -583,6 +585,20 @@ void update_union_hud_probe() noexcept {
 
     const auto capture_start = Clock::now();
     const auto center = minimap::hud_tile_at(origin.x, origin.z);
+    const auto deadline = capture_start + std::chrono::milliseconds(2);
+    bool show_interior{};
+    try {
+        show_interior = update_interior_map(*world, *player, origin, deadline);
+    } catch (...) {
+        reset_interior_map();
+        set_union_hud_interior(nullptr, true);
+        log_line("union-hud: C++ error while building interior plan");
+    }
+    if (show_interior) {
+        const double capture_ms = std::chrono::duration<double, std::milli>(Clock::now() - capture_start).count();
+        redraw_union_hud(origin, heading, capture_ms);
+        return;
+    }
     try {
         const double radius = union_hud_capture_radius();
         const double reach = (std::min)(radius + minimap::hud_tile_side,
@@ -610,7 +626,6 @@ void update_union_hud_probe() noexcept {
         }
         if (tile_job && (job_key.x < first.x || job_key.x > last.x ||
                 job_key.z < first.z || job_key.z > last.z || has_union_hud_tile(job_key))) tile_job.reset();
-        const auto deadline = capture_start + std::chrono::milliseconds(2);
         if (!tile_job) {
             std::optional<minimap::TileKey> best;
             double best_score{};
