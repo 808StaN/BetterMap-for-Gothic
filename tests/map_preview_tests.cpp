@@ -37,6 +37,15 @@ int main() {
     check(world_map_walk_on_segment({140, 0, 40}, walk[1], walk[2]) &&
             !world_map_walk_on_segment({100, 0, -40}, walk[1], walk[2]),
         "resuming can skip a waypoint behind the hero when the hero is beside the forward segment");
+    const auto walking = advance_world_map_route(walk, {}, {30, 0, 20});
+    check(walking.next == 1 && std::abs(world_map_route_head(walk, walking).x - 30) < 0.001f &&
+            advance_world_map_route(walk, walking, {10, 0, 0}).fraction == walking.fraction,
+        "minimap trims a traversed segment in order and does not restore it when the hero takes a step back");
+    check(advance_world_map_route(walk, walking, {101, 200, 80}).next == 1 &&
+            advance_world_map_route(walk, walking, {94, 0, 70}).next == 2,
+        "minimap accepts a rounded corner on the same floor without jumping to an overlapping floor");
+    check(advance_world_map_route(partial_walk, {2, 0.5f}, {100, 0, 85}).next == partial_walk.size(),
+        "minimap runs out of line at the last available point of a partial route");
 
     Preview map({0, 0, 10});
     const Rgb red{240, 2, 20}, blue{10, 4, 240};
@@ -561,6 +570,21 @@ int main() {
     check(tip > 0 && tip < 255 &&
             destination_pin_texture_pixel(pin_center, destination_pin_texture_size - 1) >> 24 == 0,
         "the destination pin tapers to a point with transparent padding beneath it");
+    const auto near_pin = hud_pin_placement({5, -12}, 102, 24);
+    check(near_pin.tip.x == 5 && near_pin.tip.y == -12 && near_pin.edge_weight == 0,
+        "a minimap pin well inside the dial keeps its exact location and upright orientation");
+    const auto far_pin = hud_pin_placement({300, -400}, 102, 24);
+    const auto facing = far_pin.outward.to_screen({0, 1});
+    check(far_pin.tip.x == 60 && far_pin.tip.y == -80 && far_pin.edge_weight == 1 &&
+            std::abs(facing.x - 0.6) < 1e-8 && std::abs(facing.y + 0.8) < 1e-8,
+        "an off-map pin follows the radial bearing and points toward the target");
+    Point across_left{-230, 60}, across_right{200, 60};
+    check(clip_hud_segment(across_left, across_right, 100) &&
+            std::abs(across_left.x + 80) < 1e-8 && std::abs(across_right.x - 80) < 1e-8,
+        "a route crossing the dial is clipped even when both segment endpoints are outside");
+    Point miss_from{-90, 90}, miss_to{-75, 90};
+    check(!clip_hud_segment(miss_from, miss_to, 100),
+        "a route inside the dial's bounding box can still miss the circle");
 
     const auto bend = round_route({{0, 0}, {1000, 0}, {1000, 1000}});
     const auto middle = bend[bend.size() / 2];

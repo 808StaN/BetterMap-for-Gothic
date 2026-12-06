@@ -160,6 +160,35 @@ Rgb hud_marker_pixel(Rgb background, Point heading, int x, int y, int size, doub
     return {blend(background.r, r), blend(background.g, g), blend(background.b, b)};
 }
 
+HudPinPlacement hud_pin_placement(Point target, double edge, double canvas) noexcept {
+    const double distance = std::hypot(target.x, target.y);
+    if (distance == 0) return {target, {}, 0};
+    const double limit = (std::max)(0.0, edge - 2);
+    const double scale = (std::min)(1.0, limit / distance);
+    // The upright pin can overhang the rim when approaching it from below.
+    const double weight = std::clamp((distance - limit + canvas) / (canvas * 0.35), 0.0, 1.0);
+    return {{target.x * scale, target.y * scale}, {target.y / distance, target.x / distance}, weight};
+}
+
+bool clip_hud_segment(Point& from, Point& to, double radius) noexcept {
+    if (radius <= 0 ||
+            (from.x < -radius && to.x < -radius) || (from.x > radius && to.x > radius) ||
+            (from.y < -radius && to.y < -radius) || (from.y > radius && to.y > radius)) return false;
+    const double length = std::hypot(to.x - from.x, to.y - from.y);
+    if (length == 0) return false;
+    const Point direction{(to.x - from.x) / length, (to.y - from.y) / length};
+    const double cross = from.x * direction.y - from.y * direction.x;
+    if (std::abs(cross) >= radius) return false;
+    const double center = -from.x * direction.x - from.y * direction.y;
+    const double reach = std::sqrt(radius * radius - cross * cross);
+    const double first = (std::max)(0.0, center - reach);
+    const double last = (std::min)(length, center + reach);
+    if (last <= first) return false;
+    if (last < length) to = {from.x + last * direction.x, from.y + last * direction.y};
+    if (first > 0) from = {from.x + first * direction.x, from.y + first * direction.y};
+    return true;
+}
+
 std::uint32_t bezel_pixel(int x, int y) {
     constexpr double half = bezel_size / 2.0;
     const auto dx = x + 0.5 - half, dy = y + 0.5 - half;

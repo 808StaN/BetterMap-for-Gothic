@@ -3,6 +3,7 @@
 #include "engine/tile_disk_cache.hpp"
 #include "map/world_map.hpp"
 
+#include <optional>
 #include <span>
 
 namespace Gothic_II_Addon {
@@ -15,6 +16,13 @@ struct WorldMapTileRequest {
     minimap::TileKey nearest;
 };
 
+struct WorldMapNavigation {
+    std::optional<minimap::Point> destination;
+    std::optional<minimap::Vec3> route_head;
+    std::span<const minimap::Vec3> remaining;
+};
+
+WorldMapNavigation world_map_navigation() noexcept;
 const minimap::WorldMapPyramid& world_map_pyramid() noexcept;
 std::uint64_t world_map_identity() noexcept;
 void set_world_map_progress(int percent) noexcept;

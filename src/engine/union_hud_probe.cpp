@@ -14,6 +14,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -33,6 +34,9 @@ zCTexture* front_texture{};
 zCTexture* spare_texture{};
 zCTexture* bezel_texture{};
 zCTexture* arrow_texture{};
+zCTexture* navigation_pin{};
+zCTexture* navigation_ink{};
+bool navigation_textures_tried{};
 bool solid_arrow{};
 zCRenderer* texture_renderer{};
 bool reuse_texture{};
@@ -70,6 +74,10 @@ bool tiles_changed{};
 bool upload_failed{};
 enum class HudFormat { full_color, layered, dithered, square };
 HudFormat format{};
+struct TerrainProjection {
+    minimap::Vec3 position;
+    double radius;
+} front_projection{};
 int terrain_size{};
 ULONGLONG next_upload{};
 enum class InventoryBehavior { move_left = 0, keep_position = 1, hide = 2 };
@@ -304,6 +312,83 @@ void draw_compass_labels(zCRenderer& renderer, zCFont* font, Point center, doubl
     }
 }
 
+double hud_terrain_radius(HudFormat mode, minimap::HudDial dial) {
+    return terrain_radius(terrain_zoom, mode == HudFormat::square ? 1.0 : dial.terrain_window_scale());
+}
+
+void draw_route_capsule(zCRenderer& renderer, Point center, Point from, Point to, double radius, zCOLOR color) {
+    const double length = std::hypot(to.x - from.x, to.y - from.y);
+    const HudRotation rotation{(to.x - from.x) / length, (from.y - to.y) / length};
+    constexpr Point semicircle[]{{0, -1}, {0.588, -0.809}, {0.951, -0.309},
+        {0.951, 0.309}, {0.588, 0.809}, {0, 1}};
+    std::array<zTRndSimpleVertex, 2 * std::size(semicircle)> vertices;
+    static_assert(vertices.size() <= zMAX_POLY_CLIP_VERTS);
+    for (std::size_t i = 0; i < std::size(semicircle); ++i) {
+        const auto offset = rotation.to_screen({semicircle[i].x * radius, semicircle[i].y * radius});
+        vertices[i] = hud_vertex({center.x + to.x + offset.x, center.y + to.y + offset.y}, {0.5, 0.5}, color);
+        vertices[i + std::size(semicircle)] = hud_vertex(
+            {center.x + from.x - offset.x, center.y + from.y - offset.y}, {0.5, 0.5}, color);
+    }
+    renderer.DrawPolySimple(navigation_ink, vertices.data(), int(vertices.size()));
+}
+
+void draw_navigation_route(zCRenderer& renderer, const WorldMapNavigation& navigation, Point center,
+        double pixels_per_unit, double edge, HudRotation rotation) {
+    if (!navigation_ink || !navigation.route_head) return;
+    const auto project = [&](minimap::Vec3 point) {
+        return rotation.to_screen({(point.x - front_projection.position.x) * pixels_per_unit,
+            (front_projection.position.z - point.z) * pixels_per_unit});
+    };
+    const double outline = std::clamp(edge * 0.022, 1.5, 2.5);
+    const double clip = edge - outline - 0.5;
+    for (const auto& [radius, color] : {std::pair{outline, zCOLOR(40, 31, 23, 255)},
+            std::pair{outline * 0.57, zCOLOR(249, 203, 112, 255)}}) {
+        auto previous = project(*navigation.route_head);
+        for (const auto point : navigation.remaining) {
+            auto from = previous;
+            auto to = project(point);
+            previous = to;
+            if (minimap::clip_hud_segment(from, to, clip))
+                draw_route_capsule(renderer, center, from, to, radius, color);
+        }
+    }
+}
+
+void draw_navigation_pin(zCRenderer& renderer, Point target, Point center, double edge) {
+    if (!navigation_pin && !navigation_ink) return;
+    const double canvas = std::clamp(edge * 0.25, 16.0, 28.0);
+    const auto [tip, outward, weight] = minimap::hud_pin_placement(target, edge, canvas);
+    const auto draw = [&](HudRotation rotation, double opacity) {
+        if (opacity <= 0) return;
+        const auto vertex = [&](Point offset, Point uv, zCOLOR color) {
+            const auto delta = rotation.to_screen(offset);
+            color.alpha = static_cast<unsigned char>(std::lround(255 * opacity));
+            return hud_vertex({center.x + tip.x + delta.x, center.y + tip.y + delta.y}, uv, color);
+        };
+        if (navigation_pin) {
+            const double bottom = canvas * minimap::destination_pin_tip_inset / minimap::destination_pin_canvas;
+            constexpr Point corners[]{{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+            std::array<zTRndSimpleVertex, 4> quad;
+            for (std::size_t i = 0; i < quad.size(); ++i) {
+                const auto uv = corners[i];
+                quad[i] = vertex({canvas * (uv.x - 0.5), bottom + canvas * (uv.y - 1)}, uv, zCOLOR(255, 255, 255));
+            }
+            renderer.DrawPolySimple(navigation_pin, quad.data(), int(quad.size()));
+            return;
+        }
+        const auto shape = [&](std::initializer_list<Point> points, zCOLOR color) {
+            std::array<zTRndSimpleVertex, 4> vertices;
+            std::size_t i{};
+            for (const auto point : points) vertices[i++] = vertex({point.x * canvas, point.y * canvas}, {0.5, 0.5}, color);
+            renderer.DrawPolySimple(navigation_ink, vertices.data(), int(i));
+        };
+        shape({{0, -0.86}, {0.27, -0.57}, {0, 0}, {-0.27, -0.57}}, zCOLOR(168, 130, 77));
+        shape({{0, -0.74}, {0.15, -0.57}, {0, -0.39}, {-0.15, -0.57}}, zCOLOR(134, 59, 49));
+    };
+    draw({}, 1 - weight);
+    draw(outward, weight);
+}
+
 class MinimapView final : public zCView {
 public:
     MinimapView(int x, HudDimensions dimensions) :
@@ -339,7 +424,19 @@ public:
             draw_hud_quad(renderer, front_texture, center, half, rotation);
 
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
+        const auto navigation = world_map_navigation();
+        const auto dial = attached_dimensions.dial();
+        const double edge = format == HudFormat::square ? half :
+            2 * half * (dial.edge() - 7) / (minimap::bezel_size * dial.canvas_scale());
+        const double pixels_per_unit = half / front_projection.radius;
+        draw_navigation_route(renderer, navigation, center, pixels_per_unit, edge, rotation);
         if (bezel_texture) draw_hud_quad(renderer, bezel_texture, center, half, rotation);
+        draw_compass_labels(renderer, GetFont(), center, half, rotation);
+        if (navigation.destination) {
+            const auto pin = *navigation.destination;
+            draw_navigation_pin(renderer, rotation.to_screen({(pin.x - front_projection.position.x) * pixels_per_unit,
+                (pin.y + front_projection.position.z) * pixels_per_unit}), center, edge);
+        }
         if (follow_heading || has_heading) {
             const double arrow_half = arrow_screen_size(psizey, attached_dimensions.dial()) * 0.5;
             if (solid_arrow) renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
@@ -347,7 +444,6 @@ public:
             draw_player_arrow(renderer, center, arrow_half, arrow_rotation);
             if (solid_arrow) renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
         }
-        draw_compass_labels(renderer, GetFont(), center, half, rotation);
 
         renderer.SetAlphaBlendSource(alpha_source);
         renderer.SetAlphaBlendFunc(alpha);
@@ -402,7 +498,7 @@ struct TerrainRequest {
 
 TerrainRequest terrain_request(minimap::Vec3 position, HudFormat mode, minimap::HudDial dial, int size) {
     // The face keeps the same world span. Only the space behind the fixed-width rim changes.
-    const double radius = terrain_radius(terrain_zoom, mode == HudFormat::square ? 1.0 : dial.terrain_window_scale());
+    const double radius = hud_terrain_radius(mode, dial);
     const auto now = terrain_time_ms();
     std::erase_if(interior_tiles, [now](const auto& entry) {
         const auto& tile = entry.second;
@@ -565,6 +661,7 @@ struct TerrainFrame {
     bool composed{};
     Clock::time_point submitted{};
     double compose_ms{};
+    TerrainProjection projection{};
 };
 
 class TerrainWorker {
@@ -589,6 +686,7 @@ class TerrainWorker {
             lock.unlock();
 
             const auto start = Clock::now();
+            frame.projection = {request.position, request.radius};
             try {
                 const int size = request.size;
                 const int pitch = size * (request.mode == HudFormat::full_color ? 4 : 2);
@@ -713,6 +811,32 @@ std::uint16_t pack_argb4444(std::uint32_t pixel) {
     return static_cast<std::uint16_t>((channel(24) << 12) | (channel(16) << 8) | (channel(8) << 4) | channel(0));
 }
 
+void prepare_navigation_textures() {
+    if (navigation_textures_tried || !world_map_navigation().destination) return;
+    navigation_textures_tried = true;
+    navigation_ink = upload_surface(zRND_TEX_FORMAT_RGB_565, 16, nullptr,
+        [](unsigned char* buffer, int pitch, int row_bytes) {
+            for (int y = 0; y < 16; ++y) std::memset(buffer + y * pitch, 255, row_bytes);
+        });
+    const auto upload_pin = []<class Pixel>(zTRnd_TextureFormat pixel_format) {
+        constexpr int size = minimap::destination_pin_texture_size;
+        return upload_surface(pixel_format, size, nullptr, [&](unsigned char* buffer, int pitch, int) {
+            for (int y = 0; y < size; ++y) {
+                auto* row = reinterpret_cast<Pixel*>(buffer + y * pitch);
+                for (int x = 0; x < size; ++x) {
+                    const auto pixel = minimap::destination_pin_texture_pixel(x, y);
+                    if constexpr (sizeof(Pixel) == 4) row[x] = pixel;
+                    else row[x] = pack_argb4444(pixel);
+                }
+            }
+        });
+    };
+    if (format == HudFormat::full_color)
+        navigation_pin = upload_pin.operator()<std::uint32_t>(zRND_TEX_FORMAT_ARGB_8888);
+    if (!navigation_pin)
+        navigation_pin = upload_pin.operator()<std::uint16_t>(zRND_TEX_FORMAT_ARGB_4444);
+}
+
 zCTexture* upload_arrow(zTRnd_TextureFormat pixel_format, int size, double screen_size) {
     return upload_surface(pixel_format, size, nullptr, [&](unsigned char* buffer, int pitch, int) {
         for (int y = 0; y < size; ++y) {
@@ -741,6 +865,9 @@ void release_panel() noexcept {
     if (auto* texture = std::exchange(spare_texture, nullptr)) texture->Release();
     if (auto* texture = std::exchange(bezel_texture, nullptr)) texture->Release();
     if (auto* texture = std::exchange(arrow_texture, nullptr)) texture->Release();
+    if (auto* texture = std::exchange(navigation_pin, nullptr)) texture->Release();
+    if (auto* texture = std::exchange(navigation_ink, nullptr)) texture->Release();
+    navigation_textures_tried = false;
     texture_renderer = nullptr;
     timing = {};
     if (!panel) return;
@@ -1234,11 +1361,14 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
         if (now < next_upload) return;
         if (terrain_worker) terrain_worker->discard();
         if (rebuild_panel(dimensions, position)) {
+            front_projection = {position, hud_terrain_radius(format, dimensions.dial())};
+            prepare_navigation_textures();
             upload_failed = false;
             schedule_next();
         } else retry_later();
         return;
     }
+    if (!zrenderer->GetSurfaceLost()) prepare_navigation_textures();
 
     if (!terrain_worker && !worker_start_failed && changed && now >= next_upload) {
         try {
@@ -1282,6 +1412,7 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
         return;
     }
     auto* previous = std::exchange(front_texture, texture);
+    front_projection = frame ? frame->projection : TerrainProjection{position, hud_terrain_radius(format, dimensions.dial())};
     if (reuse_texture) spare_texture = previous;
     else previous->Release();
     upload_failed = false;

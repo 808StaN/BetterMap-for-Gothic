@@ -7,6 +7,7 @@
 #include "engine/world_map_route.hpp"
 #include "map/hud_layout.hpp"
 #include "map/route_stroke.hpp"
+#include "map/world_map_walk.hpp"
 
 #include <array>
 #include <cstdio>
@@ -78,6 +79,9 @@ std::optional<Point> destination;
 WorldMapRoute route;
 std::vector<Point> route_line;
 bool route_dirty{};
+minimap::WorldMapRouteProgress route_progress;
+Vec3 last_route_search{};
+ULONGLONG next_route_search{};
 bool autorun_start_failed{};
 Vec3 hero_position{};
 Point hero_heading{}, cursor{}, press_origin{};
@@ -155,6 +159,30 @@ void set_destination(std::optional<Point> point) {
     autorun_start_failed = false;
     pin_save_failed = !write_destination();
     if (pin_save_failed) log_line("world-map: could not save destination");
+}
+
+void set_route(WorldMapRoute next, Vec3 position) {
+    route = std::move(next);
+    route_progress = {};
+    last_route_search = position;
+    next_route_search = GetTickCount64() + 1200;
+}
+
+void update_navigation(oCWorld& world, oCNpc& hero, Vec3 position) {
+    if (!destination) return;
+    auto feet = position;
+    if (auto* controller = hero.GetAnictrl(); controller && controller->model && controller->vob == &hero) {
+        const auto floor = controller->GetModelFloorWorld();
+        if (std::isfinite(floor) && std::abs(floor - position.y) <= 150) feet.y = floor;
+    }
+    route_progress = minimap::advance_world_map_route(route.points, route_progress, feet);
+    constexpr float reroute_distance = 250;
+    if (GetTickCount64() < next_route_search ||
+            minimap::world_map_route_distance(last_route_search, position) < reroute_distance) return;
+    if (!route.points.empty() &&
+            minimap::world_map_route_distance(feet, minimap::world_map_route_head(route.points, route_progress)) <
+                reroute_distance) return;
+    set_route(find_world_map_route(world, hero, position, *destination, world_top, world_bottom, true), position);
 }
 
 void click_map(Point pixel) {
@@ -752,6 +780,12 @@ void set_world_map_animations(bool enabled) noexcept { animations_enabled = enab
 
 bool world_map_is_open() noexcept { return view != nullptr; }
 
+WorldMapNavigation world_map_navigation() noexcept {
+    if (!destination || route_progress.next >= route.points.size()) return {destination, {}, {}};
+    return {destination, minimap::world_map_route_head(route.points, route_progress),
+        std::span{route.points}.subspan(route_progress.next)};
+}
+
 bool prepare_world_map(oCWorld& world) {
     return toggle_key && (world_ready || init_world(world));
 }
@@ -787,6 +821,8 @@ void reset_world_map() noexcept {
     destination.reset();
     route = {};
     route_line.clear();
+    route_progress = {};
+    next_route_search = 0;
     world_ready = camera_started = destination_loaded = pin_save_failed = false;
 }
 
@@ -811,19 +847,25 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
         return false;
     }
     if (!view) {
+        if (!destination_loaded && !ogame->IsOnPause() && (world_ready || init_world(world))) {
+            load_destination();
+            destination_loaded = true;
+            if (destination)
+                set_route(find_world_map_route(world, *player, position, *destination, world_top, world_bottom), position);
+        }
         update_world_map_autorun();
         if (autorun && !toggle && destination && can_open_map() && !ogame->IsOnPause()) {
             auto next_route = find_world_map_route(world, *player, position, *destination, world_top, world_bottom, true);
-            if (!start_world_map_autorun(std::move(next_route), *player))
+            if (start_world_map_autorun(next_route, *player))
+                set_route(std::move(next_route), position);
+            else
                 log_line("world-map: could not resume autorun from the current position");
+        } else if (!toggle && !ogame->IsOnPause()) {
+            update_navigation(world, *player, position);
         }
         if (!toggle || !can_open_map() || ogame->IsOnPause() || zrenderer->GetSurfaceLost()) return false;
         if (!prepare_world_map(world)) return false;
         pause_world_map_autorun();
-        if (!destination_loaded) {
-            load_destination();
-            destination_loaded = true;
-        }
         auto panel = std::make_unique<AtlasView>();
         parent = screen;
         parent->InsertItem(panel.get());
@@ -860,7 +902,8 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     read_pointer(width, height);
     if (route_dirty) {
         release_route_textures();
-        route = destination ? find_world_map_route(world, *player, position, *destination, world_top, world_bottom) : WorldMapRoute{};
+        set_route(destination ? find_world_map_route(world, *player, position, *destination, world_top, world_bottom) :
+            WorldMapRoute{}, position);
         std::vector<Point> points;
         points.reserve(route.points.size());
         for (const auto& point : route.points) points.push_back({point.x, -point.z});
