@@ -67,6 +67,26 @@ struct WorldMapTileId {
     auto operator<=>(const WorldMapTileId&) const = default;
 };
 
+inline bool world_map_tile_overlaps(WorldMapTileId tile, MapRect area) {
+    const auto region = world_map_tile_region(tile.key, tile.level);
+    return region.x - region.radius < area.right && region.x + region.radius > area.left &&
+        -region.z - region.radius < area.bottom && -region.z + region.radius > area.top;
+}
+
+// A coarser tile is redundant only when sharper tiles cover its visible area.
+template<class HasTile>
+bool world_map_has_sharper_coverage(WorldMapTileId tile, MapRect area, int finest, const HasTile& has_tile) {
+    if (tile.level <= finest) return false;
+    for (int x = 0; x < 2; ++x) {
+        for (int z = 0; z < 2; ++z) {
+            const WorldMapTileId child{tile.level - 1, {tile.key.x * 2 + x, tile.key.z * 2 + z}};
+            if (world_map_tile_overlaps(child, area) && !has_tile(child) &&
+                    !world_map_has_sharper_coverage(child, area, finest, has_tile)) return false;
+        }
+    }
+    return true;
+}
+
 inline TileKey world_map_parent(TileKey key) {
     const auto half = [](int coordinate) { return coordinate / 2 - (coordinate % 2 < 0); };
     return {half(key.x), half(key.z)};

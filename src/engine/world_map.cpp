@@ -39,6 +39,7 @@ struct AtlasTile {
     zCTexture* texture{};
     std::uint64_t last_seen;
     ULONGLONG retry_upload{};
+    ULONGLONG fade_start{};
 };
 
 using AtlasKey = minimap::WorldMapTileId;
@@ -65,9 +66,7 @@ bool toggle_held = true;
 int wheel_steps{};
 bool recenter_requested{};
 std::optional<minimap::WorldMapPyramid> pyramid;
-int overview_level{}, shown_level{}, bake_percent{-1};
-struct DetailFade { int level; ULONGLONG start; };
-std::optional<DetailFade> detail_fade;
+int overview_level{}, bake_percent{-1};
 WorldMapCamera camera;
 std::optional<Point> destination;
 WorldMapRoute route;
@@ -203,10 +202,41 @@ void read_pointer(int width, int height) {
     right_down = right;
 }
 
+int finest_level() {
+    return (std::min)(pyramid->finest_level(), minimap::world_map_local_finest_level);
+}
+
 int detail_level(const WorldMapCamera& viewpoint) {
     return minimap::world_map_detail_level(viewpoint.scale(),
-        (std::max)(viewpoint.viewport.width(), viewpoint.viewport.height()), overview_level,
-        (std::min)(pyramid->finest_level(), minimap::world_map_local_finest_level));
+        (std::max)(viewpoint.viewport.width(), viewpoint.viewport.height()), overview_level, finest_level());
+}
+
+bool fading(const AtlasTile& tile, ULONGLONG now) {
+    return animations_enabled && tile.fade_start && now - tile.fade_start < detail_fade_ms;
+}
+
+bool has_sharper_coverage(AtlasKey id, MapRect area, ULONGLONG now) {
+    return minimap::world_map_has_sharper_coverage(id, area, finest_level(), [&](AtlasKey child) {
+        const auto it = tiles.find(child);
+        return it != tiles.end() && it->second.texture && !fading(it->second, now);
+    });
+}
+
+auto eviction_candidate() {
+    const auto visible = view ? camera.visible_world() : MapRect{};
+    auto oldest = tiles.end();
+    for (auto it = tiles.begin(); it != tiles.end(); ++it) {
+        if (it->first.level == overview_level || (view && minimap::world_map_tile_overlaps(it->first, visible))) continue;
+        if (oldest == tiles.end() || it->second.last_seen < oldest->second.last_seen) oldest = it;
+    }
+    if (oldest != tiles.end() || !view) return oldest;
+
+    // At a wide zoom every resident tile can be on screen. Only discard layers
+    // that are already hidden by sharper, fully visible textures.
+    const auto now = GetTickCount64();
+    return std::find_if(tiles.begin(), tiles.end(), [&](const auto& entry) {
+        return entry.first.level != overview_level && has_sharper_coverage(entry.first, visible, now);
+    });
 }
 
 template<class Visit>
@@ -215,7 +245,10 @@ void for_visible_tiles(const WorldMapCamera& viewpoint, int level, Visit visit) 
     const auto first = minimap::world_map_tile_at(world.left, -world.bottom, level);
     const auto last = minimap::world_map_tile_at(world.right, -world.top, level);
     for (int x = first.x; x <= last.x; ++x) {
-        for (int z = first.z; z <= last.z; ++z) visit(AtlasKey{level, {x, z}});
+        for (int z = first.z; z <= last.z; ++z) {
+            const AtlasKey id{level, {x, z}};
+            if (minimap::world_map_tile_overlaps(id, world)) visit(id);
+        }
     }
 }
 
@@ -231,18 +264,7 @@ std::optional<WorldMapCamera> zoom_preview() {
     if (!camera.viewport.contains(cursor) || dragging) return {};
     auto next = camera;
     next.zoom_at(cursor, wheel_zoom * wheel_zoom, camera.maximum_zoom(overview_level));
-    const int next_level = detail_level(next), desired = detail_level(camera);
-    if (next_level == desired) return {};
-
-    // Keep room for the visible view and its fallbacks before warming another layer.
-    std::size_t working_set{};
-    const auto count = [&](AtlasKey) { ++working_set; };
-    for (int level = overview_level; level >= desired; --level) {
-        if (level == overview_level || level == desired || level == pyramid->finest_level() || level == shown_level ||
-                (detail_fade && level == detail_fade->level)) for_visible_tiles(camera, level, count);
-    }
-    for_visible_tiles(next, next_level, count);
-    if (working_set > tile_limit) return {};
+    if (detail_level(next) == detail_level(camera)) return {};
     return next;
 }
 
@@ -384,35 +406,37 @@ public:
 
         fill({0, 0, double(psizex), double(psizey)}, ink);
         bool have_terrain = false;
-        const auto draw_level = [&](int level) {
-            for_visible_tiles(camera, level, [&](AtlasKey id) {
-                const auto entry = tiles.find(id);
-                if (entry == tiles.end() || !entry->second.texture) return;
-                const auto region = minimap::world_map_tile_region(id.key, level);
-                const auto top_left = camera.project({region.x - region.radius, -region.z - region.radius});
-                const auto bottom_right = camera.project({region.x + region.radius, -region.z + region.radius});
-                const auto& viewport = camera.viewport;
-                const MapRect clipped{(std::max)(top_left.x, viewport.left), (std::max)(top_left.y, viewport.top),
-                    (std::min)(bottom_right.x, viewport.right), (std::min)(bottom_right.y, viewport.bottom)};
-                if (clipped.width() <= 0 || clipped.height() <= 0) return;
-                const auto side = bottom_right.x - top_left.x;
-                const MapRect uv{(clipped.left - top_left.x) / side, (clipped.top - top_left.y) / side,
-                    (clipped.right - top_left.x) / side, (clipped.bottom - top_left.y) / side};
-                quad(entry->second.texture, clipped, uv, untinted);
-                have_terrain = true;
-            });
-        };
-        for (int level = overview_level; level >= shown_level; --level) draw_level(level);
-        if (detail_fade) {
-            const auto factor = renderer.GetAlphaBlendFactor();
-            const float opacity = float((std::min)(GetTickCount64() - detail_fade->start, detail_fade_ms)) / detail_fade_ms;
-            renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_CONSTANT);
-            renderer.SetAlphaBlendFactor(opacity);
-            renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
-            draw_level(detail_fade->level);
-            renderer.SetAlphaBlendFactor(factor);
-            renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
+        const auto now = GetTickCount64();
+        const auto factor = renderer.GetAlphaBlendFactor();
+        // Draw resident tiles from coarsest to sharpest. Zoom controls what to
+        // fetch, but never hides the detail we already have.
+        for (auto it = tiles.rbegin(); it != tiles.rend(); ++it) {
+            const auto& [id, tile] = *it;
+            if (!tile.texture) continue;
+            const auto region = minimap::world_map_tile_region(id.key, id.level);
+            const auto top_left = camera.project({region.x - region.radius, -region.z - region.radius});
+            const auto bottom_right = camera.project({region.x + region.radius, -region.z + region.radius});
+            const auto& viewport = camera.viewport;
+            const MapRect clipped{(std::max)(top_left.x, viewport.left), (std::max)(top_left.y, viewport.top),
+                (std::min)(bottom_right.x, viewport.right), (std::min)(bottom_right.y, viewport.bottom)};
+            if (clipped.width() <= 0 || clipped.height() <= 0) continue;
+            const auto side = bottom_right.x - top_left.x;
+            const MapRect uv{(clipped.left - top_left.x) / side, (clipped.top - top_left.y) / side,
+                (clipped.right - top_left.x) / side, (clipped.bottom - top_left.y) / side};
+            const bool blend = fading(tile, now);
+            if (blend) {
+                renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_CONSTANT);
+                renderer.SetAlphaBlendFactor(float(now - tile.fade_start) / detail_fade_ms);
+                renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
+            }
+            quad(tile.texture, clipped, uv, untinted);
+            if (blend) {
+                renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
+                renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
+            }
+            have_terrain = true;
         }
+        renderer.SetAlphaBlendFactor(factor);
 
         const auto& port = camera.viewport;
         // Keep the trim and the round joints the same width at every zoom.
@@ -485,8 +509,6 @@ void release_texture(zCTexture*& texture) {
 }
 
 void release_textures() {
-    detail_fade.reset();
-    shown_level = overview_level;
     release_texture(white);
     release_texture(hero_arrow);
     release_texture(mouse_arrow);
@@ -495,6 +517,7 @@ void release_textures() {
     for (auto& [key, tile] : tiles) {
         release_texture(tile.texture);
         tile.retry_upload = 0;
+        tile.fade_start = 0;
     }
     texture_renderer = nullptr;
 }
@@ -542,55 +565,31 @@ bool prepare_textures() {
     }
     ++frame;
     const auto now = GetTickCount64();
-    AtlasTile* next{};
-    const int desired = detail_level(camera), baked = (std::max)(pyramid->finest_level(), desired);
-    const auto queue_upload = [&](const WorldMapCamera& viewpoint, int level) {
-        for_visible_tiles(viewpoint, level, [&](AtlasKey id) {
-            if (auto entry = tiles.find(id); entry != tiles.end()) {
-                entry->second.last_seen = frame;
-                auto& tile = entry->second;
-                if (!next && !tile.texture && now >= tile.retry_upload) next = &tile;
+    const auto visible = camera.visible_world();
+    auto next = tiles.end();
+    for (auto it = tiles.begin(); it != tiles.end(); ++it) {
+        const auto& [id, tile] = *it;
+        if (!minimap::world_map_tile_overlaps(id, visible)) continue;
+        it->second.last_seen = frame;
+        if (!tile.texture && now >= tile.retry_upload && (next == tiles.end() || id.level == overview_level)) next = it;
+    }
+    if (next != tiles.end()) {
+        auto& [id, tile] = *next;
+        tile.texture = upload_world_map_rgb(tile.pixels->data(), atlas_tile_pixels, white);
+        if (!tile.texture) {
+            tile.retry_upload = now + 1000;
+        } else if (animations_enabled) {
+            auto parent_key = id.key;
+            for (int level = id.level + 1; level <= overview_level; ++level) {
+                parent_key = minimap::world_map_parent(parent_key);
+                const auto ancestor = tiles.find({level, parent_key});
+                if (ancestor != tiles.end() && ancestor->second.texture) {
+                    tile.fade_start = GetTickCount64();
+                    break;
+                }
             }
-        });
-    };
-    queue_upload(camera, overview_level);
-    if (baked != overview_level) queue_upload(camera, baked);
-    if (desired != baked) queue_upload(camera, desired);
-    if (!next) {
-        if (const auto preview = zoom_preview()) queue_upload(*preview, detail_level(*preview));
-    }
-    if (next) {
-        if (auto* texture = upload_world_map_rgb(next->pixels->data(), atlas_tile_pixels, white)) {
-            release_texture(next->texture);
-            next->texture = texture;
-        } else {
-            next->retry_upload = now + 1000;
         }
     }
-    // Keep the previous zoom layer while the new layer is being read and uploaded.
-    const auto ready = [](int level) {
-        bool complete = true;
-        for_visible_tiles(camera, level, [&](AtlasKey id) {
-            const auto tile = tiles.find(id);
-            if ((tile == tiles.end() || !tile->second.texture) && !unavailable_detail.contains(id)) complete = false;
-        });
-        return complete;
-    };
-    const int available = ready(desired) ? desired : baked != desired && ready(baked) ? baked : overview_level;
-    if (shown_level < desired) shown_level = available;
-    if (detail_fade) {
-        if (detail_fade->level >= shown_level || detail_fade->level < desired || !ready(detail_fade->level)) {
-            detail_fade.reset();
-        } else if (!animations_enabled || now - detail_fade->start >= detail_fade_ms) {
-            shown_level = detail_fade->level;
-            detail_fade.reset();
-        }
-    }
-    if (!detail_fade && available < shown_level) {
-        if (animations_enabled) detail_fade = DetailFade{available, now};
-        else shown_level = available;
-    }
-    if (shown_level != desired && shown_level != baked && shown_level != overview_level) queue_upload(camera, shown_level);
     return true;
 }
 
@@ -626,7 +625,6 @@ bool init_world(oCWorld& world) {
     camera = {};
     camera.bounds = {extents.left - padding, extents.top - padding, extents.right + padding, extents.bottom + padding};
     overview_level = (std::max)(0, int(std::ceil(std::log2(span / minimap::hud_tile_side))));
-    shown_level = overview_level;
     pyramid.emplace(camera.bounds, overview_level);
     world_top = box.maxs[1] + 150;
     world_bottom = box.mins[1] - 150;
@@ -661,7 +659,6 @@ void close_world_map() noexcept {
     close_requested = recenter_requested = false;
     wheel_steps = 0;
     first_click.reset();
-    detail_fade.reset();
 }
 
 void reset_world_map() noexcept {
@@ -684,8 +681,6 @@ void clear_world_map_tiles() noexcept {
     for (auto& [id, tile] : tiles) release_texture(tile.texture);
     tiles.clear();
     unavailable_detail.clear();
-    shown_level = overview_level;
-    detail_fade.reset();
 }
 
 bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
@@ -760,18 +755,27 @@ std::optional<WorldMapTileRequest> world_map_tile_request(Vec3 hero) {
     }
 
     const Point focus = view && camera.viewport.contains(cursor) ? camera.unproject(cursor) : viewpoint.center;
+    WorldMapTileRequest overview{overview_level, {}, minimap::world_map_tile_at(focus.x, -focus.y, overview_level)};
+    const auto& [first, last] = pyramid->bounds.front();
+    for (int x = first.x; x <= last.x; ++x)
+        for (int z = first.z; z <= last.z; ++z)
+            if (!tiles.contains({overview_level, {x, z}})) overview.keys.push_back({x, z});
+    if (!overview.keys.empty()) return overview;
+    if ((!view && camera_started) || (tiles.size() >= tile_limit && eviction_candidate() == tiles.end())) return {};
+
+    const auto now = GetTickCount64();
     const auto missing = [&](const WorldMapCamera& area, int level) -> std::optional<WorldMapTileRequest> {
         WorldMapTileRequest request{level, {}, minimap::world_map_tile_at(focus.x, -focus.y, level)};
+        const auto visible = area.visible_world();
         for_visible_tiles(area, level, [&](AtlasKey id) {
-            if (!tiles.contains(id) && !unavailable_detail.contains(id)) request.keys.push_back(id.key);
+            if (!tiles.contains(id) && !unavailable_detail.contains(id) && !has_sharper_coverage(id, visible, now))
+                request.keys.push_back(id.key);
         });
         if (request.keys.empty()) return {};
         return request;
     };
 
     const int desired = detail_level(viewpoint), baked = (std::max)(pyramid->finest_level(), desired);
-    if (auto request = missing(viewpoint, overview_level)) return request;
-    if (!view && camera_started) return {};
     if (baked != overview_level) {
         if (auto request = missing(viewpoint, baked)) return request;
     }
@@ -789,18 +793,7 @@ void skip_world_map_detail(AtlasKey id) { unavailable_detail.insert(id); }
 void set_world_map_tile(int level, HudTile tile) {
     const AtlasKey id{level, tile.key};
     if (tiles.size() >= tile_limit && !tiles.contains(id)) {
-        auto oldest = tiles.end();
-        for (auto it = tiles.begin(); it != tiles.end(); ++it) {
-            if (it->first.level == overview_level || it->second.last_seen == frame) continue;
-            if (oldest == tiles.end() || it->second.last_seen < oldest->second.last_seen) oldest = it;
-        }
-        if (oldest == tiles.end()) {
-            // A zoomed view can overlap several cached levels. Its overview
-            // and selected level are more useful than intermediate fallbacks.
-            oldest = std::find_if(tiles.begin(), tiles.end(), [&](const auto& entry) {
-                return entry.first.level != overview_level && entry.first.level != level;
-            });
-        }
+        const auto oldest = eviction_candidate();
         if (oldest == tiles.end()) return;
         release_texture(oldest->second.texture);
         tiles.erase(oldest);

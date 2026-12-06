@@ -485,6 +485,18 @@ int main() {
     world_map_reduce(child, parent, 4, {-1, -1});
     check(world_map_parent({-1, -1}) == TileKey{-1, -1} && parent[2] == Rgb{50, 20, 10} && parent[10] == Rgb{},
         "pyramid averages the actual baked pixels into the northeast quadrant across negative coordinates");
+    const WorldMapTileId coarse{0, {-1, -1}};
+    const MapRect whole_tile{-3200, 0, 0, 3200}, northeast{-1600, 0, 0, 1600};
+    const auto sharp_tiles = [](WorldMapTileId id) {
+        return id == WorldMapTileId{-1, {-1, -1}} ||
+            (id.level == -2 && id.key.x >= -4 && id.key.x <= -3 && id.key.z >= -2 && id.key.z <= -1);
+    };
+    check(world_map_has_sharper_coverage(coarse, northeast, -2, sharp_tiles),
+        "a coarser map tile can be skipped when sharp coverage fills the visible part");
+    check(world_map_has_sharper_coverage(coarse, {-3200, 0, 0, 1600}, -2, sharp_tiles),
+        "neighboring map fragments can retain different levels of detail");
+    check(!world_map_has_sharper_coverage(coarse, whole_tile, -2, sharp_tiles),
+        "the coarse backdrop remains where zooming out exposes uncovered areas");
     Point from{-40, 10}, to{440, 10};
     check(clip_map_segment({0, 0, 400, 30}, from, to) && from.x == 0 && to.x == 400 && from.y == to.y,
         "route segments crossing both sides are clipped to the map frame");
