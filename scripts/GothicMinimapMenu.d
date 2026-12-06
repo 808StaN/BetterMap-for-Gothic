@@ -170,3 +170,16 @@ instance MenuItem_Settings_ZoomInChoice(MinimapOptionChoice)
     posy = 5850;
     onchgsetoption = "ZoomInKey";
 };
+
+instance MenuItem_Settings_Animations(MinimapOptionLabel)
+{
+    text[0] = "Map animations";
+    posy = 6520;
+};
+
+instance MenuItem_Settings_AnimationsChoice(MinimapOptionChoice)
+{
+    text[0] = "Off|On";
+    posy = 6400;
+    onchgsetoption = "MapAnimations";
+};
