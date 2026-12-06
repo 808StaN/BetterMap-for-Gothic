@@ -119,28 +119,41 @@ instance MenuItem_Settings_SizeChoice(MinimapOptionChoice)
     onchgsetoption = "MinimapSize";
 };
 
+instance MenuItem_Settings_Compass(MinimapOptionLabel)
+{
+    text[0] = "Compass labels";
+    posy = 4870;
+};
+
+instance MenuItem_Settings_CompassChoice(MinimapOptionChoice)
+{
+    text[0] = "North only|All directions|None";
+    posy = 4750;
+    onchgsetoption = "CompassLabels";
+};
+
 instance MenuItem_Settings_ZoomOut(MinimapOptionLabel)
 {
     text[0] = "Zoom out key";
-    posy = 4870;
+    posy = 5420;
 };
 
 instance MenuItem_Settings_ZoomOutChoice(MinimapOptionChoice)
 {
     text[0] = "Page Up|Page Down|Home|End|Insert|Delete|Num +|Num -|Off";
-    posy = 4750;
+    posy = 5300;
     onchgsetoption = "ZoomOutKey";
 };
 
 instance MenuItem_Settings_ZoomIn(MinimapOptionLabel)
 {
     text[0] = "Zoom in key";
-    posy = 5420;
+    posy = 5970;
 };
 
 instance MenuItem_Settings_ZoomInChoice(MinimapOptionChoice)
 {
     text[0] = "Page Up|Page Down|Home|End|Insert|Delete|Num +|Num -|Off";
-    posy = 5300;
+    posy = 5850;
     onchgsetoption = "ZoomInKey";
 };

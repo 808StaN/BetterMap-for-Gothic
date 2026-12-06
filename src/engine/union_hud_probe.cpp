@@ -43,9 +43,11 @@ HudFormat format{};
 int terrain_size{};
 ULONGLONG next_upload{};
 enum class InventoryBehavior { move_left = 0, keep_position = 1, hide = 2 };
+enum class CompassLabels { north_only = 0, all = 1, none = 2 };
 bool hud_enabled = true;
 bool preferred_on_left{};
 InventoryBehavior inventory_behavior = InventoryBehavior::move_left;
+CompassLabels compass_labels = CompassLabels::north_only;
 bool show_during_dialogue{};
 bool hud_visible = true;
 bool hud_on_left{};
@@ -187,6 +189,39 @@ void set_panel_visibility() {
         zRND_ALPHA_FUNC_NONE : zRND_ALPHA_FUNC_BLEND);
     view->SetTransparency(hud_visible ? 255 : 0);
     if (bezel) bezel->SetTransparency(hud_visible ? 255 : 0);
+}
+
+void update_compass_labels() {
+    view->ClrPrintwin();
+    if (!hud_visible || compass_labels == CompassLabels::none) return;
+    auto* font = view->GetFont();
+    if (!font) return;
+
+    constexpr int center = screen_extent / 2;
+    const auto dial = attached_dimensions.dial();
+    const int radius = format == HudFormat::square ? center :
+        int(std::lround(dial.edge() * screen_extent / (minimap::bezel_size * dial.canvas_scale())));
+    const zSTRING north("N"), east("E"), south("S"), west("W");
+    const int font_height = font->GetFontY();
+    const int font_width = (std::max)({font->GetFontX(north), font->GetFontX(east),
+        font->GetFontX(south), font->GetFontX(west)});
+    // Keep every letter the same distance from its tick. Allow room for the
+    // longest inward tip of the brass tick and the largest glyph.
+    const int tick_inset = format == HudFormat::square ? 0 :
+        int(std::lround(7.0 * screen_extent / (minimap::bezel_size * dial.canvas_scale())));
+    const int padding = ((std::max)(font_width, font_height) + 1) / 2 + 3;
+    const int inset_x = (std::max)(0, radius - tick_inset - view->anx(padding));
+    const int inset_y = (std::max)(0, radius - tick_inset - view->any(padding));
+    const auto print = [&](int x, int y, const zSTRING& letter) {
+        view->Print(x - view->anx(font->GetFontX(letter)) / 2, y - view->any(font_height) / 2, letter);
+    };
+
+    print(center, center - inset_y, north);
+    if (compass_labels == CompassLabels::all) {
+        print(center + inset_x, center, east);
+        print(center, center + inset_y, south);
+        print(center - inset_x, center, west);
+    }
 }
 
 template<int Size>
@@ -494,6 +529,8 @@ bool attach_panel(HudDimensions dimensions, HudFormat mode, zCTexture* texture, 
     if (overlay) panel->InsertItem(overlay);
     view = panel;
     bezel = overlay;
+    panel->SetFont(zSTRING("font_old_10_white.tga"));
+    panel->SetFontColor(zCOLOR(255, 242, 207));
     // The view holds its own reference. Keep ours so the retired surface can
     // be updated while the last successful image stays attached to the view.
     texture->AddRef();
@@ -503,6 +540,7 @@ bool attach_panel(HudDimensions dimensions, HudFormat mode, zCTexture* texture, 
     format = mode;
     attached_dimensions = dimensions;
     set_panel_visibility();
+    update_compass_labels();
     return true;
 }
 
@@ -585,7 +623,10 @@ bool refresh_union_hud_presentation() noexcept {
     }
     if (hud_visible != visible) {
         hud_visible = visible;
-        if (view && parent == screen) set_panel_visibility();
+        if (view && parent == screen) {
+            set_panel_visibility();
+            update_compass_labels();
+        }
         if (!visible && terrain_worker) terrain_worker->discard();
         if (visible) {
             tiles_changed = true;
@@ -606,6 +647,7 @@ void read_union_hud_options(bool menu_preview) {
     const int inventory = zoptions->ReadInt(section, "InventoryBehavior", 0);
     show_during_dialogue = zoptions->ReadInt(section, "DialogueBehavior", 0) == 1;
     const int size_index = zoptions->ReadInt(section, "MinimapSize", 2);
+    const int compass_index = zoptions->ReadInt(section, "CompassLabels", 0);
     if (!menu_preview) {
         const auto read_key = [&](const char* option, int fallback) {
             const int index = zoptions->ReadInt(section, option, fallback);
@@ -629,6 +671,13 @@ void read_union_hud_options(bool menu_preview) {
     }
 
     if (menu_preview && view && parent == screen) refresh_union_hud_presentation();
+    const auto previous_labels = compass_labels;
+    switch (compass_index) {
+    case 1: compass_labels = CompassLabels::all; break;
+    case 2: compass_labels = CompassLabels::none; break;
+    default: compass_labels = CompassLabels::north_only; break;
+    }
+    if (compass_labels != previous_labels && view && parent == screen) update_compass_labels();
 }
 
 void update_union_hud_zoom_input(bool gameplay) noexcept {
