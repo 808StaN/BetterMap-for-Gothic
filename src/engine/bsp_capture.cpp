@@ -385,6 +385,7 @@ struct TileModels {
     std::uintptr_t vob_id{}, visual_id{}, node_visual_id{};
     std::unordered_set<std::uintptr_t> seen;
     std::optional<float> prop_base;
+    bool front_facing_canopy{};
 
     bool draw_mesh(Capture& capture, const zMAT4& transform, const zCMesh& mesh) {
         if (!mesh.polyList || face >= mesh.numPoly) return true;
@@ -407,6 +408,15 @@ struct TileModels {
             face = 0;
             return false;
         }
+        if (face == 0) {
+            const auto* name = mesh.GetObjectName().ToChar();
+            front_facing_canopy = name &&
+                (_stricmp(name, "NW_NATURE_BIGTREE_356P") == 0 ||
+                 _stricmp(name, "NW_NATURE_BIGTREE_356P.3DS") == 0 ||
+                 _stricmp(name, "NW_NATURE_BIGTREE_356P.MRM") == 0) &&
+                part.material && part.material->texture &&
+                compiled_world_texture_name(*part.material->texture) == "NW_NATURE_TREE_04-C.TEX";
+        }
         const auto& triangle = part.triList[face++];
         if (!part.wedgeList.GetArray() || !mesh.posList.GetArray()) return false;
         std::array<minimap::MapVertex, 3> points;
@@ -418,6 +428,16 @@ struct TileModels {
             const auto& position = reference_positions ? reference_positions[wedge.position] : mesh.posList[wedge.position];
             points[i] = {copy_vector(transform * position),
                 {wedge.texUV[0], wedge.texUV[1]}};
+        }
+        if (front_facing_canopy) {
+            // ZenGin mesh triangles wind clockwise from the front. The large
+            // underside faces of this crown should not occlude it from above.
+            const auto& a = points[0].position;
+            const auto& b = points[1].position;
+            const auto& c = points[2].position;
+            const double projected_winding = (double(b.x) - a.x) * (double(c.z) - a.z) -
+                (double(b.z) - a.z) * (double(c.x) - a.x);
+            if (projected_winding <= 0) return false;
         }
         draw_model_surface(capture, points, true, part.material, prop_base);
         return false;
@@ -933,7 +953,7 @@ struct AtlasBake {
             for (int z = first.z; z <= last.z; ++z) add_subtree({plan.overview_level, {x, z}});
         TileFingerprint hash;
         // Include the decoration rendering revision in the atlas and detail tile keys.
-        hash.add(3); // Cull the large tree's underside canopy faces only in the world mesh.
+        hash.add(2); // Cull the large tree's underside canopy faces in models and the world mesh.
         hash.add(tree.numPolys);
         hash.add(tree.numLeafs);
         hash.add(zFILE_VDFS::s_physical_first != 0);
