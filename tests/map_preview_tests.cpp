@@ -532,5 +532,19 @@ int main() {
     check(corner[6 * stroke_side + 12] == 0xfff9cb70 &&
             corner == render_stroke({{4, 17}, {12, 6}, {18, 19}, {12, 6}, {4, 17}}),
         "rounded route joins keep the gold core and overlapping segments do not increase opacity");
+
+    const auto bend = round_route({{0, 0}, {1000, 0}, {1000, 1000}});
+    const auto middle = bend[bend.size() / 2];
+    check(bend.size() > 5 && bend.front().x == 0 && bend.front().y == 0 &&
+            bend.back().x == 1000 && bend.back().y == 1000 &&
+            bend[1].y == 0 && bend[bend.size() - 2].x == 1000 &&
+            std::abs(middle.x - 975) < 1e-8 && std::abs(middle.y - 25) < 1e-8,
+        "right-angle bends join both legs and keep endpoints and shortcut distance");
+    const auto short_leg = round_route({{0, 0}, {1000, 0}, {1000, 9}, {2000, 9}});
+    check(short_leg[short_leg.size() / 2 - 1].y == 3 && short_leg[short_leg.size() / 2].y == 6,
+        "neighboring bends leave space between them on a short leg");
+    const auto reversal = round_route({{0, 0}, {0, 0}, {100, 0}, {0, 0}});
+    check(reversal.size() == 3 && reversal[1].x == 100,
+        "repeated points are removed without smoothing away a reversal");
     return failures ? 1 : 0;
 }

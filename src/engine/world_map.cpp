@@ -73,6 +73,7 @@ int overview_level{}, bake_percent{-1};
 WorldMapCamera camera;
 std::optional<Point> destination;
 WorldMapRoute route;
+std::vector<Point> route_line;
 bool route_dirty{};
 Vec3 hero_position{};
 Point hero_heading{}, cursor{}, press_origin{};
@@ -357,7 +358,7 @@ std::array<double, 7> route_projection_key() {
 }
 
 void draw_route() {
-    if (route.points.size() < 2) return;
+    if (route_line.size() < 2) return;
     if (route_projection == route_projection_key()) {
         // The coverage is already filtered at screen resolution.
         zrenderer->SetBilerpFilterEnabled(false);
@@ -372,10 +373,8 @@ void draw_route() {
     const auto& port = camera.viewport;
     const MapRect clip{port.left - 3, port.top - 3, port.right + 3, port.bottom + 3};
     for (const auto& [width, color] : {std::pair{6.0, shadow}, std::pair{3.2, gold}}) {
-        for (std::size_t i = 1; i < route.points.size(); ++i) {
-            const auto& a = route.points[i - 1];
-            const auto& b = route.points[i];
-            auto from = camera.project({a.x, -a.z}), to = camera.project({b.x, -b.z});
+        for (std::size_t i = 1; i < route_line.size(); ++i) {
+            auto from = camera.project(route_line[i - 1]), to = camera.project(route_line[i]);
             if (minimap::clip_map_segment(clip, from, to)) stroke(from, to, width, color);
         }
     }
@@ -558,7 +557,7 @@ void release_route_textures() {
 }
 
 void prepare_route_textures(ULONGLONG now) {
-    if (route.points.size() < 2) return;
+    if (route_line.size() < 2) return;
     const auto projection = route_projection_key();
     if (route_projection == projection || now < route_retry_upload) return;
 
@@ -570,10 +569,9 @@ void prepare_route_textures(ULONGLONG now) {
         pixel.outline |= sample.outline;
         pixel.core |= sample.core;
     };
-    auto from = camera.project({route.points.front().x, -route.points.front().z});
-    for (std::size_t i = 1; i < route.points.size(); ++i) {
-        const auto& position = route.points[i];
-        const auto to = camera.project({position.x, -position.z});
+    auto from = camera.project(route_line.front());
+    for (std::size_t i = 1; i < route_line.size(); ++i) {
+        const auto to = camera.project(route_line[i]);
         minimap::rasterize_route_segment(from, to, camera.viewport, add);
         from = to;
     }
@@ -755,6 +753,7 @@ void reset_world_map() noexcept {
     bake_percent = -1;
     destination.reset();
     route = {};
+    route_line.clear();
     world_ready = camera_started = destination_loaded = pin_save_failed = false;
 }
 
@@ -820,6 +819,10 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     if (route_dirty) {
         release_route_textures();
         route = destination ? find_world_map_route(world, *player, position, *destination, world_top, world_bottom) : WorldMapRoute{};
+        std::vector<Point> points;
+        points.reserve(route.points.size());
+        for (const auto& point : route.points) points.push_back({point.x, -point.z});
+        route_line = minimap::round_route(std::move(points));
         route_dirty = false;
     }
     if (!prepare_textures()) {
