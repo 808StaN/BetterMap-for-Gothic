@@ -339,9 +339,10 @@ void __cdecl end_union_hud_load() noexcept {
 
 void update_union_hud_probe() noexcept {
     if (union_load_depth || !ogame || !player || ogame->inLoadSaveGame || ogame->inLevelChange ||
-        ogame->load_screen || ogame->IsOnPause() || !screen || !zrenderer) return;
+        ogame->load_screen || !screen || !zrenderer) return;
     const auto* world = ogame->GetGameWorld();
     if (!world || player->GetHomeWorld() != world) return;
+    if (!refresh_union_hud_presentation() || ogame->IsOnPause()) return;
     const auto& tree = world->bspTree;
     if (!tree.leafList || tree.numLeafs <= 0) return;
     const auto origin = copy_vector(player->GetPositionWorld());

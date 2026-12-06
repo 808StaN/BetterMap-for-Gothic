@@ -25,8 +25,7 @@ std::uint32_t arrow_at(Point p) {
     return argb(depth < 1.65 ? 0x272017 : p.x < 16 ? 0xf6d598 : 0xc49b59, depth + 1.0);
 }
 
-std::uint32_t bezel_at(double dx, double dy, double r) {
-    constexpr double edge = bezel_size / 2.0 * dial_radius;
+std::uint32_t bezel_at(double dx, double dy, double r, double edge) {
     // Four engraved ticks, with the longer brass notch marking +Z.
     if (std::abs(dx) < 1.7 && dy < -(edge - 7) && dy > -(edge + 5)) return argb(0xd0b57d, 1);
     if (((std::abs(dx) < 1.4 && dy > edge - 4) || (std::abs(dy) < 1.4 && std::abs(dx) > edge - 4)) &&
@@ -49,14 +48,13 @@ struct DialSample {
     }
 };
 
-DialSample dial_sample(int x, int y, int size) {
-    constexpr double half = bezel_size / 2.0;
-    constexpr double edge = half * dial_radius;
-    const double scale = double(bezel_size) / size;
-    const double dx = (x + 0.5) * scale - half, dy = (y + 0.5) * scale - half;
+DialSample dial_sample(int x, int y, int size, HudDial dial = {}) {
+    const double edge = dial.edge();
+    const double scale = bezel_size * dial.canvas_scale() / size;
+    const double dx = (x + 0.5 - size / 2.0) * scale, dy = (y + 0.5 - size / 2.0) * scale;
     const auto r = std::hypot(dx, dy);
     if (r >= edge + 7.7) return {};
-    const auto rim = bezel_at(dx, dy, r);
+    const auto rim = bezel_at(dx, dy, r, edge);
     const double a = (rim >> 24) / 255.0;
     const double m = std::clamp((edge + 1.0 - r) / scale + 0.5, 0.0, 1.0) * (1 - a);
     return {((rim >> 16) & 255) * a, ((rim >> 8) & 255) * a, (rim & 255) * a, m, a + m};
@@ -116,11 +114,11 @@ Rgb hud_marker_pixel(Rgb background, Point heading, int x, int y, int size, doub
 std::uint32_t bezel_pixel(int x, int y) {
     constexpr double half = bezel_size / 2.0;
     const auto dx = x + 0.5 - half, dy = y + 0.5 - half;
-    return bezel_at(dx, dy, std::hypot(dx, dy));
+    return bezel_at(dx, dy, std::hypot(dx, dy), HudDial{}.edge());
 }
 
-std::uint32_t hud_dial_pixel(Rgb map, int x, int y, int size) {
-    return dial_sample(x, y, size).compose(map);
+std::uint32_t hud_dial_pixel(Rgb map, int x, int y, int size, HudDial dial) {
+    return dial_sample(x, y, size, dial).compose(map);
 }
 
 std::uint32_t hud_dial_pixel_256(Rgb map, int x, int y) {
@@ -146,21 +144,19 @@ std::uint32_t hud_dial_pixel_256(Rgb map, int x, int y) {
     return dial[y * 256 + x].compose(map);
 }
 
-std::uint16_t hud_terrain_argb1555(Rgb map, int x, int y) {
-    constexpr double half = bezel_size / 2.0;
-    constexpr double edge = half * dial_radius + 1.6;
-    const double dx = x + 0.5 - half, dy = y + 0.5 - half;
+std::uint16_t hud_terrain_argb1555(Rgb map, int x, int y, int size, HudDial dial) {
+    const double edge = (dial.edge() + 1.6) * size / (bezel_size * dial.canvas_scale());
+    const double dx = x + 0.5 - size / 2.0, dy = y + 0.5 - size / 2.0;
     // Hide the terrain cutoff underneath the opaque part of the bezel.
     const unsigned alpha = dx * dx + dy * dy < edge * edge ? 0x8000 : 0;
     const auto channel = [](unsigned value) { return (value * 31 + 127) / 255; };
     return static_cast<std::uint16_t>(alpha | (channel(map.r) << 10) | (channel(map.g) << 5) | channel(map.b));
 }
 
-std::uint16_t hud_bezel_argb4444(int x, int y, int size) {
-    constexpr double half = bezel_size / 2.0;
-    constexpr double edge = half * dial_radius;
-    const double scale = double(bezel_size) / size;
-    const double dx = (x + 0.5) * scale - half, dy = (y + 0.5) * scale - half;
+std::uint16_t hud_bezel_argb4444(int x, int y, int size, HudDial dial) {
+    const double edge = dial.edge();
+    const double scale = bezel_size * dial.canvas_scale() / size;
+    const double dx = (x + 0.5 - size / 2.0) * scale, dy = (y + 0.5 - size / 2.0) * scale;
     const double inner = edge - 7 - scale, outer = edge + 7.7 + scale;
     const double distance_squared = dx * dx + dy * dy;
     if (distance_squared < inner * inner || distance_squared > outer * outer) return 0;
@@ -171,7 +167,7 @@ std::uint16_t hud_bezel_argb4444(int x, int y, int size) {
     for (double sy : {-0.25, 0.25}) {
         for (double sx : {-0.25, 0.25}) {
             const double px = dx + sx * scale, py = dy + sy * scale;
-            const auto pixel = bezel_at(px, py, std::hypot(px, py));
+            const auto pixel = bezel_at(px, py, std::hypot(px, py), edge);
             const auto a = pixel >> 24;
             alpha += a;
             r += ((pixel >> 16) & 255) * a;
