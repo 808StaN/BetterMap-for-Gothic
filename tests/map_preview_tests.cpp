@@ -107,9 +107,14 @@ int main() {
     check(hud_terrain_argb1555({22, 23, 24}, 128, 128) ==
         hud_terrain_argb1555({22, 23, 24}, 129, 128),
         "flat terrain colors are independent of pixel position");
-    check(hud_bezel_argb4444(128, 128) == 0 && hud_bezel_argb4444(0, 0) == 0 &&
-        (hud_bezel_argb4444(128, 9) >> 12) == 15,
+    check(hud_bezel_argb4444(128, 128, 256) == 0 && hud_bezel_argb4444(0, 0, 256) == 0 &&
+        (hud_bezel_argb4444(128, 9, 256) >> 12) == 15,
         "bezel overlay leaves the terrain and corners clear and covers the terrain cutoff");
+    check(hud_bezel_argb4444(256, 256, 512) == 0 && hud_bezel_argb4444(0, 0, 512) == 0 &&
+        (hud_bezel_argb4444(256, 18, 512) >> 12) == 15,
+        "512px bezel keeps the same normalized layout");
+    check(hud_bezel_argb4444(259, 28, 512) == 0x8cb7,
+        "a partially covered compass tick has smooth alpha without darkening its brass color");
     check(hud_marker_pixel(background, {0, -1}, 128, 108, 256) != background &&
         hud_marker_pixel(background, {0, -1}, 128, 98, 256) == background,
         "the smaller arrow has a shorter tip at 256 pixels");

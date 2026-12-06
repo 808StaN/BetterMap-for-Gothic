@@ -71,14 +71,14 @@ void write_terrain(void* buffer, int pitch, minimap::Vec3 position, minimap::Poi
     }
 }
 
-zCTexture* upload_preview(minimap::Vec3 position, minimap::Point heading, HudFormat mode) {
+zCTexture* upload_preview(minimap::Vec3 position, minimap::Point heading, HudFormat mode, int bezel_size = 256) {
     auto* texture = zrenderer->CreateTexture();
     if (!texture) return nullptr;
     constexpr int dial_size = 256;
     const bool dial = mode != HudFormat::square;
     const bool full_color = mode == HudFormat::full_color;
     const bool layered = mode == HudFormat::layered;
-    const int upload_size = dial ? dial_size : 128;
+    const int upload_size = mode == HudFormat::bezel ? bezel_size : (dial ? dial_size : 128);
     zCTextureInfo info;
     info.texFormat = full_color ? zRND_TEX_FORMAT_ARGB_8888 :
         layered ? zRND_TEX_FORMAT_ARGB_1555 :
@@ -101,7 +101,7 @@ zCTexture* upload_preview(minimap::Vec3 position, minimap::Point heading, HudFor
     if (ready && mode == HudFormat::bezel) {
         for (int y = 0; y < upload_size; ++y) {
             auto* row = reinterpret_cast<std::uint16_t*>(static_cast<unsigned char*>(buffer) + y * pitch);
-            for (int x = 0; x < upload_size; ++x) row[x] = minimap::hud_bezel_argb4444(x, y);
+            for (int x = 0; x < upload_size; ++x) row[x] = minimap::hud_bezel_argb4444(x, y, upload_size);
         }
     } else if (ready) {
         if (dial) write_terrain<dial_size>(buffer, pitch, position, heading, mode);
@@ -154,8 +154,14 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction) noexcept 
         texture = upload_preview(position, heading, format);
     }
     zCTexture* rim_texture{};
+    int rim_size = 512;
     if (texture && !view && format == HudFormat::layered) {
-        rim_texture = upload_preview({}, {}, HudFormat::bezel);
+        rim_texture = upload_preview({}, {}, HudFormat::bezel, rim_size);
+        if (!rim_texture) {
+            log_line("union-hud: 512px bezel rejected; trying 256px");
+            rim_size = 256;
+            rim_texture = upload_preview({}, {}, HudFormat::bezel, rim_size);
+        }
         if (!rim_texture) {
             texture->Release();
             texture = nullptr;
@@ -218,7 +224,9 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction) noexcept 
             log_line("union-hud: native-resolution terrain sampling with triangular filter");
             log_line(square_fallback ? "union-hud: live screen view attached (RGB565 128)" :
                 format == HudFormat::full_color ? "union-hud: live screen view attached (ARGB8888 256)" :
-                overlay ? "union-hud: live screen view attached (ARGB1555 terrain + ARGB4444 bezel)" :
+                overlay ? (rim_size == 512 ?
+                    "union-hud: live screen view attached (ARGB1555 terrain + ARGB4444 bezel 512)" :
+                    "union-hud: live screen view attached (ARGB1555 terrain + ARGB4444 bezel 256)") :
                 "union-hud: live screen view attached (dithered ARGB4444 256; bezel sampled at 512)");
         } else {
             log_line("union-hud: could not create screen view");

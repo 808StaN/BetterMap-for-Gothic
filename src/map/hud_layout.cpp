@@ -156,12 +156,36 @@ std::uint16_t hud_terrain_argb1555(Rgb map, int x, int y) {
     return static_cast<std::uint16_t>(alpha | (channel(map.r) << 10) | (channel(map.g) << 5) | channel(map.b));
 }
 
-std::uint16_t hud_bezel_argb4444(int x, int y) {
-    const auto pixel = bezel_pixel(x, y);
-    const auto channel = [&](int shift) { return (((pixel >> shift) & 255) + 8) / 17; };
-    const auto alpha = channel(24);
-    if (!alpha) return 0;
-    return static_cast<std::uint16_t>((alpha << 12) | (channel(16) << 8) | (channel(8) << 4) | channel(0));
+std::uint16_t hud_bezel_argb4444(int x, int y, int size) {
+    constexpr double half = bezel_size / 2.0;
+    constexpr double edge = half * dial_radius;
+    const double scale = double(bezel_size) / size;
+    const double dx = (x + 0.5) * scale - half, dy = (y + 0.5) * scale - half;
+    const double inner = edge - 7 - scale, outer = edge + 7.7 + scale;
+    const double distance_squared = dx * dx + dy * dy;
+    if (distance_squared < inner * inner || distance_squared > outer * outer) return 0;
+
+    // Average coverage before quantizing, weighting colors by their alpha so
+    // transparent samples do not darken the anti-aliased edge.
+    unsigned alpha{}, r{}, g{}, b{};
+    for (double sy : {-0.25, 0.25}) {
+        for (double sx : {-0.25, 0.25}) {
+            const double px = dx + sx * scale, py = dy + sy * scale;
+            const auto pixel = bezel_at(px, py, std::hypot(px, py));
+            const auto a = pixel >> 24;
+            alpha += a;
+            r += ((pixel >> 16) & 255) * a;
+            g += ((pixel >> 8) & 255) * a;
+            b += (pixel & 255) * a;
+        }
+    }
+    const auto opacity = (alpha + 34) / 68;
+    if (!opacity) return 0;
+    const auto channel = [alpha](unsigned weighted) {
+        const auto step = 17 * alpha;
+        return (weighted + step / 2) / step;
+    };
+    return static_cast<std::uint16_t>((opacity << 12) | (channel(r) << 8) | (channel(g) << 4) | channel(b));
 }
 
 std::uint16_t hud_argb4444(std::uint32_t pixel, int x, int y) {

@@ -21,7 +21,7 @@ std::uint32_t bezel_pixel(int x, int y);
 std::uint32_t hud_dial_pixel(Rgb map, int x, int y, int size);
 std::uint32_t hud_dial_pixel_256(Rgb map, int x, int y);
 std::uint16_t hud_terrain_argb1555(Rgb map, int x, int y);
-std::uint16_t hud_bezel_argb4444(int x, int y);
+std::uint16_t hud_bezel_argb4444(int x, int y, int size);
 std::uint16_t hud_argb4444(std::uint32_t argb, int x, int y);
 std::uint32_t arrow_pixel(int x, int y);
 
