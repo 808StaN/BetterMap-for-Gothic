@@ -264,7 +264,8 @@ std::uint32_t destination_pin_texture_pixel(int x, int y) {
     const Point center{(x + 0.5) * texel - destination_pin_canvas / 2,
         (y + 0.5) * texel - destination_pin_canvas + destination_pin_tip_inset};
     return sample_marker([&](double sx, double sy) {
-        return destination_pin_at({center.x + sx, center.y + sy});
+        // Sample one screen pixel's footprint in the unscaled pin geometry.
+        return destination_pin_at({center.x + sx / destination_pin_scale, center.y + sy / destination_pin_scale});
     }, pin_outline);
 }
 

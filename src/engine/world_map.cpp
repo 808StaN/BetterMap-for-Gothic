@@ -379,16 +379,18 @@ void draw_route() {
 }
 
 void draw_destination_pin(Point tip) {
+    constexpr auto scale = minimap::destination_pin_scale;
     if (destination_pin) {
-        constexpr auto canvas = minimap::destination_pin_canvas;
-        const double bottom = tip.y + minimap::destination_pin_tip_inset;
+        constexpr auto canvas = minimap::destination_pin_canvas * scale;
+        const double bottom = tip.y + minimap::destination_pin_tip_inset * scale;
         quad(destination_pin, {tip.x - canvas / 2, bottom - canvas, tip.x + canvas / 2, bottom},
             {0, 0, 1, 1}, untinted);
         return;
     }
-    draw_triangle({tip.x - 4, tip.y - 16}, {tip.x + 4, tip.y - 16}, tip, shadow);
-    diamond({tip.x, tip.y - 17}, 8, brass);
-    diamond({tip.x, tip.y - 17}, 4, {134, 59, 49});
+    draw_triangle({tip.x - 4 * scale, tip.y - 16 * scale}, {tip.x + 4 * scale, tip.y - 16 * scale}, tip, shadow);
+    const Point head{tip.x, tip.y - 17 * scale};
+    diamond(head, 8 * scale, brass);
+    diamond(head, 4 * scale, {134, 59, 49});
 }
 
 void draw_arrow(zCTexture* texture, Point center, Point heading, Rgb fallback) {

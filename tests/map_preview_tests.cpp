@@ -539,10 +539,10 @@ int main() {
         "the wider core adds a screen pixel row while retaining the dark antialiased border");
 
     constexpr int pin_center = destination_pin_texture_size / 2;
-    const auto stone = destination_pin_texture_pixel(pin_center, 20);
+    const auto stone = destination_pin_texture_pixel(pin_center, 20 * destination_pin_scale);
     check((stone >> 24) == 255 && ((stone >> 16) & 255) > 2 * ((stone >> 8) & 255),
         "the destination pin has an opaque red stone");
-    const auto tip = destination_pin_texture_pixel(pin_center, destination_pin_texture_size - 4) >> 24;
+    const auto tip = destination_pin_texture_pixel(pin_center, destination_pin_texture_size - 3 * destination_pin_scale - 1) >> 24;
     check(tip > 0 && tip < 255 &&
             destination_pin_texture_pixel(pin_center, destination_pin_texture_size - 1) >> 24 == 0,
         "the destination pin tapers to a point with transparent padding beneath it");
