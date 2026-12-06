@@ -75,8 +75,9 @@ void check_activation_key_released() {
 }
 
 bool consume_menu_key(zCMenu* menu, int key) {
-    const bool enter = key == KEY_RETURN || key == KEY_NUMPADENTER;
-    if ((!editing && !enter) || !key || !zoptions || !zinput || !hWndApp || GetForegroundWindow() != hWndApp ||
+    // Gothic's menu treats a left click like Enter on the selected row.
+    const bool activate = key == KEY_RETURN || key == KEY_NUMPADENTER || key == MOUSE_BUTTONLEFT;
+    if ((!editing && !activate) || !key || !zoptions || !zinput || !hWndApp || GetForegroundWindow() != hWndApp ||
         menu != zCMenu::GetActive() || !is_settings_menu(menu)) return false;
 
     if (!editing) {
@@ -86,7 +87,7 @@ bool consume_menu_key(zCMenu* menu, int key) {
             if (active == zCMenuItem::GetByName(zSTRING(bindings[index].label_item)) &&
                 zCMenuItem::GetByName(zSTRING(bindings[index].value_item))) {
                 editing = index;
-                activation_key = key;
+                activation_key = is_keyboard_key(key) ? key : 0;
                 show_binding(index, 0, "Press a key...");
                 zinput->ResetRepeatKey(1);
                 return true;
