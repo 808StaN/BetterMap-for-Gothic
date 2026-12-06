@@ -1,4 +1,5 @@
 #include "map/preview.hpp"
+#include "map/interior_plan.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -40,11 +41,29 @@ Point Region::project(Vec3 point, int size) const {
     return {half + (point.x - x) / radius * half, half - (point.z - z) / radius * half};
 }
 
-Preview::Preview(Region region)
-    : region_(region), pixels_(size * size, {25, 27, 24}), height_(size * size, empty), textured_(size * size) {
+Preview::Preview(Region region, const InteriorPlan* interior)
+    : region_(region), pixels_(size * size, interior ? Rgb{22, 23, 24} : Rgb{25, 27, 24}),
+      height_(size * size, empty), textured_(size * size) {
     if (!std::isfinite(region.x) || !std::isfinite(region.z) ||
         !std::isfinite(region.radius) || region.radius <= 0) {
         throw std::invalid_argument("invalid map region");
+    }
+    if (interior) {
+        floor_.resize(size * size, float(empty));
+        constexpr float cell_half = InteriorPlan::spacing * 0.5f;
+        const auto min = interior->mins(), max = interior->maxs();
+        const auto top_left = region.project({min.x - cell_half, 0, max.z + cell_half}, size);
+        const auto bottom_right = region.project({max.x + cell_half, 0, min.z - cell_half}, size);
+        const auto limit = [](double coordinate) { return int(std::clamp(coordinate, 0.0, double(size))); };
+        const int first_x = limit(top_left.x), end_x = limit(std::ceil(bottom_right.x));
+        const int first_z = limit(top_left.y), end_z = limit(std::ceil(bottom_right.y));
+        const double step = 2 * region.radius / size;
+        for (int z = first_z; z < end_z; ++z) {
+            for (int x = first_x; x < end_x; ++x) {
+                floor_[z * size + x] = interior->floor_at(float(region.x - region.radius + (x + 0.5) * step),
+                    float(region.z + region.radius - (z + 0.5) * step)).value_or(float(empty));
+            }
+        }
     }
 }
 
@@ -92,7 +111,13 @@ void Preview::rasterize(MapVertex a, MapVertex b, MapVertex c, Rgb color,
             if (wa < 0 || wb < 0 || wc < 0) continue;
             const double h = (wa * a.position.y + wb * b.position.y + wc * c.position.y) * inverse_area;
             const auto idx = y * size + x;
-            if (h <= height_[idx]) continue;
+            double priority = h;
+            if (!floor_.empty()) {
+                const double offset = h - floor_[idx];
+                if (offset > interior_above_floor || offset < -interior_below_floor) continue;
+                priority = -std::abs(offset);
+            }
+            if (priority <= height_[idx]) continue;
             auto pixel = fallback;
             if (texture) {
                 const double u = (wa * a.uv.x + wb * b.uv.x + wc * c.uv.x) * inverse_area;
@@ -106,7 +131,7 @@ void Preview::rasterize(MapVertex a, MapVertex b, MapVertex c, Rgb color,
             }
             textured_[idx] = texture != nullptr;
             if (height_[idx] == empty) ++coverage_;
-            height_[idx] = h;
+            height_[idx] = priority;
             pixels_[idx] = pixel;
         }
     }

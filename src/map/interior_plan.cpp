@@ -1,9 +1,12 @@
 #include "map/interior_plan.hpp"
 
+#include <algorithm>
 #include <limits>
 
 namespace minimap {
-InteriorPlan::InteriorPlan(Vec3 seed) : seed_(seed) {
+InteriorPlan::InteriorPlan(Vec3 seed) : seed_(seed),
+    grid_center_{std::round(seed.x / spacing) * spacing, seed.y, std::round(seed.z / spacing) * spacing},
+    mins_(grid_center_), maxs_(grid_center_) {
     floors_.fill(-std::numeric_limits<float>::infinity());
     floors_[center] = seed.y;
 }
@@ -14,26 +17,21 @@ float InteriorPlan::height(int x, int z) const noexcept {
 }
 
 std::optional<float> InteriorPlan::floor_at(float x, float z) const noexcept {
-    const int column = int(std::floor((x - seed_.x) / spacing + half + 0.5));
-    const int row = int(std::floor((z - seed_.z) / spacing + half + 0.5));
+    const int column = int(std::floor((x - grid_center_.x) / spacing + half + 0.5));
+    const int row = int(std::floor((z - grid_center_.z) / spacing + half + 0.5));
     const float y = height(column, row);
     return std::isfinite(y) ? std::optional{y} : std::nullopt;
 }
 
-Rgb InteriorPlan::pixel(double x, double z) const noexcept {
-    const double u = (x - seed_.x) / spacing + half + 0.5;
-    const double v = (z - seed_.z) / spacing + half + 0.5;
-    if (u < 0 || u >= side || v < 0 || v >= side) return {22, 23, 24};
-    const int column = int(u), row = int(v);
-    if (!std::isfinite(height(column, row))) return {22, 23, 24};
+Vec3 InteriorPlan::position(int x, int z, float y) const noexcept {
+    return {grid_center_.x + (x - half) * spacing, y, grid_center_.z + (z - half) * spacing};
+}
 
-    constexpr double edge = 0.22;
-    const bool outline =
-        (u - column < edge && !std::isfinite(height(column - 1, row))) ||
-        (u - column > 1 - edge && !std::isfinite(height(column + 1, row))) ||
-        (v - row < edge && !std::isfinite(height(column, row - 1))) ||
-        (v - row > 1 - edge && !std::isfinite(height(column, row + 1)));
-    return outline ? Rgb{161, 143, 111} : Rgb{105, 94, 76};
+void InteriorPlan::set_floor(int x, int z, float y) noexcept {
+    floors_[z * side + x] = y;
+    const auto p = position(x, z, y);
+    mins_ = {std::min(mins_.x, p.x), std::min(mins_.y, y), std::min(mins_.z, p.z)};
+    maxs_ = {std::max(maxs_.x, p.x), std::max(maxs_.y, y), std::max(maxs_.z, p.z)};
 }
 
 InteriorPlanBuilder::InteriorPlanBuilder(Vec3 seed) : plan_(seed) {
@@ -41,9 +39,4 @@ InteriorPlanBuilder::InteriorPlanBuilder(Vec3 seed) : plan_(seed) {
     pending_.push_back(InteriorPlan::center);
 }
 
-Vec3 InteriorPlanBuilder::position(int x, int z, float y) const noexcept {
-    const auto seed = plan_.seed();
-    return {seed.x + (x - InteriorPlan::half) * InteriorPlan::spacing, y,
-        seed.z + (z - InteriorPlan::half) * InteriorPlan::spacing};
-}
 } // namespace minimap

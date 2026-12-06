@@ -2,12 +2,15 @@
 
 #include "engine/tile_disk_cache.hpp"
 
-namespace minimap { class InteriorPlan; }
+#include <map>
+#include <optional>
 
 namespace Gothic_II_Addon {
+using HudTileSet = std::map<minimap::TileKey, HudTilePixels>;
+
 bool has_union_hud_tile(minimap::TileKey key) noexcept;
 bool set_union_hud_tile(const HudTile& tile);
-void set_union_hud_interior(std::shared_ptr<const minimap::InteriorPlan> plan, bool switch_floor);
+void set_union_hud_interior(std::optional<HudTileSet> tiles, bool switch_floor);
 void trim_union_hud_tiles(minimap::TileKey center, double reach) noexcept;
 double union_hud_capture_radius() noexcept;
 void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double capture_ms) noexcept;

@@ -20,10 +20,14 @@ struct Region {
     Point project(Vec3 point, int size) const;
 };
 
+class InteriorPlan;
+
 class Preview {
 public:
     static constexpr int size = 256;
-    explicit Preview(Region region);
+    explicit Preview(Region region, const InteriorPlan* interior = nullptr);
+    static constexpr float interior_below_floor = 95;
+    static constexpr float interior_above_floor = 53;
     void add(Vec3 a, Vec3 b, Vec3 c, Rgb color);
     void add_surface(MapVertex a, MapVertex b, MapVertex c, Rgb fallback,
         const Texture* texture, bool cutout);
@@ -41,6 +45,7 @@ private:
     Region region_;
     std::vector<Rgb> pixels_;
     std::vector<double> height_;
+    std::vector<float> floor_;
     std::vector<std::uint8_t> textured_;
     std::size_t coverage_{}, textured_coverage_{};
 };

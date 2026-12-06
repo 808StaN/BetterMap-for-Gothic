@@ -2,12 +2,10 @@
 
 #include "core/log.hpp"
 #include "engine/interior_map.hpp"
-#include "engine/union_hud_probe.hpp"
 #include "map/interior_plan.hpp"
 
 #include <chrono>
 #include <cmath>
-#include <cstdio>
 #include <memory>
 #include <optional>
 
@@ -72,11 +70,12 @@ private:
 };
 
 std::unique_ptr<InteriorPlanBuilder> builder;
-Clock::time_point next_detection, next_publish;
-unsigned outside_samples{};
+InteriorMapSnapshot snapshot;
+Clock::time_point next_detection;
+std::optional<Clock::time_point> mode_change, floor_change;
 std::size_t published_coverage{};
 bool replace_floor{};
-bool plan_visible{};
+bool checked_roof{};
 
 bool has_roof(InteriorTrace& trace, const oCNpc& hero, Vec3 floor) {
     // Avoid switching for a roof edge, a beam or a single probe at a doorway.
@@ -93,23 +92,39 @@ bool has_roof(InteriorTrace& trace, const oCNpc& hero, Vec3 floor) {
 void begin_plan(Vec3 floor, bool switching_floor) {
     builder = std::make_unique<InteriorPlanBuilder>(floor);
     published_coverage = 0;
-    next_publish = {};
     replace_floor = switching_floor;
+    floor_change.reset();
+}
+
+bool confirm_mode(bool indoors, Clock::time_point now) {
+    const bool first_check = !checked_roof;
+    checked_roof = true;
+    if (indoors == bool(builder)) {
+        mode_change.reset();
+        return false;
+    }
+    if (!mode_change) mode_change = now;
+    const auto delay = indoors ? 150ms : 250ms;
+    if (!first_check && now - *mode_change < delay) return false;
+    mode_change.reset();
+    return true;
 }
 } // namespace
 
 void reset_interior_map() noexcept {
     builder.reset();
-    outside_samples = 0;
+    snapshot = {};
+    mode_change.reset();
+    floor_change.reset();
     published_coverage = 0;
-    next_detection = next_publish = {};
-    replace_floor = plan_visible = false;
+    next_detection = {};
+    replace_floor = checked_roof = false;
 }
 
-bool update_interior_map(oCWorld& world, oCNpc& hero, Vec3 position, Clock::time_point deadline) {
+const InteriorMapSnapshot& update_interior_map(oCWorld& world, oCNpc& hero, Vec3 position, Clock::time_point deadline) {
     const auto now = Clock::now();
     const bool detect = now >= next_detection;
-    if (!detect && (!builder || builder->complete())) return plan_visible;
+    if (!detect && (!builder || builder->complete())) return snapshot;
 
     InteriorTrace trace(world);
     const bool enclosed_world = world.bspTree.bspTreeMode == zBSP_MODE_INDOOR;
@@ -117,12 +132,14 @@ bool update_interior_map(oCWorld& world, oCNpc& hero, Vec3 position, Clock::time
         next_detection = now + 75ms;
         if (const auto y = trace.floor(position, 25, 155)) {
             const Vec3 floor{position.x, *y, position.z};
-            if (enclosed_world || has_roof(trace, hero, floor)) {
-                outside_samples = 0;
-                if (!builder) {
+            const bool indoors = enclosed_world || has_roof(trace, hero, floor);
+            const bool mode_confirmed = confirm_mode(indoors, now);
+            if (indoors) {
+                if (!builder && mode_confirmed) {
                     begin_plan(floor, true);
+                    snapshot.active = true;
                     log_line("union-hud: interior plan entered");
-                } else {
+                } else if (builder) {
                     const auto& plan = builder->plan();
                     const Vec3 seed = plan.seed();
                     const auto mapped = plan.floor_at(floor.x, floor.z);
@@ -131,20 +148,29 @@ bool update_interior_map(oCWorld& world, oCNpc& hero, Vec3 position, Clock::time
                     // mapped floor at the current position rather than the seed.
                     const bool different_floor = mapped ? std::abs(*mapped - floor.y) > layer_change :
                         std::abs(seed.y - floor.y) > layer_change && distance >= InteriorPlan::spacing;
-                    if (different_floor || distance >= 3 * recenter_distance || (builder->complete() &&
+                    if (different_floor) {
+                        if (!floor_change) floor_change = now;
+                        if (now - *floor_change >= 75ms) begin_plan(floor, true);
+                    } else if (distance >= 3 * recenter_distance || (builder->complete() &&
                         (distance >= recenter_distance || (!mapped && distance >= 2 * InteriorPlan::spacing)))) {
-                        begin_plan(floor, different_floor);
+                        begin_plan(floor, replace_floor);
+                    } else {
+                        floor_change.reset();
                     }
                 }
-            } else if (builder && ++outside_samples >= 2) {
-                reset_interior_map();
-                next_detection = now + 75ms;
-                set_union_hud_interior(nullptr, true);
-                log_line("union-hud: interior plan exited");
-                return false;
+            } else {
+                floor_change.reset();
+                if (mode_confirmed) {
+                    builder.reset();
+                    snapshot.plan.reset();
+                    snapshot.active = false;
+                    log_line("union-hud: interior plan exited");
+                    return snapshot;
+                }
             }
         } else {
-            outside_samples = 0;
+            mode_change.reset();
+            floor_change.reset();
         }
     }
 
@@ -154,24 +180,16 @@ bool update_interior_map(oCWorld& world, oCNpc& hero, Vec3 position, Clock::time
             builder->advance([&](Vec3 from, Vec3 to) { return trace.connected_floor(from, to, enclosed_world); });
         }
         const auto coverage = builder->coverage();
-        // Keep the previous view during ordinary recentering. Publish a new
-        // floor as soon as the nearby part is sampled and then fill it in.
-        const bool ready = !plan_visible || builder->complete() ||
-            (replace_floor && coverage >= 8) || (published_coverage && now >= next_publish);
+        // Two snapshots at most: the nearby floor on entry, then the full
+        // connected area. Recentring on the same floor publishes once.
+        const bool ready = builder->complete() || (replace_floor && coverage >= 12);
         if (ready && coverage != published_coverage) {
-            set_union_hud_interior(std::make_shared<const InteriorPlan>(builder->plan()), replace_floor);
-            if (replace_floor) {
-                char message[128];
-                std::snprintf(message, sizeof(message), "union-hud: interior floor shown (y=%.0f, cells=%zu)",
-                    builder->plan().seed().y, coverage);
-                log_line(message);
-            }
-            plan_visible = true;
-            next_publish = now + 80ms;
+            snapshot.plan = std::make_shared<const InteriorPlan>(builder->plan());
+            if (replace_floor) ++snapshot.layer;
             published_coverage = coverage;
             replace_floor = false;
         }
     }
-    return plan_visible;
+    return snapshot;
 }
 } // namespace Gothic_II_Addon

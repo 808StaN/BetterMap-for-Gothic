@@ -58,9 +58,19 @@ int main() {
         "a blocked edge still lets the plan reach a floor via another route");
     check(!lower.plan().floor_at(0, -60) && !upper.plan().floor_at(0, -60),
         "an opening with too large a vertical step does not extend the plan");
-    check(lower.plan().pixel(0, -26) != lower.plan().pixel(0, 0) &&
-        lower.plan().pixel(0, -32) == Rgb{22, 23, 24},
-        "interior borders distinguish reachable floors from empty space");
+    const InteriorPlan shifted({12, 0, -17});
+    check(shifted.floor_at(-29, 29) == 0 && !shifted.floor_at(31, 29),
+        "interior floor samples share a fixed world grid across small changes to the seed");
+    Preview interior({0, 0, 100}, &lower.plan());
+    const MapVertex ia{{-80, -40, 80}, {0, 0}}, ib{{80, 40, 80}, {0, 0}}, ic{{-80, -40, -80}, {0, 0}};
+    const auto floor_texture = Texture::decode(TextureFormat::rgb8, 1, 1, 3,
+        std::array<std::uint8_t, 3>{12, 230, 41});
+    interior.add_surface(ia, ib, ic, red, &floor_texture, false);
+    check(interior.pixel(96, 90).g > 150 && interior.pixel(52, 180) == Rgb{22, 23, 24},
+        "interior rasterization keeps the real texture only on the reachable sloped floor");
+    const auto painted_floor = interior.pixel(96, 90);
+    interior.add({-80, 300, 80}, {80, 300, 80}, {-80, 300, -80}, blue);
+    check(interior.pixel(96, 90) == painted_floor, "an overlapping roof cannot overwrite the interior floor");
 
     const Preview blank({0, 0, 4000});
     const auto background = blank.pixel(0, 0);
@@ -120,6 +130,12 @@ int main() {
     const auto fallback_taps = hud_filter_axis<3>(-0.125 * tile_texel_world);
     check(hud_filter_pixel(fallback_taps, fallback_taps, [=](TileKey, int, int) { return red; }) == red,
         "the wider fallback filter preserves constant colors");
+    const auto wide_before = hud_filter_axis<7>(-0.1 * tile_texel_world, 4.5);
+    const auto wide_after = hud_filter_axis<7>(0.1 * tile_texel_world, 4.5);
+    const auto before_pan = hud_filter_pixel(wide_before, wide_before, edge);
+    const auto after_pan = hud_filter_pixel(wide_after, wide_after, edge);
+    check(before_pan.r < 100 && after_pan.r > 100 && after_pan.r - before_pan.r < 10,
+        "the zoomed-out filter blends an edge smoothly as the view pans across it");
     const auto check_row_filter = [&]<int Radius>() {
         constexpr int width = 24;
         std::array<std::array<TileTap, 2 * Radius + 1>, width> xs;

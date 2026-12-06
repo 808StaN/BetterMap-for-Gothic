@@ -16,6 +16,7 @@
 #include "engine/interior_map.hpp"
 #include "engine/union_hud_probe.hpp"
 #include "map/hud_layout.hpp"
+#include "map/interior_plan.hpp"
 #endif
 
 #include <algorithm>
@@ -27,6 +28,7 @@
 #include <cstdio>
 #include <deque>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -189,8 +191,19 @@ struct Capture {
 
 #ifdef GOTHIC_MINIMAP_UNION_HUD
     TileFingerprint geometry;
+    std::optional<std::pair<float, float>> floor_band;
     unsigned reads{}, unavailable{}, cutouts_before_cache_in{};
     bool missing_texture{};
+    Capture(minimap::Region region, const minimap::InteriorPlan& plan)
+        : region(region), preview(region, &plan), forward{}, flat(false),
+          floor_band{{plan.mins().y - minimap::Preview::interior_below_floor,
+              plan.maxs().y + minimap::Preview::interior_above_floor}} {}
+
+    bool overlaps(const zTBBox3D& bounds) const {
+        return region.overlaps(bounds.mins[0], bounds.mins[2], bounds.maxs[0], bounds.maxs[2]) &&
+            (!floor_band || (bounds.mins[1] <= floor_band->second && bounds.maxs[1] >= floor_band->first));
+    }
+
     const minimap::Texture* texture_for(zCTexture* source) {
         if (!source) return nullptr;
         auto name = compiled_world_texture_name(*source);
@@ -240,19 +253,27 @@ struct Capture {
         if (!seen.insert(reinterpret_cast<std::uintptr_t>(&poly)).second) return;
         PolygonSurface surface;
         if (!read_polygon_surface(poly, flat, surface) || !surface.bounds.overlaps(region)) return;
+        const auto points = std::span(surface.points).first(poly.polyNumVert);
 #ifdef GOTHIC_MINIMAP_UNION_HUD
-        geometry.add_wide(fingerprint_polygon(poly, surface));
+        if (!floor_band) geometry.add_wide(fingerprint_polygon(poly, surface));
 #endif
-        const auto& points = surface.points;
+        draw_surface(points, surface.have_uv, poly.material);
+    }
 
-        const auto* material = poly.material;
+    void draw_surface(std::span<const minimap::MapVertex> points, bool have_uv, const zCMaterial* material) {
+#ifdef GOTHIC_MINIMAP_UNION_HUD
+        if (floor_band) {
+            const auto [low, high] = std::ranges::minmax_element(points, {}, [](const auto& p) { return p.position.y; });
+            if (low->position.y > floor_band->second || high->position.y < floor_band->first) return;
+        }
+#endif
         auto color = palette(material);
 #ifndef GOTHIC_MINIMAP_CAPTURE_TEXTURES
-        for (int i = 1; i + 1 < poly.polyNumVert; ++i)
+        for (std::size_t i = 1; i + 1 < points.size(); ++i)
             preview.add(points[0].position, points[i].position, points[i + 1].position, color);
 #else
         auto* source = !flat && material ? material->texture : nullptr;
-        const auto* texture = surface.have_uv ? texture_for(source) : nullptr;
+        const auto* texture = have_uv ? texture_for(source) : nullptr;
         if (!flat && material && !source) color = {material->color.r, material->color.g, material->color.b};
 #ifdef GOTHIC_MINIMAP_UNION_HUD
         // The mip is read directly from VDFS; ZenGin may not have cached the texture
@@ -262,7 +283,7 @@ struct Capture {
 #else
         const bool cutout = texture && source->hasAlpha && material->matGroup != zMAT_GROUP_WATER;
 #endif
-        for (int i = 1; i + 1 < poly.polyNumVert; ++i) {
+        for (std::size_t i = 1; i + 1 < points.size(); ++i) {
             if (flat) preview.add(points[0].position, points[i].position, points[i + 1].position, color);
             else preview.add_surface(points[0], points[i], points[i + 1], color, texture, cutout);
         }
@@ -278,7 +299,7 @@ struct Capture {
             if (Clock::now() >= deadline) return nullptr;
             ++work;
             const auto& leaf = tree.leafList[leaf_index];
-            if (!leaf.polyList || poly_index >= leaf.numPolys || (poly_index == 0 && !overlaps_leaf(region, leaf))) {
+            if (!leaf.polyList || poly_index >= leaf.numPolys || (poly_index == 0 && !overlaps(leaf.bbox3D))) {
                 ++leaf_index;
                 poly_index = 0;
             } else if (const auto* poly = leaf.polyList[poly_index++]) {
@@ -311,6 +332,104 @@ struct Capture {
     }
 #endif
 };
+
+#ifdef GOTHIC_MINIMAP_UNION_HUD
+void draw_model_surface(Capture& capture, std::span<const minimap::MapVertex> points,
+        bool have_uv, const zCMaterial* material) {
+    const auto [left, right] = std::ranges::minmax_element(points, {}, [](const auto& p) { return p.position.x; });
+    const auto [bottom, top] = std::ranges::minmax_element(points, {}, [](const auto& p) { return p.position.z; });
+    if (capture.region.overlaps(left->position.x, bottom->position.z, right->position.x, top->position.z))
+        capture.draw_surface(points, have_uv, material);
+}
+
+struct InteriorModels {
+    int leaf_index{}, vob_index{}, submesh{}, face{};
+    unsigned work{};
+    // Reacquire the object and visual from the current leaf on every step.
+    // IDs only guard against a changed list entry or a duplicate across leaves.
+    std::uintptr_t vob_id{}, visual_id{};
+    std::unordered_set<std::uintptr_t> seen;
+
+    bool draw_mesh(Capture& capture, const zCVob& vob, const zCMesh& mesh) {
+        if (!mesh.polyList || face >= mesh.numPoly) return true;
+        const auto* poly = mesh.polyList[face++];
+        PolygonSurface surface;
+        if (poly && map_polygon(*poly) && read_polygon_surface(*poly, false, surface)) {
+            auto points = std::span(surface.points).first(poly->polyNumVert);
+            for (auto& [p, uv] : points) p = copy_vector(vob.trafoObjToWorld * zVEC3(p.x, p.y, p.z));
+            draw_model_surface(capture, points, surface.have_uv, poly->material);
+        }
+        return false;
+    }
+
+    bool draw_mesh(Capture& capture, const zCVob& vob, const zCProgMeshProto& mesh) {
+        if (!mesh.subMeshList || submesh >= mesh.numSubMeshes) return true;
+        const auto& part = mesh.subMeshList[submesh];
+        if (!part.triList.GetArray() || face >= part.triList.GetNum()) {
+            ++submesh;
+            face = 0;
+            return false;
+        }
+        const auto& triangle = part.triList[face++];
+        if (!part.wedgeList.GetArray() || !mesh.posList.GetArray()) return false;
+        std::array<minimap::MapVertex, 3> points;
+        for (int i = 0; i < 3; ++i) {
+            const int index = triangle.wedge[i];
+            if (index >= part.wedgeList.GetNum()) return false;
+            const auto& wedge = part.wedgeList[index];
+            if (wedge.position >= mesh.posList.GetNum()) return false;
+            points[i] = {copy_vector(vob.trafoObjToWorld * mesh.posList[wedge.position]),
+                {wedge.texUV[0], wedge.texUV[1]}};
+        }
+        draw_model_surface(capture, points, true, part.material);
+        return false;
+    }
+
+    bool draw_vob(Capture& capture, const zCVob* vob) {
+        if (!vob || !vob->showVisual || (!vob->collDetectionStatic && !vob->collDetectionDynamic) ||
+            (vob->type != zVOB_TYPE_NORMAL && vob->type != zVOB_TYPE_LEVEL_COMPONENT) ||
+            !capture.overlaps(vob->bbox3D)) return true;
+        const auto* visual = vob->GetVisual();
+        if (!visual) return true;
+        const auto id = reinterpret_cast<std::uintptr_t>(vob);
+        const auto visual_token = reinterpret_cast<std::uintptr_t>(visual);
+        if (id != vob_id || visual_token != visual_id) {
+            if (seen.contains(id)) return true;
+            vob_id = id;
+            visual_id = visual_token;
+            submesh = face = 0;
+        }
+        // Check the engine's exact class, avoiding cross-module C++ RTTI.
+        const auto* kind = visual->_GetClassDef();
+        if (kind == zCMesh::classDef) return draw_mesh(capture, *vob, *static_cast<const zCMesh*>(visual));
+        if (kind == zCProgMeshProto::classDef)
+            return draw_mesh(capture, *vob, *static_cast<const zCProgMeshProto*>(visual));
+        return true;
+    }
+
+    bool step(Capture& capture, const zCBspTree& tree, Clock::time_point deadline) {
+        while (leaf_index < tree.numLeafs && work < tile_work_limit && capture.faces < tile_polygon_limit) {
+            if (Clock::now() >= deadline) return false;
+            ++work;
+            const auto& leaf = tree.leafList[leaf_index];
+            if ((vob_index == 0 && !overlaps_leaf(capture.region, leaf)) ||
+                vob_index >= leaf.leafVobList.GetNumInList()) {
+                ++leaf_index;
+                vob_index = 0;
+                vob_id = visual_id = 0;
+                continue;
+            }
+            const auto* vob = leaf.leafVobList[vob_index];
+            if (draw_vob(capture, vob)) {
+                if (vob) seen.insert(reinterpret_cast<std::uintptr_t>(vob));
+                ++vob_index;
+                vob_id = visual_id = 0;
+            }
+        }
+        return true;
+    }
+};
+#endif
 
 #ifndef GOTHIC_MINIMAP_UNION_BMP
 std::optional<Capture> capture;
@@ -483,6 +602,83 @@ struct TileValidation {
 
 std::optional<TileValidation> tile_validation;
 
+struct InteriorTileCapture {
+    InteriorMapSnapshot snapshot;
+    std::vector<minimap::TileKey> keys;
+    HudTileSet tiles;
+    std::optional<Capture> capture;
+    InteriorModels models;
+    bool bsp_done{};
+
+    explicit InteriorTileCapture(const InteriorMapSnapshot& map) : snapshot(map) {
+        constexpr float cell_half = minimap::InteriorPlan::spacing * 0.5f;
+        const auto min = snapshot.plan->mins(), max = snapshot.plan->maxs();
+        const auto first = minimap::hud_tile_at(min.x - cell_half, min.z - cell_half);
+        const auto last = minimap::hud_tile_at(max.x + cell_half, max.z + cell_half);
+        for (int z = first.z; z <= last.z; ++z) {
+            for (int x = first.x; x <= last.x; ++x) keys.push_back({x, z});
+        }
+        const auto seed = snapshot.plan->seed();
+        const auto center = minimap::hud_tile_at(seed.x, seed.z);
+        std::ranges::sort(keys, [&](auto a, auto b) {
+            if (a == center || b == center) return a != center;
+            return minimap::hud_distance_to_tile(seed, a) > minimap::hud_distance_to_tile(seed, b);
+        });
+    }
+
+    bool step(const zCBspTree& tree, Clock::time_point deadline) {
+        if (keys.empty() || Clock::now() >= deadline) return false;
+        const auto key = keys.back();
+        if (!capture) capture.emplace(minimap::hud_tile_region(key), *snapshot.plan);
+        if (!bsp_done) {
+            bsp_done = capture->step_tile(tree, deadline) != nullptr;
+            if (!bsp_done) return false;
+        }
+        if (!models.step(*capture, tree, deadline)) return false;
+
+        char message[192];
+        std::snprintf(message, sizeof(message),
+            "union-hud: interior tile=%d,%d y=%.0f covered=%zu textured=%zu model_refs=%u",
+            key.x, key.z, snapshot.plan->seed().y, capture->preview.coverage(),
+            capture->preview.textured_coverage(), models.work);
+        log_line(message);
+        tiles.try_emplace(key, std::make_shared<const std::vector<Rgb>>(std::move(capture->preview).take_pixels()));
+        keys.pop_back();
+        capture.reset();
+        models = {};
+        bsp_done = false;
+        return true;
+    }
+};
+
+std::optional<InteriorTileCapture> interior_job;
+unsigned shown_interior_layer{};
+
+void update_interior_tiles(const InteriorMapSnapshot& snapshot, const zCBspTree& tree, Clock::time_point deadline) {
+    if (!snapshot.plan) {
+        if (interior_job) {
+            interior_job.reset();
+            shown_interior_layer = 0;
+            set_union_hud_interior(std::nullopt, true);
+        }
+        return;
+    }
+    if (!interior_job || interior_job->snapshot.layer != snapshot.layer ||
+        (interior_job->keys.empty() && interior_job->snapshot.plan != snapshot.plan)) {
+        interior_job.emplace(snapshot);
+    }
+    auto& job = *interior_job;
+    if (job.step(tree, deadline)) {
+        const bool new_layer = shown_interior_layer != job.snapshot.layer;
+        // Show the nearby floor early on a transition. During ordinary
+        // recentering replace the tiles together, without flashing gaps.
+        if (new_layer || job.keys.empty()) {
+            set_union_hud_interior(job.tiles, new_layer);
+            shown_interior_layer = job.snapshot.layer;
+        }
+    }
+}
+
 void reset_tile_capture() noexcept {
     tile_job.reset();
     world_textures.clear();
@@ -493,6 +689,8 @@ void reset_tile_capture() noexcept {
     last_disk_bounds.reset();
     tile_validation.reset();
     reset_interior_map();
+    interior_job.reset();
+    shown_interior_layer = 0;
     discard_tile_disk_reads();
     remove_union_hud_probe();
 }
@@ -588,10 +786,14 @@ void update_union_hud_probe() noexcept {
     const auto deadline = capture_start + std::chrono::milliseconds(2);
     bool show_interior{};
     try {
-        show_interior = update_interior_map(*world, *player, origin, deadline);
+        const auto& plan = update_interior_map(*world, *player, origin, capture_start + std::chrono::milliseconds(1));
+        update_interior_tiles(plan, tree, deadline);
+        show_interior = plan.active;
     } catch (...) {
         reset_interior_map();
-        set_union_hud_interior(nullptr, true);
+        interior_job.reset();
+        shown_interior_layer = 0;
+        set_union_hud_interior(std::nullopt, true);
         log_line("union-hud: C++ error while building interior plan");
     }
     if (show_interior) {

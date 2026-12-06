@@ -18,7 +18,8 @@ public:
     explicit InteriorPlan(Vec3 seed);
     Vec3 seed() const noexcept { return seed_; }
     std::optional<float> floor_at(float x, float z) const noexcept;
-    Rgb pixel(double x, double z) const noexcept;
+    Vec3 mins() const noexcept { return mins_; }
+    Vec3 maxs() const noexcept { return maxs_; }
 
 private:
     static constexpr int half = 56;
@@ -27,7 +28,11 @@ private:
     friend class InteriorPlanBuilder;
 
     float height(int x, int z) const noexcept;
+    Vec3 position(int x, int z, float y) const noexcept;
+    void set_floor(int x, int z, float y) noexcept;
     Vec3 seed_;
+    Vec3 grid_center_;
+    Vec3 mins_, maxs_;
     std::array<float, side * side> floors_;
 };
 
@@ -56,17 +61,16 @@ public:
         if (nx < 0 || nx >= InteriorPlan::side || nz < 0 || nz >= InteriorPlan::side ||
             std::isfinite(plan_.height(nx, nz))) return;
         const float y = plan_.floors_[source];
-        const auto from = position(x, z, y);
-        const auto to = position(nx, nz, y);
+        const auto from = source == InteriorPlan::center ? plan_.seed() : plan_.position(x, z, y);
+        const auto to = plan_.position(nx, nz, y);
         const auto floor = probe(from, to);
         if (!floor || !std::isfinite(*floor) || std::abs(y - *floor) > InteriorPlan::max_step) return;
         const int target = nz * InteriorPlan::side + nx;
         pending_.push_back(target);
-        plan_.floors_[target] = *floor;
+        plan_.set_floor(nx, nz, *floor);
     }
 
 private:
-    Vec3 position(int x, int z, float y) const noexcept;
     InteriorPlan plan_;
     std::vector<int> pending_;
     std::size_t next_{};
