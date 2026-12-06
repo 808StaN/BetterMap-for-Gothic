@@ -130,7 +130,7 @@ void Preview::rasterize(MapVertex a, MapVertex b, MapVertex c, Rgb color,
                 const double u = (wa * a.uv.x + wb * b.uv.x + wc * c.uv.x) * inverse_area;
                 const double v = (wa * a.uv.y + wb * b.uv.y + wc * c.uv.y) * inverse_area;
                 const auto texel = texture->sample_repeat(u, v);
-                if (cutout && texel.alpha < 128) continue;
+                if (cutout && texel.alpha < texture->alpha_cutoff()) continue;
                 pixel = shaded(texel.color);
             }
             if (occlude) {

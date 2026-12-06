@@ -25,12 +25,16 @@ public:
     static Texture decode_ztex(std::span<const std::uint8_t> data);
     bool empty() const { return pixels_.empty(); }
     bool has_transparency() const { return has_transparency_; }
+    int alpha_cutoff() const { return alpha_cutoff_; }
     Texel sample_repeat(double u, double v) const;
 
 private:
+    static Texture decode_mip(TextureFormat format, int width, int height, int pitch,
+        std::span<const std::uint8_t> data, std::span<const std::uint8_t> palette, int reduction);
     int width_{}, height_{};
     std::vector<Texel> pixels_;
     bool has_transparency_{};
+    int alpha_cutoff_ = 128;
 };
 
 } // namespace minimap

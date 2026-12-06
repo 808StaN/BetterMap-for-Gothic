@@ -1,6 +1,7 @@
 #include "map/texture.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <array>
 #include <cmath>
 
@@ -79,6 +80,11 @@ std::array<Texel, 16> unpack_block(TextureFormat format, const Byte* p) {
 Texture Texture::decode(TextureFormat format, int width, int height, int pitch,
     std::span<const Byte> data, std::span<const Byte> palette) {
     if (width <= 0 || height <= 0 || width > max_side || height > max_side) return {};
+    return decode_mip(format, width, height, pitch, data, palette, 1);
+}
+
+Texture Texture::decode_mip(TextureFormat format, int width, int height, int pitch,
+    std::span<const Byte> data, std::span<const Byte> palette, int reduction) {
     int bytes = 0, unit = 1;
     switch (format) {
     case TextureFormat::bgra8: case TextureFormat::rgba8: case TextureFormat::abgr8: case TextureFormat::argb8:
@@ -92,23 +98,53 @@ Texture Texture::decode(TextureFormat format, int width, int height, int pitch,
         unit = 4; bytes = format == TextureFormat::dxt1 ? 8 : 16; break;
     }
     const int row = ((width + unit - 1) / unit) * bytes, rows = (height + unit - 1) / unit;
-    if (!bytes || pitch < row || pitch > 4096 || data.size() < std::size_t(pitch * (rows - 1) + row)) return {};
+    if (!bytes || pitch < row || data.size() < std::size_t(pitch) * (rows - 1) + row) return {};
 
     Texture result;
-    result.width_ = width;
-    result.height_ = height;
-    result.pixels_.resize(width * height);
+    result.width_ = std::max(1, width / reduction);
+    result.height_ = std::max(1, height / reduction);
+    result.pixels_.resize(result.width_ * result.height_);
+    struct Sum { unsigned red{}, green{}, blue{}, alpha{}; };
+    std::vector<Sum> sums;
+    if (reduction > 1) sums.resize(result.pixels_.size());
+    const int stride_x = width / result.width_;
+    const int stride_y = height / result.height_;
+    const int shift_x = std::countr_zero(unsigned(stride_x));
+    const int shift_y = std::countr_zero(unsigned(stride_y));
+    const auto store = [&](int x, int y, Texel texel) {
+        if (sums.empty()) {
+            result.pixels_[y * width + x] = texel;
+            return;
+        }
+        auto& sum = sums[(y >> shift_y) * result.width_ + (x >> shift_x)];
+        sum.red += texel.color.r * texel.alpha;
+        sum.green += texel.color.g * texel.alpha;
+        sum.blue += texel.color.b * texel.alpha;
+        sum.alpha += texel.alpha;
+    };
     for (int y = 0; y < height; y += unit) {
-        const auto* src = data.data() + y / unit * pitch;
+        const auto* src = data.data() + std::size_t(y / unit) * pitch;
         for (int x = 0; x < width; x += unit, src += bytes) {
-            if (unit == 1) result.pixels_[y * width + x] = unpack(format, src, palette);
+            if (unit == 1) store(x, y, unpack(format, src, palette));
             else {
                 const auto block = unpack_block(format, src);
                 for (int dy = 0; dy < std::min(4, height - y); ++dy)
                     for (int dx = 0; dx < std::min(4, width - x); ++dx)
-                        result.pixels_[(y + dy) * width + x + dx] = block[dy * 4 + dx];
+                        store(x + dx, y + dy, block[dy * 4 + dx]);
             }
         }
+    }
+    if (!sums.empty()) {
+        const unsigned samples = stride_x * stride_y;
+        for (std::size_t i = 0; i < sums.size(); ++i) {
+            const auto& [r, g, b, alpha] = sums[i];
+            if (!alpha) continue;
+            const auto color = [alpha](unsigned sum) { return Byte((sum + alpha / 2) / alpha); };
+            result.pixels_[i] = {{color(r), color(g), color(b)}, Byte((alpha + samples / 2) / samples)};
+        }
+        // Box filtering turns narrow opaque leaves into partial coverage.
+        // Keep texels with at least a quarter coverage in the cutout rasterizer.
+        result.alpha_cutoff_ = 64;
     }
     result.has_transparency_ = std::any_of(result.pixels_.begin(), result.pixels_.end(),
         [](const Texel& texel) { return texel.alpha < 255; });
@@ -125,6 +161,17 @@ Texel Texture::sample_repeat(double u, double v) const {
         return pixels_[((py + height_) % height_) * width_ + (px + width_) % width_];
     };
     const auto a = pixel(ix, iy), b = pixel(ix + 1, iy), c = pixel(ix, iy + 1), d = pixel(ix + 1, iy + 1);
+    if (alpha_cutoff_ < 128 && has_transparency_) {
+        const auto wa = a.alpha * (1 - tx) * (1 - ty), wb = b.alpha * tx * (1 - ty);
+        const auto wc = c.alpha * (1 - tx) * ty, wd = d.alpha * tx * ty;
+        const auto alpha = wa + wb + wc + wd;
+        if (alpha < 0.5) return {};
+        const auto color = [&](Byte Rgb::* channel) {
+            return Byte((wa * (a.color.*channel) + wb * (b.color.*channel) +
+                wc * (c.color.*channel) + wd * (d.color.*channel)) / alpha + 0.5);
+        };
+        return {{color(&Rgb::r), color(&Rgb::g), color(&Rgb::b)}, Byte(alpha + 0.5)};
+    }
     const auto blend = [&](Byte p, Byte q, Byte r, Byte s) {
         return Byte(std::lerp(std::lerp(p, q, tx), std::lerp(r, s, tx), ty) + 0.5);
     };
@@ -161,8 +208,8 @@ Texture Texture::decode_ztex(std::span<const Byte> data) {
         }
         offset += 256 * 4;
     }
-    // ZTEX stores the smallest mip first. Prefer the largest available mip up to 32px,
-    // or the first larger one (within the decoder cap) if the asset has few levels.
+    // ZTEX stores the smallest mip first. Prefer a stored mip up to 32px.
+    // If even the smallest mip is oversized, reduce it while decoding.
     int selected = 0;
     while (selected + 1 < int(levels) && (std::max(width, height) >> selected) > 32) ++selected;
     std::span<const Byte> pixels;
@@ -178,8 +225,10 @@ Texture Texture::decode_ztex(std::span<const Byte> data) {
         }
         offset += size;
     }
-    return decode(format, selected_w, selected_h, selected_pitch, pixels,
-        format == F::pal8 ? std::span<const Byte>(palette) : std::span<const Byte>());
+    int reduction = 1;
+    while (std::max(selected_w, selected_h) / reduction > max_side) reduction *= 2;
+    return decode_mip(format, selected_w, selected_h, selected_pitch, pixels,
+        format == F::pal8 ? std::span<const Byte>(palette) : std::span<const Byte>(), reduction);
 }
 
 } // namespace minimap

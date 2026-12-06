@@ -322,6 +322,25 @@ int main() {
     ztex[4] = 1;
     check(Texture::decode_ztex(ztex).empty(), "ZTEX rejects an unsupported header version");
 
+    // Same dimensions, format and single-mip layout as a shipped palm texture.
+    std::vector<std::uint8_t> palm_ztex(36 + 512 * 512, 0);
+    std::copy_n("ZTEX", 4, palm_ztex.begin());
+    palm_ztex[8] = 12; // DXT3
+    palm_ztex[13] = palm_ztex[17] = 2;
+    palm_ztex[20] = 1;
+    palm_ztex[36] = palm_ztex[37] = 0xff; // One opaque row in the first block.
+    palm_ztex[44] = 0xe0;
+    palm_ztex[45] = 0x07; // RGB565 green.
+    const auto palm = Texture::decode_ztex(palm_ztex);
+    const auto leaf = palm.sample_repeat(0.5 / 128, 0.5 / 128);
+    const auto leaf_edge = palm.sample_repeat(1.0 / 128, 0.5 / 128);
+    check(palm.has_transparency() && leaf.color == Rgb{0, 255, 0} && leaf.alpha == 64 &&
+        leaf.alpha >= palm.alpha_cutoff() && leaf_edge.color == leaf.color && leaf_edge.alpha == 32 &&
+        palm.sample_repeat(1.5 / 128, 0.5 / 128).alpha == 0,
+        "oversized single-mip foliage keeps its color, thin coverage and transparent gaps");
+    check(Texture::decode_ztex(std::span(palm_ztex).first(palm_ztex.size() - 1)).empty(),
+        "ZTEX rejects truncated data before reducing an oversized mip");
+
     Preview textured({0, 0, 10});
     const MapVertex a{{-8, 5, 8}, {0, 0.25}}, b{{8, 5, 8}, {1, 0.25}}, c{{-8, 5, -8}, {0, 0.25}};
     textured.add_surface(a, c, b, blue, &texture, false);
