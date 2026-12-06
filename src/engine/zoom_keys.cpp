@@ -1,0 +1,181 @@
+#include <Windows.h>
+#include <detours.h>
+#include <ZenGin/zGothicAPI.h>
+
+#include "core/log.hpp"
+#include "engine/zoom_keys.hpp"
+
+#include <cstdio>
+#include <cstring>
+#include <optional>
+#include <utility>
+
+namespace Gothic_II_Addon {
+namespace {
+constexpr char settings_menu[] = "GOTHICMINIMAP:MENU_SETTINGS";
+struct Binding {
+    const char* legacy_option;
+    const char* scan_code_option;
+    const char* label_item;
+    const char* value_item;
+    const char* label;
+    int default_index;
+};
+constexpr Binding bindings[]{
+    {"ZoomOutKey", "ZoomOutScanCode", "GOTHICMINIMAP:MENUITEM_SETTINGS_ZOOMOUT",
+        "GOTHICMINIMAP:MENUITEM_SETTINGS_ZOOMOUTVALUE", "Zoom out key", 0},
+    {"ZoomInKey", "ZoomInScanCode", "GOTHICMINIMAP:MENUITEM_SETTINGS_ZOOMIN",
+        "GOTHICMINIMAP:MENUITEM_SETTINGS_ZOOMINVALUE", "Zoom in key", 1},
+};
+// Choice indices used before direct key assignment, including Off.
+struct LegacyKey { int code; const char* name; };
+constexpr LegacyKey legacy_keys[]{
+    {KEY_PGUP, "Page Up"}, {KEY_PGDN, "Page Down"}, {KEY_HOME, "Home"}, {KEY_END, "End"},
+    {KEY_INSERT, "Insert"}, {KEY_DELETE, "Delete"}, {KEY_ADD, "Num +"}, {KEY_SUBTRACT, "Num -"}, {0, "Off"},
+};
+
+using MenuEvent = int (__thiscall*)(zCMenu*, int);
+MenuEvent original_menu_event{};
+bool hook_installed{};
+bool settings_visible{};
+std::optional<std::size_t> editing;
+
+bool is_settings_menu(zCMenu* menu) {
+    return menu && _stricmp(menu->GetName().ToChar(), settings_menu) == 0;
+}
+
+bool is_keyboard_key(int key) {
+    // Engine keyboard events use DirectInput scan codes. Mouse, controller
+    // and key-release events occupy separate ranges.
+    return key > 0 && key <= 0xff;
+}
+
+zSTRING key_name(int key) {
+    for (const auto& legacy : legacy_keys)
+        if (key == legacy.code) return zSTRING(legacy.name);
+
+    char name[64];
+    // Bit 7 in a DirectInput scan code marks an extended key; Windows
+    // expects the low seven bits and the extended flag in separate fields.
+    const LONG scan = ((key & 0x7f) << 16) | ((key & 0x80) << 17);
+    if (GetKeyNameTextA(scan, name, sizeof(name))) return zSTRING(name);
+    auto engine_name = zCInput::GetNameByControlValue(static_cast<unsigned short>(key));
+    if (engine_name.Length()) return engine_name;
+    std::snprintf(name, sizeof(name), "Key 0x%02X", unsigned(key));
+    return zSTRING(name);
+}
+
+void show_binding(std::size_t index, int key, const char* prompt = nullptr) {
+    const auto& binding = bindings[index];
+    if (auto* label = zCMenuItem::GetByName(zSTRING(binding.label_item)))
+        label->SetText(zSTRING(editing == index ? "Esc: cancel / Backspace: off" : binding.label), 0, 1);
+    if (auto* value = zCMenuItem::GetByName(zSTRING(binding.value_item)))
+        value->SetText(prompt ? zSTRING(prompt) : key_name(key), 0, 1);
+}
+
+bool consume_menu_key(zCMenu* menu, int key) {
+    const bool enter = key == KEY_RETURN || key == KEY_NUMPADENTER;
+    if ((!editing && !enter) || !key || !zoptions || !zinput || !hWndApp || GetForegroundWindow() != hWndApp ||
+        menu != zCMenu::GetActive() || !is_settings_menu(menu)) return false;
+
+    if (!editing) {
+        const auto* active = menu->GetActiveItem();
+        if (!active) return false;
+        for (std::size_t index = 0; index < std::size(bindings); ++index) {
+            if (active == zCMenuItem::GetByName(zSTRING(bindings[index].label_item)) &&
+                zCMenuItem::GetByName(zSTRING(bindings[index].value_item))) {
+                editing = index;
+                show_binding(index, 0, "Press a key...");
+                // Holding Enter must not assign it through menu key repeat.
+                zinput->ResetRepeatKey(1);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    if (!is_keyboard_key(key)) return true;
+    zinput->ResetRepeatKey(1);
+    const auto index = *editing;
+    const auto keys = read_zoom_keys();
+    if (key == KEY_ESCAPE) {
+        editing.reset();
+        show_binding(index, keys[index]);
+        return true;
+    }
+    if (key == KEY_BACKSPACE) key = 0;
+    if (key && key == keys[1 - index]) {
+        show_binding(index, 0, "Already used. Try again.");
+        return true;
+    }
+
+    zoptions->WriteInt(zSTRING("GothicMinimap"), bindings[index].scan_code_option, key, 0);
+    editing.reset();
+    show_binding(index, key);
+    return true;
+}
+
+int __fastcall on_menu_event(zCMenu* menu, void*, int key) {
+    return consume_menu_key(menu, key) ? 1 : original_menu_event(menu, key);
+}
+
+bool configure_hook(bool install) noexcept {
+    if (DetourTransactionBegin() != NO_ERROR) return false;
+    auto status = DetourUpdateThread(GetCurrentThread());
+    if (status == NO_ERROR) {
+        auto* target = reinterpret_cast<void**>(&original_menu_event);
+        auto* replacement = reinterpret_cast<void*>(&on_menu_event);
+        status = install ? DetourAttach(target, replacement) : DetourDetach(target, replacement);
+    }
+    if (status == NO_ERROR) return DetourTransactionCommit() == NO_ERROR;
+    DetourTransactionAbort();
+    return false;
+}
+}
+
+std::array<int, 2> read_zoom_keys() {
+    std::array keys{legacy_keys[0].code, legacy_keys[1].code};
+    if (!zoptions) return keys;
+    const zSTRING section("GothicMinimap");
+    const int previous_read_mode = std::exchange(zoptions->m_bReadTemp, 0);
+    for (std::size_t index = 0; index < keys.size(); ++index) {
+        const auto& binding = bindings[index];
+        if (zoptions->EntryExists(section, binding.scan_code_option)) {
+            const int key = zoptions->ReadInt(section, binding.scan_code_option, -1);
+            if (!key || (is_keyboard_key(key) && key != KEY_ESCAPE && key != KEY_BACKSPACE)) {
+                keys[index] = key;
+                continue;
+            }
+        }
+        const int choice = zoptions->ReadInt(section, binding.legacy_option, binding.default_index);
+        const int valid_choice = choice >= 0 && choice < int(std::size(legacy_keys)) ? choice : binding.default_index;
+        keys[index] = legacy_keys[valid_choice].code;
+    }
+    zoptions->m_bReadTemp = previous_read_mode;
+    return keys;
+}
+
+void install_zoom_key_menu_hook() noexcept {
+    if (hook_installed) return;
+    original_menu_event = reinterpret_cast<MenuEvent>(SIGNATURE_OF(&zCMenu::HandleEvent));
+    hook_installed = configure_hook(true);
+    log_line(hook_installed ? "union-hud: zoom key menu hook installed" : "union-hud: zoom key menu hook failed");
+}
+
+void remove_zoom_key_menu_hook() noexcept {
+    if (hook_installed && configure_hook(false)) hook_installed = false;
+}
+
+void update_zoom_key_menu(bool in_menu) {
+    const bool visible = in_menu && is_settings_menu(zCMenu::GetActive());
+    if (!visible) editing.reset();
+    const bool lost_focus = editing && (!hWndApp || GetForegroundWindow() != hWndApp);
+    if (lost_focus) editing.reset();
+    if ((visible && !settings_visible && !editing) || lost_focus) {
+        const auto keys = read_zoom_keys();
+        for (std::size_t index = 0; index < keys.size(); ++index)
+            show_binding(index, keys[index], hook_installed ? nullptr : "Unavailable");
+    }
+    settings_visible = visible;
+}
+}

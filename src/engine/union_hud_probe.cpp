@@ -3,6 +3,7 @@
 
 #include "core/log.hpp"
 #include "engine/union_hud_probe.hpp"
+#include "engine/zoom_keys.hpp"
 #include "map/hud_layout.hpp"
 
 #include <algorithm>
@@ -76,10 +77,8 @@ double requested_zoom = minimap::hud_default_zoom_percent;
 double terrain_zoom = minimap::hud_default_zoom_percent;
 bool zoom_changed_since_save{};
 ULONGLONG last_zoom_input{};
-// Keep in the same order as the choice boxes in GothicMinimapMenu.d.
-constexpr std::array zoom_keys{KEY_PGUP, KEY_PGDN, KEY_HOME, KEY_END, KEY_INSERT, KEY_DELETE, KEY_ADD, KEY_SUBTRACT, 0};
-int zoom_out_key = zoom_keys[0];
-int zoom_in_key = zoom_keys[1];
+int zoom_out_key = KEY_PGUP;
+int zoom_in_key = KEY_PGDN;
 bool zoom_out_blocked{}, zoom_in_blocked{}, zoom_input_active{};
 bool zoom_adjusting{};
 
@@ -911,12 +910,9 @@ void read_union_hud_options(bool menu_preview) {
     follow_heading = zoptions->ReadInt(section, "Orientation", 0) != 1;
     if (!menu_preview) {
         set_map_animations(zoptions->ReadInt(section, "MapAnimations", 1) != 0);
-        const auto read_key = [&](const char* option, int fallback) {
-            const int index = zoptions->ReadInt(section, option, fallback);
-            return zoom_keys[index >= 0 && index < int(zoom_keys.size()) ? index : fallback];
-        };
-        zoom_out_key = read_key("ZoomOutKey", 0);
-        zoom_in_key = read_key("ZoomInKey", 1);
+        const auto [out_key, in_key] = read_zoom_keys();
+        zoom_out_key = out_key;
+        zoom_in_key = in_key;
         const char* zoom_option = "ZoomPercentHundredths";
         const double saved_zoom = zoptions->EntryExists(section, zoom_option) ?
             zoptions->ReadInt(section, zoom_option, 0) / 100.0 : 0;

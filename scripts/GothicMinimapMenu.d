@@ -54,6 +54,17 @@ prototype MinimapOptionChoice(C_MENU_ITEM)
     onchgsetoptionsection = "GothicMinimap";
 };
 
+prototype MinimapKeyValue(C_MENU_ITEM)
+{
+    C_MENU_ITEM_DEF();
+    type = MENU_ITEM_TEXT;
+    fontname = MENU_FONT_SMALL;
+    posx = 5400;
+    dimx = 2400;
+    dimy = 350;
+    flags = (flags & ~IT_SELECTABLE) | IT_TXT_CENTER;
+};
+
 instance MenuItem_Settings_Show(MinimapOptionLabel)
 {
     text[0] = "Show minimap";
@@ -147,28 +158,28 @@ instance MenuItem_Settings_CompassChoice(MinimapOptionChoice)
 
 instance MenuItem_Settings_ZoomOut(MinimapOptionLabel)
 {
+    flags = flags & ~IT_EFFECTS_NEXT;
     text[0] = "Zoom out key";
     posy = 5420;
 };
 
-instance MenuItem_Settings_ZoomOutChoice(MinimapOptionChoice)
+instance MenuItem_Settings_ZoomOutValue(MinimapKeyValue)
 {
-    text[0] = "Page Up|Page Down|Home|End|Insert|Delete|Num +|Num -|Off";
+    text[0] = "Page Up";
     posy = 5300;
-    onchgsetoption = "ZoomOutKey";
 };
 
 instance MenuItem_Settings_ZoomIn(MinimapOptionLabel)
 {
+    flags = flags & ~IT_EFFECTS_NEXT;
     text[0] = "Zoom in key";
     posy = 5970;
 };
 
-instance MenuItem_Settings_ZoomInChoice(MinimapOptionChoice)
+instance MenuItem_Settings_ZoomInValue(MinimapKeyValue)
 {
-    text[0] = "Page Up|Page Down|Home|End|Insert|Delete|Num +|Num -|Off";
+    text[0] = "Page Down";
     posy = 5850;
-    onchgsetoption = "ZoomInKey";
 };
 
 instance MenuItem_Settings_Animations(MinimapOptionLabel)
