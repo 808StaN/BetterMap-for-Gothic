@@ -50,10 +50,18 @@ int main() {
     check(hud_tile_at(-0.1, -3200) == TileKey{-1, -1} && hud_tile_at(0, 3200) == TileKey{0, 1},
         "HUD tile grid floors negative coordinates and assigns exact boundaries");
     for (double position : {-3200.1, -3200.0, -0.1, 0.0, 3199.9}) {
-        constexpr auto reach = union_hud_radius_world + 3 * tile_texel_world;
-        const auto first = hud_tile_at(position - reach, 0);
-        const auto last = hud_tile_at(position + reach, 0);
-        check(last.x - first.x < 4, "larger HUD and its filter fit in four visible tiles");
+        const Vec3 origin{float(position), 0, float(-position)};
+        const auto center = hud_tile_at(origin.x, origin.z);
+        constexpr auto default_radius = union_hud_radius_world * hud_zoom_radius_scales[hud_default_zoom];
+        constexpr auto widest_radius = union_hud_radius_world * hud_zoom_radius_scales.front();
+        constexpr auto closest_radius = union_hud_radius_world * hud_zoom_radius_scales.back();
+        const auto [first, last] = hud_tile_bounds(origin, widest_radius * HudDial{0.25}.terrain_window_scale() +
+            3 * tile_texel_world);
+        check(default_radius == union_hud_radius_world && closest_radius < default_radius && default_radius < widest_radius,
+            "zoom changes the world radius around the original default");
+        check(first.x >= center.x - hud_tile_cache_radius && last.x <= center.x + hud_tile_cache_radius &&
+            first.z >= center.z - hud_tile_cache_radius && last.z <= center.z + hud_tile_cache_radius,
+            "widest zoom and filter fit in the tile cache on both sides of world seams");
     }
     const auto tile_region = hud_tile_region({-1, 1});
     check(tile_region.x == -1600 && tile_region.z == 4800 && tile_region.radius == 1600,

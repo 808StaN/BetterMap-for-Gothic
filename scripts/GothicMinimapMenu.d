@@ -118,3 +118,29 @@ instance MenuItem_Settings_SizeChoice(MinimapOptionChoice)
     posy = 4200;
     onchgsetoption = "MinimapSize";
 };
+
+instance MenuItem_Settings_ZoomOut(MinimapOptionLabel)
+{
+    text[0] = "Zoom out key";
+    posy = 4870;
+};
+
+instance MenuItem_Settings_ZoomOutChoice(MinimapOptionChoice)
+{
+    text[0] = "Page Up|Page Down|Home|End|Insert|Delete|Num +|Num -|Off";
+    posy = 4750;
+    onchgsetoption = "ZoomOutKey";
+};
+
+instance MenuItem_Settings_ZoomIn(MinimapOptionLabel)
+{
+    text[0] = "Zoom in key";
+    posy = 5420;
+};
+
+instance MenuItem_Settings_ZoomInChoice(MinimapOptionChoice)
+{
+    text[0] = "Page Up|Page Down|Home|End|Insert|Delete|Num +|Num -|Off";
+    posy = 5300;
+    onchgsetoption = "ZoomInKey";
+};

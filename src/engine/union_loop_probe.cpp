@@ -96,6 +96,7 @@ void __cdecl on_game_init() {
 
 void __cdecl on_menu_loop() {
     Gothic_II_Addon::read_union_hud_options(true);
+    Gothic_II_Addon::update_union_hud_zoom_input(false);
     menu_options_previewed = true;
 }
 #endif
