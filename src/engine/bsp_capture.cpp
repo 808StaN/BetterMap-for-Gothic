@@ -105,7 +105,7 @@ struct Capture {
         : region{origin.x, origin.z, radius}, preview(region), forward(direction), flat(flat) {}
 
 #ifdef GOTHIC_MINIMAP_UNION_HUD
-    unsigned reads{}, unavailable{};
+    unsigned reads{}, unavailable{}, cutouts_before_cache_in{};
     const minimap::Texture* texture_for(zCTexture* source) {
         if (!source) return nullptr;
         auto name = compiled_world_texture_name(*source);
@@ -116,9 +116,16 @@ struct Capture {
                 world_textures.erase(texture_order.front());
                 texture_order.pop_front();
             }
-            auto texture = read_compiled_world_texture(name);
+            const char* failure = nullptr;
+            auto texture = read_compiled_world_texture(name, &failure);
             ++reads;
-            if (texture.empty()) ++unavailable;
+            if (failure) {
+                ++unavailable;
+                char message[224];
+                std::snprintf(message, sizeof(message), "union-hud: texture=%.160s unavailable: %s",
+                    name.c_str(), failure);
+                log_line(message);
+            }
             texture_order.push_back(name);
             try { entry = world_textures.emplace(std::move(name), std::move(texture)).first; }
             catch (...) { texture_order.pop_back(); throw; }
@@ -178,7 +185,14 @@ struct Capture {
         auto* source = !flat && material ? material->texture : nullptr;
         const auto* texture = have_uv ? texture_for(source) : nullptr;
         if (!flat && material && !source) color = {material->color.r, material->color.g, material->color.b};
+#ifdef GOTHIC_MINIMAP_UNION_HUD
+        // The mip is read directly from VDFS; ZenGin may not have cached the texture
+        // and initialized hasAlpha yet, especially on the first world load.
+        const bool cutout = texture && texture->has_transparency() && material->matGroup != zMAT_GROUP_WATER;
+        if (cutout && !source->hasAlpha) ++cutouts_before_cache_in;
+#else
         const bool cutout = texture && source->hasAlpha && material->matGroup != zMAT_GROUP_WATER;
+#endif
         for (int i = 1; i + 1 < poly.polyNumVert; ++i) {
             if (flat) preview.add(points[0].position, points[i].position, points[i + 1].position, color);
             else preview.add_surface(points[0], points[i], points[i + 1], color, texture, cutout);
@@ -397,10 +411,10 @@ void update_union_hud_probe() noexcept {
                 char message[384];
                 std::snprintf(message, sizeof(message),
                     "union-hud: tile=%d,%d world=%.100s covered=%zu textured=%zu work=%u polygons=%u "
-                    "texture_reads=%u unavailable=%u cached=%zu stop=%s",
+                     "texture_reads=%u unavailable=%u cutouts_without_engine_alpha=%u cached=%zu stop=%s",
                     job_key.x, job_key.z, filename ? filename : "(unnamed)", capture.preview.coverage(),
                     capture.preview.textured_coverage(), capture.work, capture.faces,
-                    capture.reads, capture.unavailable, world_textures.size(), stop);
+                     capture.reads, capture.unavailable, capture.cutouts_before_cache_in, world_textures.size(), stop);
                 set_union_hud_tile(job_key, std::move(capture.preview));
                 tile_job.reset();
                 log_line(message);

@@ -199,6 +199,7 @@ int main() {
     constexpr std::array<std::uint8_t, 12> rgb565{
         0x00, 0xf8, 0xe0, 0x07, 0xca, 0xfe, 0x1f, 0x00, 0xff, 0xff, 0xca, 0xfe};
     const auto texture = Texture::decode(TextureFormat::rgb565, 2, 2, 6, rgb565);
+    check(!texture.has_transparency(), "opaque mips do not need cutout sampling");
     check(texture.sample_repeat(-0.75, 1.25).color == Rgb{255, 0, 0}, "repeat UV wraps negative coordinates");
     check(texture.sample_repeat(0.25, 0.75).color == Rgb{0, 0, 255}, "RGB565 honors padded pitch");
     check(texture.sample_repeat(0.5, 0.25).color == Rgb{128, 128, 0}, "bilinear filter at a texel boundary");
@@ -242,8 +243,17 @@ int main() {
         v.uv = {0.125, 0.125};
         return v;
     };
-    textured.add_surface(transparent(a), transparent(b), transparent(c), blue, &cutout, true);
-    check(textured.pixel(77, 50) == before_cutout, "cutout does not write color or depth");
+    // A white BGRA texel with zero alpha must leave the terrain underneath visible.
+    std::array<std::uint8_t, 40> white_ztex{'Z', 'T', 'E', 'X'};
+    white_ztex[12] = white_ztex[16] = white_ztex[20] = 1;
+    white_ztex[36] = white_ztex[37] = white_ztex[38] = 255;
+    const auto transparent_white = Texture::decode_ztex(white_ztex);
+    const auto white_texel = transparent_white.sample_repeat(0.5, 0.5);
+    check(transparent_white.has_transparency() && white_texel.color == Rgb{255, 255, 255} &&
+        white_texel.alpha == 0, "compiled mip identifies transparent white without engine state");
+    textured.add_surface(transparent(a), transparent(b), transparent(c), blue,
+        &transparent_white, transparent_white.has_transparency());
+    check(textured.pixel(77, 50) == before_cutout, "transparent white does not write color or depth");
     auto invalid_uv = transparent(a);
     invalid_uv.uv.x = std::numeric_limits<double>::quiet_NaN();
     textured.add_surface(invalid_uv, transparent(b), transparent(c), blue, &texture, false);
