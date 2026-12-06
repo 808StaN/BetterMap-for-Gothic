@@ -11,10 +11,10 @@
 namespace minimap {
 inline constexpr int hud_tile_side = 3200;
 inline constexpr double union_hud_radius_world = 3600;
-inline constexpr double hud_min_zoom_percent = 50;
+inline constexpr double hud_min_zoom_percent = 25;
 inline constexpr double hud_default_zoom_percent = 100;
-inline constexpr double hud_max_zoom_percent = 200;
-inline constexpr int hud_tile_cache_radius = 3;
+inline constexpr double hud_max_zoom_percent = 250;
+inline constexpr int hud_tile_cache_radius = 6;
 
 constexpr double hud_world_radius(double zoom_percent) {
     return union_hud_radius_world * (hud_default_zoom_percent / zoom_percent);
@@ -50,6 +50,12 @@ inline HudTileBounds hud_tile_bounds(Vec3 position, double reach) {
 
 inline Region hud_tile_region(TileKey key) {
     return {(key.x + 0.5) * hud_tile_side, (key.z + 0.5) * hud_tile_side, hud_tile_side / 2.0};
+}
+
+inline double hud_distance_to_tile(Vec3 position, TileKey key) {
+    const auto region = hud_tile_region(key);
+    return (std::max)({0.0, std::abs(region.x - position.x) - region.radius,
+        std::abs(region.z - position.z) - region.radius});
 }
 
 struct TileTap { int tile, local; double weight; };

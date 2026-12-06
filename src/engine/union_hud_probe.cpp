@@ -18,6 +18,7 @@
 #include <optional>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace Gothic_II_Addon {
 namespace {
@@ -31,7 +32,8 @@ zCTexture* front_texture{};
 zCTexture* spare_texture{};
 zCRenderer* texture_renderer{};
 bool reuse_texture{};
-std::map<minimap::TileKey, std::shared_ptr<const minimap::Preview>> tiles;
+using TerrainPixels = std::vector<minimap::Rgb>;
+std::map<minimap::TileKey, std::shared_ptr<const TerrainPixels>> tiles;
 minimap::Vec3 last_position{};
 minimap::Point last_heading{};
 bool tiles_changed{};
@@ -214,7 +216,7 @@ struct TerrainRequest {
     int size;
     double radius;
     minimap::TileKey first;
-    std::shared_ptr<const minimap::Preview> visible[terrain_tile_span][terrain_tile_span];
+    std::shared_ptr<const TerrainPixels> visible[terrain_tile_span][terrain_tile_span];
 };
 
 TerrainRequest terrain_request(minimap::Vec3 position, minimap::Point heading,
@@ -247,7 +249,7 @@ void write_terrain(void* buffer, int pitch, const TerrainRequest& request) {
         const int tx = key.x - first.x, tz = key.z - first.z;
         const auto* tile = tx >= 0 && tx < terrain_tile_span && tz >= 0 && tz < terrain_tile_span ?
             visible[tz][tx].get() : nullptr;
-        return tile ? tile->pixel(x, y) : minimap::Rgb{22, 23, 24};
+        return tile ? (*tile)[y * minimap::Preview::size + x] : minimap::Rgb{22, 23, 24};
     };
 
     std::array<std::array<minimap::TileTap, 2 * filter_radius + 1>, Size> x_taps;
@@ -544,14 +546,15 @@ bool has_union_hud_tile(minimap::TileKey key) noexcept { return tiles.contains(k
 
 void set_union_hud_tile(minimap::TileKey key, minimap::Preview&& preview) {
     if (tiles.contains(key)) return;
-    tiles.emplace(key, std::make_shared<const minimap::Preview>(std::move(preview)));
+    tiles.emplace(key, std::make_shared<const TerrainPixels>(std::move(preview).take_pixels()));
     tiles_changed = true;
 }
 
-void trim_union_hud_tiles(minimap::TileKey center) noexcept {
+void trim_union_hud_tiles(minimap::TileKey center, double reach) noexcept {
+    const int cache_radius = (std::max)(3, int(std::ceil(reach / minimap::hud_tile_side)));
     tiles_changed |= std::erase_if(tiles, [&](const auto& entry) {
-        return std::abs(entry.first.x - center.x) > minimap::hud_tile_cache_radius ||
-            std::abs(entry.first.z - center.z) > minimap::hud_tile_cache_radius;
+        return std::abs(entry.first.x - center.x) > cache_radius ||
+            std::abs(entry.first.z - center.z) > cache_radius;
     }) != 0;
 }
 
@@ -679,14 +682,29 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
     if (now >= next_upload && requested_zoom != terrain_zoom) {
         const double scale = rebuild ? (std::max)(1.0, dimensions.dial().terrain_window_scale()) :
             format == HudFormat::square ? 1.0 : dimensions.dial().terrain_window_scale();
-        const double reach = terrain_reach(terrain_radius(requested_zoom, scale), rebuild ? 128 : terrain_size);
+        const int size = rebuild ? 128 : terrain_size;
+        const double reach = terrain_reach(terrain_radius(requested_zoom, scale), size);
         const auto [first, last] = minimap::hud_tile_bounds(position, reach);
-        bool ready = true;
-        for (int z = first.z; ready && z <= last.z; ++z) {
-            for (int x = first.x; ready && x <= last.x; ++x) ready = has_union_hud_tile({x, z});
+        // Widen up to the nearest missing tile while the rest of the terrain loads.
+        double ready_reach = reach;
+        for (int z = first.z; z <= last.z; ++z) {
+            for (int x = first.x; x <= last.x; ++x) {
+                if (!has_union_hud_tile({x, z})) {
+                    // The filter must stop just inside the tile boundary.
+                    ready_reach = (std::min)(ready_reach, minimap::hud_distance_to_tile(position, {x, z}) - 0.01);
+                }
+            }
         }
-        if (ready) {
-            terrain_zoom = requested_zoom;
+        double next_zoom = terrain_zoom;
+        if (ready_reach == reach) {
+            next_zoom = requested_zoom;
+        } else if (requested_zoom < terrain_zoom && ready_reach > terrain_reach(0, size)) {
+            const double radius = ready_reach - terrain_reach(0, size);
+            next_zoom = std::clamp(minimap::hud_default_zoom_percent *
+                terrain_radius(minimap::hud_default_zoom_percent, scale) / radius, requested_zoom, terrain_zoom);
+        }
+        if (next_zoom != terrain_zoom) {
+            terrain_zoom = next_zoom;
             tiles_changed = true;
         }
     }

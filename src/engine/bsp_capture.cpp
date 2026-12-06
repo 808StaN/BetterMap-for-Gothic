@@ -363,11 +363,11 @@ void update_union_hud_probe() noexcept {
 
     const auto capture_start = Clock::now();
     const auto center = minimap::hud_tile_at(origin.x, origin.z);
-    trim_union_hud_tiles(center);
     try {
         const double radius = union_hud_capture_radius();
         const double reach = (std::min)(radius + minimap::hud_tile_side,
             double(minimap::hud_tile_cache_radius * minimap::hud_tile_side));
+        trim_union_hud_tiles(center, reach);
         const auto [first, last] = minimap::hud_tile_bounds(origin, reach);
         if (tile_job && (job_key.x < first.x || job_key.x > last.x ||
                 job_key.z < first.z || job_key.z > last.z)) tile_job.reset();
@@ -379,10 +379,7 @@ void update_union_hud_probe() noexcept {
                 for (int x = first.x; x <= last.x; ++x) {
                     const minimap::TileKey key{x, z};
                     if (has_union_hud_tile(key)) continue;
-                    const auto region = minimap::hud_tile_region(key);
-                    const auto dx = std::abs(region.x - origin.x), dz = std::abs(region.z - origin.z);
-                    const bool visible = dx <= radius + region.radius && dz <= radius + region.radius;
-                    const double score = dx * dx + dz * dz + (visible ? 0 : 1e9);
+                    const double score = minimap::hud_distance_to_tile(origin, key);
                     if (!best || score < best_score) { best = key; best_score = score; }
                 }
             }

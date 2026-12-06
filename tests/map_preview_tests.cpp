@@ -50,13 +50,13 @@ int main() {
     check(hud_tile_at(-0.1, -3200) == TileKey{-1, -1} && hud_tile_at(0, 3200) == TileKey{0, 1},
         "HUD tile grid floors negative coordinates and assigns exact boundaries");
     check(hud_world_radius(hud_default_zoom_percent) == union_hud_radius_world &&
-        hud_world_radius(hud_min_zoom_percent) == 2 * union_hud_radius_world &&
-        hud_world_radius(hud_max_zoom_percent) == union_hud_radius_world / 2,
-        "continuous zoom uses exact 50%, 100%, and 200% world radii");
+        hud_world_radius(hud_min_zoom_percent) == 4 * union_hud_radius_world &&
+        hud_world_radius(hud_max_zoom_percent) == 1440,
+        "continuous zoom uses exact 25%, 100%, and 250% world radii");
     const double held_zoom = hud_zoom_after_hold(100, 1, 0.125);
     check(held_zoom > 100 && held_zoom < 125 &&
         std::abs(hud_zoom_after_hold(held_zoom, -1, 0.125) - 100) < 1e-9 &&
-        hud_zoom_after_hold(50, 1, 3) == 200 && hud_zoom_after_hold(200, -1, 3) == 50,
+        hud_zoom_after_hold(25, 1, 4) == 250 && hud_zoom_after_hold(250, -1, 4) == 25,
         "holding a zoom key changes zoom continuously, reversibly, and within exact limits");
     check(legacy_hud_zoom_percent(-1) == 51.2 && legacy_hud_zoom_percent(2) == 100 &&
         legacy_hud_zoom_percent(5) == 195.3125 && legacy_hud_zoom_percent(6) == 100,
@@ -74,6 +74,9 @@ int main() {
     const auto tile_region = hud_tile_region({-1, 1});
     check(tile_region.x == -1600 && tile_region.z == 4800 && tile_region.radius == 1600,
         "HUD tile region is fixed in world coordinates");
+    check(hud_distance_to_tile({-1600, 0, 4800}, {-1, 1}) == 0 &&
+        hud_distance_to_tile({-1600, 0, 4800}, {0, 2}) == 1600,
+        "the square map reaches a tile when it touches the nearest tile edge or corner");
     const auto stripes = [](TileKey, int x, int) {
         const auto value = std::uint8_t(x % 2 ? 255 : 0);
         return Rgb{value, value, value};
