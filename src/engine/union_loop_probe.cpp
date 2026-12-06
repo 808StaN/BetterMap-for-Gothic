@@ -5,6 +5,7 @@
 #ifdef GOTHIC_MINIMAP_UNION_HUD
 #include "engine/union_hud_probe.hpp"
 #include "engine/world_map.hpp"
+#include "engine/world_map_autorun.hpp"
 #include "engine/world_map_disk.hpp"
 #include "engine/zoom_keys.hpp"
 #endif
@@ -95,12 +96,14 @@ bool menu_options_previewed{};
 
 void __cdecl on_game_init() {
     Gothic_II_Addon::install_zoom_key_menu_hook();
+    Gothic_II_Addon::install_world_map_autorun();
     Gothic_II_Addon::read_union_hud_options(false);
     Gothic_II_Addon::start_tile_disk_cache();
 }
 
 void __cdecl on_game_exit() {
     Gothic_II_Addon::reset_world_map();
+    Gothic_II_Addon::remove_world_map_autorun();
     Gothic_II_Addon::stop_atlas_disk();
     Gothic_II_Addon::remove_zoom_key_menu_hook();
     Gothic_II_Addon::shutdown_union_hud();
@@ -108,6 +111,7 @@ void __cdecl on_game_exit() {
 
 void __cdecl on_menu_loop() {
     Gothic_II_Addon::close_world_map();
+    Gothic_II_Addon::pause_world_map_autorun();
     Gothic_II_Addon::update_zoom_key_menu();
     Gothic_II_Addon::read_union_hud_options(true);
     Gothic_II_Addon::update_union_hud_zoom_input(false);

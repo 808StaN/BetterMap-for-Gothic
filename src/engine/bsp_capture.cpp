@@ -16,6 +16,7 @@
 #include "engine/interior_map.hpp"
 #include "engine/union_hud_probe.hpp"
 #include "engine/world_map.hpp"
+#include "engine/world_map_autorun.hpp"
 #include "engine/world_map_disk.hpp"
 #include "map/hud_layout.hpp"
 #include "map/interior_plan.hpp"
@@ -1339,18 +1340,21 @@ void update_union_hud_probe() noexcept {
     const bool in_world = world && player->GetHomeWorld() == world;
     if (!in_world) {
         close_world_map();
+        pause_world_map_autorun();
         update_union_hud_zoom_input(false);
         return;
     }
     const auto& tree = world->bspTree;
     if (!tree.leafList || tree.numLeafs <= 0) {
         close_world_map();
+        pause_world_map_autorun();
         return;
     }
     const auto origin = copy_vector(player->GetPositionWorld());
     if (!std::isfinite(origin.x) || !std::isfinite(origin.y) || !std::isfinite(origin.z) ||
-        std::abs(origin.x) > 1e8 || std::abs(origin.z) > 1e8) {
+            std::abs(origin.x) > 1e8 || std::abs(origin.z) > 1e8) {
         close_world_map();
+        pause_world_map_autorun();
         return;
     }
     const auto heading = copy_vector(player->GetAtVectorWorld());
@@ -1371,6 +1375,7 @@ void update_union_hud_probe() noexcept {
         }
     } catch (...) {
         close_world_map();
+        pause_world_map_autorun();
         log_line("world-map: C++ error while updating map");
     }
     update_union_hud_zoom_input(true);

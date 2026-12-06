@@ -4,6 +4,7 @@
 #include "map/interior_plan.hpp"
 #include "map/route_stroke.hpp"
 #include "map/world_map.hpp"
+#include "map/world_map_walk.hpp"
 
 #include <array>
 #include <cmath>
@@ -22,6 +23,20 @@ int main() {
     check(p.x == 160 && p.y == 64, "+X right, +Z up, Y ignored; translated origin");
     check(region.overlaps(1100, -2000, 1200, -1900), "touching bounds overlap");
     check(!region.overlaps(1101, -2000, 1200, -1900), "outside bounds rejected");
+
+    constexpr std::array<Vec3, 4> walk{{{0, 0, 0}, {100, 0, 0}, {100, 0, 100}, {200, 0, 100}}};
+    check(world_map_walk_next(walk, 1, {70, 0, 0}) == 2 &&
+            world_map_walk_next(walk, 1, walk.back()) == 1,
+        "autorun follows the waypoints in order, even if a later point is closer");
+    check(world_map_walk_next(walk, 2, {100, 210, 100}) == 2,
+        "autorun does not advance through a vertically overlapping waypoint on another floor");
+    const std::span partial_walk{walk.data(), walk.size() - 1};
+    check(world_map_walk_next(partial_walk, 2, {100, 0, 52}) == 2 &&
+            world_map_walk_next(partial_walk, 2, {100, 0, 70}) == partial_walk.size(),
+        "autorun stops at the last available point with the same arrival tolerance on a partial route");
+    check(world_map_walk_on_segment({140, 0, 40}, walk[1], walk[2]) &&
+            !world_map_walk_on_segment({100, 0, -40}, walk[1], walk[2]),
+        "resuming can skip a waypoint behind the hero when the hero is beside the forward segment");
 
     Preview map({0, 0, 10});
     const Rgb red{240, 2, 20}, blue{10, 4, 240};

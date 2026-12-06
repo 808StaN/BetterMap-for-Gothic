@@ -1,6 +1,7 @@
 #include <ZenGin/zGothicAPI.h>
 
 #include "engine/world_map_route.hpp"
+#include "map/world_map_walk.hpp"
 
 #include <algorithm>
 #include <array>
@@ -80,26 +81,47 @@ std::array<WaypointCandidate, 12> closest_waypoints(zCWayNet& net, Vec3 point, b
     return result;
 }
 
-std::vector<Vec3> route_points(zCWayNet& net, oCNpc& hero, zCWaypoint& start, zCWaypoint& target, Vec3 origin) {
-    std::vector<Vec3> result{origin, copy_position(start.GetPositionWorld())};
+WorldMapRoute route_points(zCWayNet& net, oCNpc& hero, zCWaypoint& start, zCWaypoint& target, Vec3 origin) {
+    WorldMapRoute result;
+    auto& points = result.points;
+    points = {origin, copy_position(start.GetPositionWorld())};
     if (&start == &target) return result;
     const std::unique_ptr<zCRoute> route(net.FindRoute(&start, &target, &hero));
     if (!route || route->startwp != &start) return {};
     auto* current = &start;
     for (auto* entry = route->wayList.next; entry && current != &target; entry = entry->next) {
         auto* way = entry->data;
-        if (!way || (way->left != current && way->right != current) || result.size() >= 8192) return {};
+        if (!way || (way->left != current && way->right != current) || points.size() >= 8192) return {};
         current = way->GetGoalWaypoint(current);
         if (!current) return {};
-        result.push_back(copy_position(current->GetPositionWorld()));
+        const auto next = copy_position(current->GetPositionWorld());
+        const auto previous = points.back();
+        const auto rise = std::abs(next.y - previous.y);
+        const auto run = std::hypot(next.x - previous.x, next.z - previous.z);
+        if (!result.first_nonwalking_point && (way->CanJump() || way->GetChasm() > 85 || rise > 85 + run))
+            result.first_nonwalking_point = points.size();
+        points.push_back(next);
     }
     if (current != &target) return {};
     return result;
 }
+
+void rejoin_walking_route(oCWorld& world, oCNpc& hero, WorldMapRoute& route) {
+    // On resume the nearest waypoint can be behind the player. Rejoin the
+    // first forward edge only if the player is near it and the shortcut is walkable.
+    auto& points = route.points;
+    if (points.size() < 3 || route.first_nonwalking_point == 2 ||
+            !minimap::world_map_walk_on_segment(points[0], points[1], points[2])) return;
+    const auto ground = nearby_ground(world, points[2]);
+    if (ground && can_walk_connector(world, hero, points[0], *ground)) {
+        points.erase(points.begin() + 1);
+        if (route.first_nonwalking_point) --*route.first_nonwalking_point;
+    }
+}
 }
 
 WorldMapRoute find_world_map_route(oCWorld& world, oCNpc& hero, Vec3 position, minimap::Point pin,
-        float world_top, float world_bottom) {
+        float world_top, float world_bottom, bool resume_walking) {
     auto* net = world.wayNet;
     if (!net) return {};
     const auto start_ground = nearby_ground(world, position);
@@ -128,14 +150,17 @@ WorldMapRoute find_world_map_route(oCWorld& world, oCNpc& hero, Vec3 position, m
             reaches_pin = ground && can_walk_connector(world, hero, *ground, *destination);
         }
         if (!reaches_pin && !partial.points.empty()) continue;
-        auto points = route_points(*net, hero, *start, *candidate.waypoint, *start_ground);
-        if (points.empty()) continue;
+        auto candidate_route = route_points(*net, hero, *start, *candidate.waypoint, *start_ground);
+        if (candidate_route.points.empty()) continue;
         if (reaches_pin) {
-            points.push_back(*destination);
-            return {std::move(points), true};
+            candidate_route.points.push_back(*destination);
+            candidate_route.reaches_pin = true;
+            if (resume_walking) rejoin_walking_route(world, hero, candidate_route);
+            return candidate_route;
         }
-        partial.points = std::move(points);
+        partial = std::move(candidate_route);
     }
+    if (resume_walking) rejoin_walking_route(world, hero, partial);
     return partial;
 }
 }

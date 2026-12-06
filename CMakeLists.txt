@@ -83,7 +83,7 @@ add_union_probe(GothicMinimapUnionHud union-hud GOTHIC_MINIMAP_UNION_BMP GOTHIC_
 target_sources(GothicMinimapUnionHud PRIVATE
     src/engine/bsp_capture.cpp src/engine/world_texture.cpp src/engine/union_hud_probe.cpp
     src/engine/tile_disk_cache.cpp src/engine/interior_map.cpp src/engine/zoom_keys.cpp
-    src/engine/world_map.cpp src/engine/world_map_route.cpp src/engine/world_map_disk.cpp)
+    src/engine/world_map.cpp src/engine/world_map_autorun.cpp src/engine/world_map_route.cpp src/engine/world_map_disk.cpp)
 target_link_libraries(GothicMinimapUnionHud PRIVATE detours map_preview)
 
 if(BUILD_TESTING)

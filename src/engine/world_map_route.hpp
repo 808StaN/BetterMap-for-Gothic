@@ -9,8 +9,9 @@ class oCNpc;
 struct WorldMapRoute {
     std::vector<minimap::Vec3> points;
     bool reaches_pin{};
+    std::optional<std::size_t> first_nonwalking_point;
 };
 
 WorldMapRoute find_world_map_route(oCWorld& world, oCNpc& hero,
-    minimap::Vec3 position, minimap::Point pin, float world_top, float world_bottom);
+    minimap::Vec3 position, minimap::Point pin, float world_top, float world_bottom, bool resume_walking = false);
 }

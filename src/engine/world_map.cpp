@@ -3,6 +3,7 @@
 
 #include "core/log.hpp"
 #include "engine/world_map.hpp"
+#include "engine/world_map_autorun.hpp"
 #include "engine/world_map_route.hpp"
 #include "map/hud_layout.hpp"
 #include "map/route_stroke.hpp"
@@ -77,6 +78,7 @@ std::optional<Point> destination;
 WorldMapRoute route;
 std::vector<Point> route_line;
 bool route_dirty{};
+bool autorun_start_failed{};
 Vec3 hero_position{};
 Point hero_heading{}, cursor{}, press_origin{};
 bool left_down{}, right_down{}, drag_from_map{}, dragging{};
@@ -147,8 +149,10 @@ Point cursor_position(int width, int height) {
 }
 
 void set_destination(std::optional<Point> point) {
+    reset_world_map_autorun();
     destination = point;
     route_dirty = true;
+    autorun_start_failed = false;
     pin_save_failed = !write_destination();
     if (pin_save_failed) log_line("world-map: could not save destination");
 }
@@ -435,6 +439,7 @@ public:
 
     int HandleEvent(int key) override {
         if (this != view) return 0;
+        if (destination) queue_world_map_autorun(key);
         if (key == KEY_ESCAPE) close_requested = true;
         if (key == MOUSE_WHEELUP) wheel_steps = (std::min)(8, wheel_steps + 1);
         if (key == MOUSE_WHEELDOWN) wheel_steps = (std::max)(-8, wheel_steps - 1);
@@ -522,15 +527,18 @@ public:
         draw_text(font, int(port.left), 12, world_map_title.c_str(), gold, int(port.right));
         char progress[96];
         std::snprintf(progress, sizeof(progress), "Preparing world map: %d%%  (first visit only)", bake_percent);
-        const char* status = bake_percent == -2 ? "World map cache is unavailable." :
+        const char* status = autorun_start_failed ? "Autorun cannot start from here." :
+            bake_percent == -2 ? "World map cache is unavailable." :
             bake_percent == -1 ? "Checking world map cache..." : bake_percent < 100 ? progress :
             !have_terrain ? "Loading world map..." : pin_save_failed ? "Destination could not be saved." :
             !destination ? "Double-click the map to set a destination." : route.points.empty() ? "No route to this pin." :
             route.reaches_pin ? "Route to selected pin" : "The route stops short of the selected pin.";
         draw_text(font, int(port.left), int(port.bottom) + 3, status, gold, int(port.right));
         const int help_y = int(port.bottom) + 24;
-        draw_text(font, int(port.left), help_y, "2x LMB: Route   Drag: Move   Wheel: Zoom   RMB: Clear   Esc: Close",
-            ivory, int(port.right));
+        const char* controls = route.points.size() > 1 && world_map_autorun_available() ?
+            "Enter = Autorun   2x LMB: Route   Drag: Move   Wheel: Zoom   RMB: Clear   Esc: Close" :
+            "2x LMB: Route   Drag: Move   Wheel: Zoom   RMB: Clear   Esc: Close";
+        draw_text(font, int(port.left), help_y, controls, ivory, int(port.right));
         if (MapRect{0, 0, double(psizex - 1), double(psizey - 1)}.contains(cursor)) {
             constexpr Point heading{-0.5, -0.8660254037844386};
             constexpr double offset = marker_size * (0.5 - minimap::arrow_tip_uv);
@@ -768,6 +776,7 @@ void close_world_map() noexcept {
 }
 
 void reset_world_map() noexcept {
+    reset_world_map_autorun();
     close_world_map();
     release_textures();
     tiles.clear();
@@ -792,17 +801,25 @@ void clear_world_map_tiles() noexcept {
 }
 
 bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
+    const bool autorun = take_world_map_autorun_request();
     const bool pressed = toggle_key && zinput && focused() && zinput->KeyPressed(toggle_key);
     const bool was_pressed = std::exchange(toggle_held, pressed);
     const bool toggle = pressed && !was_pressed;
     if (view && (close_requested || !can_open_map() || parent != screen || paused_game != ogame ||
-            !ogame->IsOnPause() || toggle || !toggle_key)) {
+            !ogame->IsOnPause() || (toggle && !autorun) || !toggle_key)) {
         close_world_map();
         return false;
     }
     if (!view) {
+        update_world_map_autorun();
+        if (autorun && !toggle && destination && can_open_map() && !ogame->IsOnPause()) {
+            auto next_route = find_world_map_route(world, *player, position, *destination, world_top, world_bottom, true);
+            if (!start_world_map_autorun(std::move(next_route), *player))
+                log_line("world-map: could not resume autorun from the current position");
+        }
         if (!toggle || !can_open_map() || ogame->IsOnPause() || zrenderer->GetSurfaceLost()) return false;
         if (!prepare_world_map(world)) return false;
+        pause_world_map_autorun();
         if (!destination_loaded) {
             load_destination();
             destination_loaded = true;
@@ -821,6 +838,7 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
         view->SetEnableHandleEvent(1);
         view->SetHandleEventTop();
         route_dirty = true;
+        autorun_start_failed = false;
         left_down = GetAsyncKeyState(VK_LBUTTON) < 0;
         right_down = GetAsyncKeyState(VK_RBUTTON) < 0;
         drag_from_map = dragging = false;
@@ -848,6 +866,13 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
         for (const auto& point : route.points) points.push_back({point.x, -point.z});
         route_line = minimap::round_route(std::move(points));
         route_dirty = false;
+    }
+    if (autorun && !route.points.empty()) {
+        if (start_world_map_autorun(route, *player)) {
+            close_world_map();
+            return false;
+        }
+        autorun_start_failed = true;
     }
     if (!prepare_textures()) {
         log_line("world-map: could not create map UI texture");
