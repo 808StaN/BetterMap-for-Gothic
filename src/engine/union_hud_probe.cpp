@@ -34,8 +34,10 @@ zCRenderer* texture_renderer{};
 bool reuse_texture{};
 using TerrainPixels = std::vector<minimap::Rgb>;
 std::map<minimap::TileKey, std::shared_ptr<const TerrainPixels>> tiles;
+std::uint64_t tiles_revision{};
 minimap::Vec3 last_position{};
 minimap::Point last_heading{};
+minimap::HudRotation displayed_rotation{};
 bool tiles_changed{};
 bool upload_failed{};
 enum class HudFormat { full_color, layered, dithered, square, bezel };
@@ -48,6 +50,7 @@ bool hud_enabled = true;
 bool preferred_on_left{};
 InventoryBehavior inventory_behavior = InventoryBehavior::move_left;
 CompassLabels compass_labels = CompassLabels::north_only;
+bool follow_heading = true;
 bool show_during_dialogue{};
 bool hud_visible = true;
 bool hud_on_left{};
@@ -212,16 +215,24 @@ void update_compass_labels() {
     const int padding = ((std::max)(font_width, font_height) + 1) / 2 + 3;
     const int inset_x = (std::max)(0, radius - tick_inset - view->anx(padding));
     const int inset_y = (std::max)(0, radius - tick_inset - view->any(padding));
-    const auto print = [&](int x, int y, const zSTRING& letter) {
+    const auto print = [&](minimap::Point direction, const zSTRING& letter) {
+        const auto offset = displayed_rotation.to_screen(direction);
+        const int x = center + int(std::lround(offset.x * inset_x));
+        const int y = center + int(std::lround(offset.y * inset_y));
         view->Print(x - view->anx(font->GetFontX(letter)) / 2, y - view->any(font_height) / 2, letter);
     };
 
-    print(center, center - inset_y, north);
+    print(minimap::hud_north, north);
     if (compass_labels == CompassLabels::all) {
-        print(center + inset_x, center, east);
-        print(center, center + inset_y, south);
-        print(center - inset_x, center, west);
+        print({1, 0}, east);
+        print({0, 1}, south);
+        print({-1, 0}, west);
     }
+}
+
+void show_compass_rotation(minimap::HudRotation rotation) {
+    if (std::exchange(displayed_rotation, rotation) != rotation &&
+            hud_visible && compass_labels != CompassLabels::none) update_compass_labels();
 }
 
 template<int Size>
@@ -243,23 +254,34 @@ const auto& terrain_mask(minimap::HudDial dial) {
     return first_opaque;
 }
 
+struct HudOrientation {
+    minimap::Point marker{};
+    minimap::HudRotation rotation{};
+    bool follows_heading{};
+};
+
+struct TerrainRasterKey {
+    double x, z, radius;
+    int size;
+    std::uint64_t revision;
+    bool operator==(const TerrainRasterKey&) const = default;
+};
+
 struct TerrainRequest {
-    minimap::Vec3 position;
-    minimap::Point heading;
+    TerrainRasterKey raster;
+    HudOrientation orientation;
     HudFormat mode;
     minimap::HudDial dial;
-    int size;
-    double radius;
     minimap::TileKey first;
     std::shared_ptr<const TerrainPixels> visible[terrain_tile_span][terrain_tile_span];
 };
 
-TerrainRequest terrain_request(minimap::Vec3 position, minimap::Point heading,
+TerrainRequest terrain_request(minimap::Vec3 position, HudOrientation orientation,
         HudFormat mode, minimap::HudDial dial, int size) {
     // The face keeps the same world span. Only the space behind the fixed-width rim changes.
     const double radius = terrain_radius(terrain_zoom, mode == HudFormat::square ? 1.0 : dial.terrain_window_scale());
     const auto [first, last] = minimap::hud_tile_bounds(position, terrain_reach(radius, size));
-    TerrainRequest request{position, heading, mode, dial, size, radius, first, {}};
+    TerrainRequest request{{position.x, position.z, radius, size, tiles_revision}, orientation, mode, dial, first, {}};
     // Take ownership of the visible CPU tiles without making copies of their pixels.
     for (int z = first.z; z <= last.z; ++z) {
         for (int x = first.x; x <= last.x; ++x) {
@@ -271,27 +293,53 @@ TerrainRequest terrain_request(minimap::Vec3 position, minimap::Point heading,
 }
 
 template<int Size>
-void write_terrain(void* buffer, int pitch, const TerrainRequest& request) {
-    const auto& [position, heading, mode, dial, size, radius, first, visible] = request;
-    const double step = 2 * radius / Size;
-    // Scale with the map face, excluding the fixed padding around the rim.
-    const double marker_scale = 0.5 / dial.terrain_window_scale();
-    const double marker_half = 18 * (0.85 * Size * marker_scale) / 128.0;
-    const int marker_start = int(std::floor(Size / 2.0 - marker_half));
-    const int marker_end = Size - marker_start;
+const minimap::Rgb* terrain_raster(const TerrainRequest& request) {
+    static thread_local std::unique_ptr<minimap::Rgb[]> pixels;
+    static thread_local TerrainRasterKey cached{};
+    if (request.raster == cached) return pixels.get();
+    if (!pixels) pixels.reset(new (std::nothrow) minimap::Rgb[Size * Size]);
+    if (!pixels) return nullptr;
+
+    const auto& raster = request.raster;
+    const auto [first_x, first_z] = request.first;
+    const double step = 2 * raster.radius / Size;
     constexpr int filter_radius = terrain_filter_radius(Size);
     const auto fetch = [&](minimap::TileKey key, int x, int y) {
-        const int tx = key.x - first.x, tz = key.z - first.z;
+        const int tx = key.x - first_x, tz = key.z - first_z;
         const auto* tile = tx >= 0 && tx < terrain_tile_span && tz >= 0 && tz < terrain_tile_span ?
-            visible[tz][tx].get() : nullptr;
+            request.visible[tz][tx].get() : nullptr;
         return tile ? (*tile)[y * minimap::Preview::size + x] : minimap::Rgb{22, 23, 24};
     };
 
     std::array<std::array<minimap::TileTap, 2 * filter_radius + 1>, Size> x_taps;
     for (int x = 0; x < Size; ++x) {
-        x_taps[x] = minimap::hud_filter_axis<filter_radius>(position.x - radius + (x + 0.5) * step);
+        x_taps[x] = minimap::hud_filter_axis<filter_radius>(raster.x - raster.radius + (x + 0.5) * step);
     }
     minimap::HudRowFilter<Size, 2 * filter_radius + 1> filter;
+    for (int y = 0; y < Size; ++y) {
+        const auto z_taps = minimap::hud_filter_axis<filter_radius>(raster.z + raster.radius - (y + 0.5) * step);
+        const auto active = filter.prepare(x_taps, z_taps, fetch);
+        for (int x = 0; x < Size; ++x) pixels[y * Size + x] = filter.pixel(active, z_taps, x);
+    }
+    cached = request.raster;
+    return pixels.get();
+}
+
+template<int Size>
+bool write_terrain(void* buffer, int pitch, const TerrainRequest& request) {
+    const auto* raster = terrain_raster<Size>(request);
+    if (!raster) return false;
+    const auto& [marker, rotation, follows_heading] = request.orientation;
+    const auto mode = request.mode;
+    const auto dial = request.dial;
+    const bool rotated = rotation != minimap::HudRotation{};
+    const bool clip_square = mode == HudFormat::square && follows_heading;
+    constexpr double center = (Size - 1) / 2.0;
+    // Scale with the map face, excluding the fixed padding around the rim.
+    const double marker_scale = 0.5 / dial.terrain_window_scale();
+    const double marker_half = 18 * (0.85 * Size * marker_scale) / 128.0;
+    const int marker_start = int(std::floor(Size / 2.0 - marker_half));
+    const int marker_end = Size - marker_start;
     const auto* mask = mode == HudFormat::layered ? &terrain_mask<Size>(dial) : nullptr;
     for (int y = 0; y < Size; ++y) {
         auto* row = static_cast<unsigned char*>(buffer) + y * pitch;
@@ -306,12 +354,20 @@ void write_terrain(void* buffer, int pitch, const TerrainRequest& request) {
             std::fill(pixels, pixels + start, 0);
             std::fill(pixels + end, pixels + Size, 0);
         }
-        const auto z_taps = minimap::hud_filter_axis<filter_radius>(position.z + radius - (y + 0.5) * step);
-        const auto active = filter.prepare(x_taps, z_taps, fetch);
+        // Rotate the filtered terrain before applying the fixed bezel and marker.
+        auto source = rotation.to_world({start - center, y - center});
+        source.x += center;
+        source.y += center;
         for (int x = start; x < end; ++x) {
-            const auto color = filter.pixel(active, z_taps, x);
+            auto color = rotated ? minimap::sample_hud_raster(raster, Size, source) : raster[y * Size + x];
+            source.x += rotation.cosine;
+            source.y += rotation.sine;
+            // A rotation of the square fallback has no source data in its
+            // corners. Limit its face to the circle that is always covered.
+            if (clip_square && (x - center) * (x - center) + (y - center) * (y - center) > center * center)
+                color = {22, 23, 24};
             const auto marked = x >= marker_start && x < marker_end && y >= marker_start && y < marker_end
-                ? minimap::hud_marker_pixel(color, heading, x, y, Size, marker_scale) : color;
+                ? minimap::hud_marker_pixel(color, marker, x, y, Size, marker_scale) : color;
             if (mode == HudFormat::square) {
                 const auto [r, g, b] = marked;
                 reinterpret_cast<std::uint16_t*>(row)[x] = static_cast<std::uint16_t>(((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3));
@@ -327,14 +383,16 @@ void write_terrain(void* buffer, int pitch, const TerrainRequest& request) {
             }
         }
     }
+    return true;
 }
 
-void compose_terrain(void* buffer, int pitch, const TerrainRequest& request) {
-    switch (request.size) {
-    case 1024: write_terrain<1024>(buffer, pitch, request); break;
-    case 512: write_terrain<512>(buffer, pitch, request); break;
-    case 256: write_terrain<256>(buffer, pitch, request); break;
-    case 128: write_terrain<128>(buffer, pitch, request); break;
+bool compose_terrain(void* buffer, int pitch, const TerrainRequest& request) {
+    switch (request.raster.size) {
+    case 1024: return write_terrain<1024>(buffer, pitch, request);
+    case 512: return write_terrain<512>(buffer, pitch, request);
+    case 256: return write_terrain<256>(buffer, pitch, request);
+    case 128: return write_terrain<128>(buffer, pitch, request);
+    default: return false;
     }
 }
 
@@ -342,6 +400,7 @@ struct TerrainFrame {
     std::unique_ptr<unsigned char[]> pixels;
     std::size_t capacity{};
     bool composed{};
+    minimap::HudRotation rotation{};
     Clock::time_point submitted{};
     double compose_ms{};
 };
@@ -369,14 +428,15 @@ class TerrainWorker {
 
             const auto start = Clock::now();
             try {
-                const int pitch = request.size * (request.mode == HudFormat::full_color ? 4 : 2);
-                const auto bytes = static_cast<std::size_t>(pitch) * request.size;
+                const int size = request.raster.size;
+                const int pitch = size * (request.mode == HudFormat::full_color ? 4 : 2);
+                const auto bytes = static_cast<std::size_t>(pitch) * size;
                 if (frame.capacity < bytes) {
                     frame.pixels = std::make_unique_for_overwrite<unsigned char[]>(bytes);
                     frame.capacity = bytes;
                 }
-                compose_terrain(frame.pixels.get(), pitch, request);
-                frame.composed = true;
+                frame.composed = compose_terrain(frame.pixels.get(), pitch, request);
+                frame.rotation = request.orientation.rotation;
             } catch (...) {
                 frame.composed = false;
             }
@@ -422,7 +482,7 @@ TerrainWorker* terrain_worker{};
 TerrainFrame terrain_frame;
 bool worker_start_failed{};
 
-zCTexture* upload_preview(minimap::Vec3 position, minimap::Point heading, HudFormat mode,
+zCTexture* upload_preview(minimap::Vec3 position, HudOrientation orientation, HudFormat mode,
         int upload_size, minimap::HudDial geometry, zCTexture* reusable = nullptr,
         const TerrainFrame* frame = nullptr, double* compose_ms = nullptr) {
     auto* texture = reusable ? reusable : zrenderer->CreateTexture();
@@ -447,7 +507,7 @@ zCTexture* upload_preview(minimap::Vec3 position, minimap::Point heading, HudFor
     const bool configured = reusable || texture->SetTextureInfo(info) != 0;
     const bool allocated = configured && texture->GetTextureBuffer(0, buffer, pitch);
     const auto actual = configured ? texture->GetTextureInfo() : info;
-    const bool ready = allocated && buffer && pitch >= upload_size * (full_color ? 4 : 2) &&
+    bool ready = allocated && buffer && pitch >= upload_size * (full_color ? 4 : 2) &&
         actual.texFormat == info.texFormat && actual.sizeX == upload_size && actual.sizeY == upload_size;
     if (ready && mode == HudFormat::bezel) {
         for (int y = 0; y < upload_size; ++y) {
@@ -462,7 +522,7 @@ zCTexture* upload_preview(minimap::Vec3 position, minimap::Point heading, HudFor
         }
     } else if (ready) {
         const auto start = compose_ms ? Clock::now() : Clock::time_point{};
-        compose_terrain(buffer, pitch, terrain_request(position, heading, mode, geometry, upload_size));
+        ready = compose_terrain(buffer, pitch, terrain_request(position, orientation, mode, geometry, upload_size));
         if (compose_ms) *compose_ms += elapsed_ms(start, Clock::now());
     }
     const bool unlocked = texture->Unlock() != 0;
@@ -501,7 +561,8 @@ void release_panel() noexcept {
     delete panel;
 }
 
-bool attach_panel(HudDimensions dimensions, HudFormat mode, zCTexture* texture, zCTexture* rim_texture) {
+bool attach_panel(HudDimensions dimensions, HudFormat mode, zCTexture* texture, zCTexture* rim_texture,
+        minimap::HudRotation rotation) {
     const int x = hud_x(dimensions.width);
     zCView* panel{};
     zCView* overlay{};
@@ -539,15 +600,16 @@ bool attach_panel(HudDimensions dimensions, HudFormat mode, zCTexture* texture, 
     reuse_texture = true;
     format = mode;
     attached_dimensions = dimensions;
+    displayed_rotation = rotation;
     set_panel_visibility();
     update_compass_labels();
     return true;
 }
 
-bool rebuild_panel(HudDimensions dimensions, minimap::Vec3 position, minimap::Point heading) {
+bool rebuild_panel(HudDimensions dimensions, minimap::Vec3 position, HudOrientation orientation) {
     const auto geometry = dimensions.dial();
     const auto try_upload = [&](HudFormat mode, int size) {
-        auto* texture = upload_preview(position, heading, mode, size, geometry);
+        auto* texture = upload_preview(position, orientation, mode, size, geometry);
         if (!texture) return false;
         zCTexture* rim{};
         int rim_size = 0;
@@ -558,7 +620,8 @@ bool rebuild_panel(HudDimensions dimensions, minimap::Vec3 position, minimap::Po
                 if (rim) break;
             }
         }
-        const bool attached = (mode != HudFormat::layered || rim) && attach_panel(dimensions, mode, texture, rim);
+        const bool attached = (mode != HudFormat::layered || rim) &&
+            attach_panel(dimensions, mode, texture, rim, orientation.rotation);
         if (rim) rim->Release();
         texture->Release(); // InsertBack retains its own reference.
         if (attached) {
@@ -585,15 +648,19 @@ bool has_union_hud_tile(minimap::TileKey key) noexcept { return tiles.contains(k
 void set_union_hud_tile(minimap::TileKey key, minimap::Preview&& preview) {
     if (tiles.contains(key)) return;
     tiles.emplace(key, std::make_shared<const TerrainPixels>(std::move(preview).take_pixels()));
+    ++tiles_revision;
     tiles_changed = true;
 }
 
 void trim_union_hud_tiles(minimap::TileKey center, double reach) noexcept {
     const int cache_radius = (std::max)(3, int(std::ceil(reach / minimap::hud_tile_side)));
-    tiles_changed |= std::erase_if(tiles, [&](const auto& entry) {
+    if (std::erase_if(tiles, [&](const auto& entry) {
         return std::abs(entry.first.x - center.x) > cache_radius ||
             std::abs(entry.first.z - center.z) > cache_radius;
-    }) != 0;
+    })) {
+        ++tiles_revision;
+        tiles_changed = true;
+    }
 }
 
 double union_hud_capture_radius() noexcept {
@@ -648,6 +715,7 @@ void read_union_hud_options(bool menu_preview) {
     show_during_dialogue = zoptions->ReadInt(section, "DialogueBehavior", 0) == 1;
     const int size_index = zoptions->ReadInt(section, "MinimapSize", 2);
     const int compass_index = zoptions->ReadInt(section, "CompassLabels", 0);
+    const bool new_follow_heading = zoptions->ReadInt(section, "Orientation", 0) != 1;
     if (!menu_preview) {
         const auto read_key = [&](const char* option, int fallback) {
             const int index = zoptions->ReadInt(section, option, fallback);
@@ -662,6 +730,11 @@ void read_union_hud_options(bool menu_preview) {
             saved_zoom : minimap::legacy_hud_zoom_percent(zoptions->ReadInt(section, "ZoomLevel", 2));
     }
     zoptions->m_bReadTemp = previous_read_mode;
+    if (std::exchange(follow_heading, new_follow_heading) != new_follow_heading) {
+        if (terrain_worker) terrain_worker->discard();
+        tiles_changed = true;
+        next_upload = 0;
+    }
 
     hud_size_percent = size_index >= 0 && size_index <= 6 ? 50 + 25 * size_index : 100;
     switch (inventory) {
@@ -759,10 +832,17 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
     }
     if (!timing.since) timing.since = now;
     timing.capture.add(capture_ms);
-    const auto heading = minimap::heading_on_map(direction);
+    auto heading = minimap::heading_on_map(direction);
+    if (follow_heading && heading.x == 0 && heading.y == 0) {
+        heading = last_heading.x == 0 && last_heading.y == 0 ? minimap::hud_north : last_heading;
+    }
+    const HudOrientation orientation = follow_heading
+        ? HudOrientation{minimap::hud_north, minimap::HudRotation::following(heading), true}
+        : HudOrientation{heading};
+    const double heading_threshold = follow_heading ? 0.006 : 0.035;
     const bool changed = tiles_changed || std::abs(position.x - last_position.x) >= 8 ||
         std::abs(position.z - last_position.z) >= 8 ||
-        std::hypot(heading.x - last_heading.x, heading.y - last_heading.y) >= 0.035;
+        std::hypot(heading.x - last_heading.x, heading.y - last_heading.y) >= heading_threshold;
 
     const auto schedule_next = [&] {
         next_upload = now + 34;
@@ -783,7 +863,7 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
     if (rebuild) {
         if (now < next_upload) return;
         if (terrain_worker) terrain_worker->discard();
-        if (rebuild_panel(dimensions, position, heading)) {
+        if (rebuild_panel(dimensions, position, orientation)) {
             upload_failed = false;
             schedule_next();
         } else retry_later();
@@ -809,7 +889,7 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
             frame = &terrain_frame;
         }
         if (changed && now >= next_upload) {
-            terrain_worker->submit(terrain_request(position, heading, format, dimensions.dial(), terrain_size));
+            terrain_worker->submit(terrain_request(position, orientation, format, dimensions.dial(), terrain_size));
             schedule_next();
         }
         if (!frame) return;
@@ -821,11 +901,11 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
     const auto start = Clock::now();
     double compose_ms{};
     auto* reusable = std::exchange(spare_texture, nullptr);
-    auto* texture = upload_preview(position, heading, format, terrain_size, dimensions.dial(), reusable, frame, &compose_ms);
+    auto* texture = upload_preview(position, orientation, format, terrain_size, dimensions.dial(), reusable, frame, &compose_ms);
     if (!texture && reusable) {
         reuse_texture = false;
         log_line("union-hud: reusable surface rejected; switching to new textures");
-        texture = upload_preview(position, heading, format, terrain_size, dimensions.dial(), nullptr, frame, &compose_ms);
+        texture = upload_preview(position, orientation, format, terrain_size, dimensions.dial(), nullptr, frame, &compose_ms);
     }
     if (!texture) {
         retry_later();
@@ -833,6 +913,7 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
     }
     view->InsertBack(texture);
     set_panel_visibility();
+    show_compass_rotation(frame ? frame->rotation : orientation.rotation);
     auto* previous = std::exchange(front_texture, texture);
     if (reuse_texture) spare_texture = previous;
     else previous->Release();
@@ -857,6 +938,8 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
 
 void __cdecl remove_union_hud_probe() noexcept {
     tiles.clear();
+    ++tiles_revision;
+    last_heading = {};
     attached_dimensions = {};
     terrain_zoom = requested_zoom;
     tiles_changed = false;

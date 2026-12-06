@@ -57,66 +57,79 @@ prototype MinimapOptionChoice(C_MENU_ITEM)
 instance MenuItem_Settings_Show(MinimapOptionLabel)
 {
     text[0] = "Show minimap";
-    posy = 2120;
+    posy = 1570;
 };
 
 instance MenuItem_Settings_ShowChoice(MinimapOptionChoice)
 {
     text[0] = "Off|On";
-    posy = 2000;
+    posy = 1450;
     onchgsetoption = "ShowMinimap";
 };
 
 instance MenuItem_Settings_Position(MinimapOptionLabel)
 {
     text[0] = "Minimap position";
-    posy = 2670;
+    posy = 2120;
 };
 
 instance MenuItem_Settings_PositionChoice(MinimapOptionChoice)
 {
     text[0] = "Top right|Top left";
-    posy = 2550;
+    posy = 2000;
     onchgsetoption = "Position";
 };
 
 instance MenuItem_Settings_Inventory(MinimapOptionLabel)
 {
     text[0] = "During inventory";
-    posy = 3220;
+    posy = 2670;
 };
 
 instance MenuItem_Settings_InventoryChoice(MinimapOptionChoice)
 {
     text[0] = "Move to left|Keep position|Hide";
-    posy = 3100;
+    posy = 2550;
     onchgsetoption = "InventoryBehavior";
 };
 
 instance MenuItem_Settings_Dialogue(MinimapOptionLabel)
 {
     text[0] = "During dialogue";
-    posy = 3770;
+    posy = 3220;
 };
 
 instance MenuItem_Settings_DialogueChoice(MinimapOptionChoice)
 {
     text[0] = "Hide|Show";
-    posy = 3650;
+    posy = 3100;
     onchgsetoption = "DialogueBehavior";
 };
 
 instance MenuItem_Settings_Size(MinimapOptionLabel)
 {
     text[0] = "Minimap size";
-    posy = 4320;
+    posy = 3770;
 };
 
 instance MenuItem_Settings_SizeChoice(MinimapOptionChoice)
 {
     text[0] = "50%|75%|100%|125%|150%|175%|200%";
-    posy = 4200;
+    posy = 3650;
     onchgsetoption = "MinimapSize";
+};
+
+instance MenuItem_Settings_Orientation(MinimapOptionLabel)
+{
+    text[0] = "Map orientation";
+    posy = 4320;
+};
+
+instance MenuItem_Settings_OrientationChoice(MinimapOptionChoice)
+{
+    text[0] = "Follow hero|North up";
+    posy = 4200;
+    onchgsetoption = "Orientation";
 };
 
 instance MenuItem_Settings_Compass(MinimapOptionLabel)

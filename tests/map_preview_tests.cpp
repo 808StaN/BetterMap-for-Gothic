@@ -191,6 +191,22 @@ int main() {
     const auto tip_edge = hud_marker_pixel({0, 0, 0}, {0, -1}, 128, 103, 256);
     check(tip_edge.r > 0 && tip_edge.r < 0x27, "the arrow tip blends partially covered pixels");
 
+    check(HudRotation::following(heading_on_map({0, 0, 1})) == HudRotation{},
+        "facing north preserves the original map orientation");
+    const auto east_up = HudRotation::following(heading_on_map({1, 0, 0}));
+    const auto forward = east_up.to_world(hud_north);
+    const auto north_label = east_up.to_screen(hud_north);
+    check(forward.x == 1 && forward.y == 0 && north_label.x == -1 && north_label.y == 0,
+        "facing east puts eastern terrain above the hero and moves the north label left");
+    const auto diagonal_up = HudRotation::following(heading_on_map({1, 0, -1}));
+    const auto screen_offset = diagonal_up.to_screen(diagonal_up.to_world({3, -4}));
+    check(std::abs(screen_offset.x - 3) < 1e-6 && std::abs(screen_offset.y + 4) < 1e-6,
+        "diagonal rotation preserves terrain scale and uses the inverse transform for compass labels");
+    const std::array<Rgb, 4> ramp{{{0, 0, 0}, {200, 0, 0}, {0, 200, 0}, {200, 200, 0}}};
+    check(sample_hud_raster(ramp.data(), 2, {0.25, 0.75}) == Rgb{50, 150, 0} &&
+        sample_hud_raster(ramp.data(), 2, {1, 1}) == ramp.back(),
+        "rotated terrain interpolates between texels and reads the outermost texel safely");
+
     Preview clipped({0, 0, 10});
     clipped.add({-30, -5, 30}, {30, -5, 30}, {-30, -5, -30}, red);
     check(clipped.pixel(0, 0) == red, "triangle crossing map extent is clipped, not discarded");
