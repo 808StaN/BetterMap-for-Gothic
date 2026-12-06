@@ -7,7 +7,7 @@
 
 namespace Gothic_II_Addon {
 
-minimap::Texture read_world_texture(const zCTexture& source) {
+std::string compiled_world_texture_name(const zCTexture& source) {
     const auto* name = source.GetObjectName().ToChar();
     if (!name || !*name) return {};
     std::string compiled(name);
@@ -16,7 +16,15 @@ minimap::Texture read_world_texture(const zCTexture& source) {
     for (auto& ch : compiled) if (ch >= 'a' && ch <= 'z') ch = char(ch - 'a' + 'A');
     if (compiled.ends_with(".TGA")) compiled.replace(compiled.size() - 4, 4, "-C.TEX");
     else if (!compiled.ends_with("-C.TEX")) return {};
+    return compiled;
+}
 
+minimap::Texture read_world_texture(const zCTexture& source) {
+    return read_compiled_world_texture(compiled_world_texture_name(source));
+}
+
+minimap::Texture read_compiled_world_texture(const std::string& compiled) {
+    if (compiled.empty()) return {};
     // Use the already-mounted VDFS. Unlike zFILE_VDFS::Open, the raw lookup
     // does not resolve against the engine's current directory or show a dialog.
     const auto vdfs = GetModuleHandleW(L"Vdfs32g.dll");

@@ -16,7 +16,11 @@ struct TextureWindow { Point center; float radius; };
 HudLayout hud_layout(int width, int height);
 bool map_window(Region page, Vec3 player, TextureWindow& window);
 Point heading_on_map(Vec3 forward);
+Rgb hud_marker_pixel(Rgb background, Point heading, int x, int y, int size);
 std::uint32_t bezel_pixel(int x, int y);
+std::uint32_t hud_dial_pixel(Rgb map, int x, int y, int size);
+std::uint32_t hud_dial_pixel_256(Rgb map, int x, int y);
+std::uint16_t hud_argb4444(std::uint32_t argb, int x, int y);
 std::uint32_t arrow_pixel(int x, int y);
 
 } // namespace minimap

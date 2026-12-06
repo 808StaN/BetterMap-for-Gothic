@@ -1,9 +1,12 @@
 #pragma once
 
-namespace minimap { class Preview; }
+#include "map/hud_tile.hpp"
 
 namespace Gothic_II_Addon {
-bool show_union_hud_probe(const minimap::Preview& preview) noexcept;
+bool has_union_hud_tile(minimap::TileKey key) noexcept;
+void set_union_hud_tile(minimap::TileKey key, minimap::Preview&& preview);
+void trim_union_hud_tiles(minimap::TileKey center) noexcept;
+void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction) noexcept;
 void __cdecl remove_union_hud_probe() noexcept;
 void update_union_hud_probe() noexcept;
 void __cdecl begin_union_hud_load() noexcept;

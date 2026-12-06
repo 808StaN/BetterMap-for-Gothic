@@ -1,5 +1,6 @@
 #include "map/preview.hpp"
 #include "map/hud_layout.hpp"
+#include "map/hud_tile.hpp"
 
 #include <array>
 #include <cmath>
@@ -39,6 +40,61 @@ int main() {
     check(map.pixel(128, 120) == Rgb{241, 202, 115} && map.pixel(128, 136) != Rgb{241, 202, 115},
         "forward +Z points toward top, not bottom");
     check(map.coverage() == covered, "marker does not count as geometry");
+
+    const Preview blank({0, 0, 4000});
+    const auto background = blank.pixel(0, 0);
+    check(hud_marker_pixel(background, {0, -1}, 64, 54, 128) != background &&
+        hud_marker_pixel(background, {1, 0}, 64, 54, 128) == background &&
+        hud_marker_pixel(background, {1, 0}, 74, 64, 128) != background,
+        "live HUD heading rotates in place without moving the viewport");
+    check(hud_tile_at(-0.1, -3200) == TileKey{-1, -1} && hud_tile_at(0, 3200) == TileKey{0, 1},
+        "HUD tile grid floors negative coordinates and assigns exact boundaries");
+    const auto tile_region = hud_tile_region({-1, 1});
+    check(tile_region.x == -1600 && tile_region.z == 4800 && tile_region.radius == 1600,
+        "HUD tile region is fixed in world coordinates");
+    const auto checker = [](TileKey, int x, int y) {
+        const auto value = std::uint8_t((x + y) % 2 ? 255 : 0);
+        return Rgb{value, value, value};
+    };
+    for (int phase = 0; phase <= 8; ++phase) {
+        const auto x = hud_filter_axis(tile_texel_world * (10 + phase / 8.0));
+        const auto color = hud_filter_pixel(x, hud_filter_axis(0), checker);
+        check(color.r >= 113 && color.r <= 142, "area filter attenuates checkerboard across subpixel phases");
+        if (phase == 4) check(color == Rgb{128, 128, 128}, "half-texel shift averages a checkerboard to gray");
+    }
+    const auto seam = hud_filter_axis(-1.5 * tile_texel_world);
+    check(seam[0].tile == -1 && seam[0].local == 254 && seam[2].tile == 0 && seam[2].local == 0,
+        "area footprint crosses the tile boundary with correct negative indices");
+    const auto split = hud_filter_pixel(seam, hud_filter_axis(0), [](TileKey key, int, int) {
+        return key.x < 0 ? Rgb{0, 0, 0} : Rgb{200, 200, 200};
+    });
+    check(split == Rgb{100, 100, 100}, "tile border blends source colors by area without clamping to one tile");
+    check(hud_dial_pixel(red, 64, 64, 128) == 0xfff00214u, "dial center preserves the opaque map");
+    check(hud_dial_pixel(red, 0, 0, 128) == 0 && hud_dial_pixel(red, 127, 127, 128) == 0,
+        "dial corners are transparent");
+    check(hud_dial_pixel(red, 64, 3, 128) == 0xffd0b57du, "dial retains the fixed brass north tick");
+    const auto rim_alpha = hud_dial_pixel(red, 64, 1, 128) >> 24;
+    check(rim_alpha > 0 && rim_alpha < 255, "dial outer rim fades to transparent");
+    check(hud_dial_pixel_256({241, 3, 21}, 128, 128) == 0xfff10315u,
+        "supersampled dial preserves all eight bits per channel at the center");
+    check(hud_dial_pixel_256(red, 0, 0) == 0, "supersampled dial leaves the corner transparent");
+    const auto fringe = hud_dial_pixel_256(red, 128, 3) >> 24;
+    check(fringe > 0 && fringe < 255, "supersampled dial preserves partial alpha on the rim");
+    unsigned sum{};
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 4; ++x) {
+            const auto pixel = hud_argb4444(0x807f7f7fu, x, y);
+            sum += pixel & 15;
+            check((pixel >> 12) == 8, "dial dithering does not alter alpha");
+        }
+    }
+    check(sum == 120 && hud_argb4444(0x00ffffffu, 0, 0) == 0,
+        "dither preserves mean midtone and transparent corners");
+    check(hud_marker_pixel(background, {0, -1}, 128, 108, 256) != background &&
+        hud_marker_pixel(background, {0, -1}, 128, 98, 256) == background,
+        "the smaller arrow has a shorter tip at 256 pixels");
+    const auto tip_edge = hud_marker_pixel({0, 0, 0}, {0, -1}, 128, 103, 256);
+    check(tip_edge.r > 0 && tip_edge.r < 0x27, "the arrow tip blends partially covered pixels");
 
     Preview clipped({0, 0, 10});
     clipped.add({-30, -5, 30}, {30, -5, 30}, {-30, -5, -30}, red);

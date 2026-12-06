@@ -17,10 +17,12 @@
 #include "map/hud_layout.hpp"
 #endif
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <deque>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -36,7 +38,14 @@ using Clock = std::chrono::steady_clock;
 constexpr double capture_radius = 4000; // 80 m across in the usual ZenGin centimeter scale.
 constexpr unsigned reference_limit = 250000;
 constexpr std::size_t polygon_limit = 20000;
-#ifdef GOTHIC_MINIMAP_UNION_PAIR
+#ifdef GOTHIC_MINIMAP_UNION_HUD
+constexpr unsigned tile_work_limit = 1000000;
+constexpr unsigned tile_polygon_limit = 80000;
+// Decoded mips are at most 128 x 128 x four bytes; 512 entries cap pixel data at 32 MiB.
+constexpr std::size_t cache_limit = 512;
+std::unordered_map<std::string, minimap::Texture> world_textures;
+std::deque<std::string> texture_order;
+#elif defined(GOTHIC_MINIMAP_UNION_PAIR)
 constexpr std::size_t texture_limit = 32;
 #elif defined(GOTHIC_MINIMAP_CAPTURE_TEXTURES)
 constexpr std::size_t texture_limit = 256;
@@ -84,7 +93,7 @@ struct Capture {
     minimap::Preview preview;
     Vec3 forward;
     std::unordered_set<std::uintptr_t> seen; // IDs only; never dereferenced or kept through a load.
-#ifdef GOTHIC_MINIMAP_CAPTURE_TEXTURES
+#if defined(GOTHIC_MINIMAP_CAPTURE_TEXTURES) && !defined(GOTHIC_MINIMAP_UNION_HUD)
     std::unordered_map<std::uintptr_t, minimap::Texture> textures;
 #endif
     bool flat;
@@ -92,10 +101,31 @@ struct Capture {
     unsigned work = 0, faces = 0, frames = 0, decoded = 0;
     double peak_ms = 0;
 
-    Capture(Vec3 origin, Vec3 direction, bool flat)
-        : region{origin.x, origin.z, capture_radius}, preview(region), forward(direction), flat(flat) {}
+    Capture(Vec3 origin, Vec3 direction, bool flat, double radius = capture_radius)
+        : region{origin.x, origin.z, radius}, preview(region), forward(direction), flat(flat) {}
 
-#ifdef GOTHIC_MINIMAP_CAPTURE_TEXTURES
+#ifdef GOTHIC_MINIMAP_UNION_HUD
+    unsigned reads{}, unavailable{};
+    const minimap::Texture* texture_for(zCTexture* source) {
+        if (!source) return nullptr;
+        auto name = compiled_world_texture_name(*source);
+        if (name.empty()) return nullptr;
+        auto entry = world_textures.find(name);
+        if (entry == world_textures.end()) {
+            if (world_textures.size() >= cache_limit) {
+                world_textures.erase(texture_order.front());
+                texture_order.pop_front();
+            }
+            auto texture = read_compiled_world_texture(name);
+            ++reads;
+            if (texture.empty()) ++unavailable;
+            texture_order.push_back(name);
+            try { entry = world_textures.emplace(std::move(name), std::move(texture)).first; }
+            catch (...) { texture_order.pop_back(); throw; }
+        }
+        return entry->second.empty() ? nullptr : &entry->second;
+    }
+#elif defined(GOTHIC_MINIMAP_CAPTURE_TEXTURES)
     const minimap::Texture* texture_for(zCTexture* source) {
         if (!source) return nullptr;
         const auto key = reinterpret_cast<std::uintptr_t>(source);
@@ -157,6 +187,26 @@ struct Capture {
         ++faces;
     }
 
+#ifdef GOTHIC_MINIMAP_UNION_HUD
+    const char* step_tile(const zCBspTree& tree, Clock::time_point deadline) {
+        while (leaf_index < tree.numLeafs) {
+            if (work >= tile_work_limit) return "work-limit";
+            if (faces >= tile_polygon_limit) return "polygon-limit";
+            if (Clock::now() >= deadline) return nullptr;
+            ++work;
+            const auto& leaf = tree.leafList[leaf_index];
+            if (!leaf.polyList || poly_index >= leaf.numPolys || (poly_index == 0 &&
+                !region.overlaps(leaf.bbox3D.mins[0], leaf.bbox3D.mins[2],
+                    leaf.bbox3D.maxs[0], leaf.bbox3D.maxs[2]))) {
+                ++leaf_index;
+                poly_index = 0;
+            } else if (const auto* poly = leaf.polyList[poly_index++]) {
+                add(*poly);
+            }
+        }
+        return "complete";
+    }
+#else
     bool step(const zCBspTree& tree, std::chrono::milliseconds budget = std::chrono::milliseconds(1)) {
         const auto start = Clock::now();
         const auto deadline = start + budget;
@@ -178,6 +228,7 @@ struct Capture {
         if (ms > peak_ms) peak_ms = ms;
         return leaf_index >= tree.numLeafs || work >= reference_limit || seen.size() >= polygon_limit;
     }
+#endif
 };
 
 #ifndef GOTHIC_MINIMAP_UNION_BMP
@@ -260,15 +311,24 @@ void update(oCGame& game) {
 #ifdef GOTHIC_MINIMAP_UNION_HUD
 namespace {
 unsigned union_load_depth{};
-std::optional<Vec3> last_hud_origin;
-Clock::time_point next_hud_attempt{};
+std::optional<Capture> tile_job;
+minimap::TileKey job_key{};
+std::uintptr_t world_token{}, leaf_token{};
+int world_leaf_count{};
+
+void reset_tile_capture() noexcept {
+    tile_job.reset();
+    world_textures.clear();
+    texture_order.clear();
+    world_token = leaf_token = 0;
+    world_leaf_count = 0;
+    remove_union_hud_probe();
+}
 }
 
 void __cdecl begin_union_hud_load() noexcept {
     if (union_load_depth++ == 0) {
-        remove_union_hud_probe();
-        last_hud_origin.reset();
-        next_hud_attempt = {};
+        reset_tile_capture();
         log_line("union-hud: world load started");
     }
 }
@@ -280,40 +340,74 @@ void __cdecl end_union_hud_load() noexcept {
 void update_union_hud_probe() noexcept {
     if (union_load_depth || !ogame || !player || ogame->inLoadSaveGame || ogame->inLevelChange ||
         ogame->load_screen || ogame->IsOnPause() || !screen || !zrenderer) return;
-    const auto now = Clock::now();
-    if (now < next_hud_attempt) return;
     const auto* world = ogame->GetGameWorld();
     if (!world || player->GetHomeWorld() != world) return;
     const auto& tree = world->bspTree;
     if (!tree.leafList || tree.numLeafs <= 0) return;
     const auto origin = copy_vector(player->GetPositionWorld());
-    if (!std::isfinite(origin.x) || !std::isfinite(origin.y) || !std::isfinite(origin.z)) return;
-    if (last_hud_origin && std::hypot(origin.x - last_hud_origin->x, origin.z - last_hud_origin->z) <
-        minimap::recenter_distance) return;
+    if (!std::isfinite(origin.x) || !std::isfinite(origin.z) ||
+        std::abs(origin.x) > 1e8 || std::abs(origin.z) > 1e8) return;
+    const auto heading = copy_vector(player->GetAtVectorWorld());
+    const auto world_id = reinterpret_cast<std::uintptr_t>(world);
+    const auto leaves_id = reinterpret_cast<std::uintptr_t>(tree.leafList);
+    if (world_id != world_token || leaves_id != leaf_token || tree.numLeafs != world_leaf_count) {
+        reset_tile_capture();
+        world_token = world_id;
+        leaf_token = leaves_id;
+        world_leaf_count = tree.numLeafs;
+    }
 
-    next_hud_attempt = now + std::chrono::milliseconds(750);
-    const bool refresh = last_hud_origin.has_value();
-    log_line(refresh ? "union-hud: movement refresh started" : "union-hud: initial capture started");
+    const auto center = minimap::hud_tile_at(origin.x, origin.z);
+    trim_union_hud_tiles(center);
     try {
-        Capture capture(origin, copy_vector(player->GetAtVectorWorld()), false);
-        capture.step(tree, std::chrono::milliseconds(25));
-        if (!capture.preview.coverage()) {
-            log_line("union-hud: capture empty; keeping current view");
-            return;
+        if (tile_job && (std::abs(job_key.x - center.x) > 2 || std::abs(job_key.z - center.z) > 2)) tile_job.reset();
+        const auto deadline = Clock::now() + std::chrono::milliseconds(2);
+        if (!tile_job) {
+            constexpr auto radius = minimap::hud_radius_world;
+            constexpr auto reach = radius + minimap::hud_tile_side;
+            const auto first = minimap::hud_tile_at(origin.x - reach, origin.z - reach);
+            const auto last = minimap::hud_tile_at(origin.x + reach, origin.z + reach);
+            std::optional<minimap::TileKey> best;
+            double best_score{};
+            for (int z = first.z; z <= last.z; ++z) {
+                for (int x = first.x; x <= last.x; ++x) {
+                    const minimap::TileKey key{x, z};
+                    if (has_union_hud_tile(key)) continue;
+                    const auto region = minimap::hud_tile_region(key);
+                    const auto dx = std::abs(region.x - origin.x), dz = std::abs(region.z - origin.z);
+                    const bool visible = dx <= radius + region.radius && dz <= radius + region.radius;
+                    const double score = dx * dx + dz * dz + (visible ? 0 : 1e9);
+                    if (!best || score < best_score) { best = key; best_score = score; }
+                }
+            }
+            if (best) {
+                job_key = *best;
+                const auto region = minimap::hud_tile_region(job_key);
+                tile_job.emplace(Vec3{float(region.x), 0, float(region.z)}, Vec3{}, false, region.radius);
+            }
         }
-        capture.preview.mark_origin(capture.forward);
-        if (show_union_hud_probe(capture.preview)) {
-            last_hud_origin = origin;
-            char message[224];
-            std::snprintf(message, sizeof(message),
-                "union-hud: capture at X=%.0f Z=%.0f; %zu covered pixels, %zu textured; scan %.2f ms%s",
-                origin.x, origin.z, capture.preview.coverage(), capture.preview.textured_coverage(), capture.peak_ms,
-                capture.leaf_index < tree.numLeafs ? " (budget truncated)" : "");
-            log_line(message);
+        if (tile_job) {
+            auto& capture = *tile_job;
+            if (const auto* stop = capture.step_tile(tree, deadline)) {
+                const auto* filename = world->worldFilename.ToChar();
+                if (!filename || !*filename) filename = world->worldName.ToChar();
+                char message[384];
+                std::snprintf(message, sizeof(message),
+                    "union-hud: tile=%d,%d world=%.100s covered=%zu textured=%zu work=%u polygons=%u "
+                    "texture_reads=%u unavailable=%u cached=%zu stop=%s",
+                    job_key.x, job_key.z, filename ? filename : "(unnamed)", capture.preview.coverage(),
+                    capture.preview.textured_coverage(), capture.work, capture.faces,
+                    capture.reads, capture.unavailable, world_textures.size(), stop);
+                set_union_hud_tile(job_key, std::move(capture.preview));
+                tile_job.reset();
+                log_line(message);
+            }
         }
     } catch (...) {
-        log_line("union-hud: C++ error while building preview");
+        tile_job.reset();
+        log_line("union-hud: C++ error while building tile");
     }
+    redraw_union_hud(origin, heading);
 }
 #else
 void capture_union_bmp_once() noexcept {
