@@ -358,6 +358,7 @@ void update_union_hud_probe() noexcept {
         world_leaf_count = tree.numLeafs;
     }
 
+    const auto capture_start = Clock::now();
     const auto center = minimap::hud_tile_at(origin.x, origin.z);
     trim_union_hud_tiles(center);
     try {
@@ -408,7 +409,8 @@ void update_union_hud_probe() noexcept {
         tile_job.reset();
         log_line("union-hud: C++ error while building tile");
     }
-    redraw_union_hud(origin, heading);
+    const double capture_ms = std::chrono::duration<double, std::milli>(Clock::now() - capture_start).count();
+    redraw_union_hud(origin, heading, capture_ms);
 }
 #else
 void capture_union_bmp_once() noexcept {

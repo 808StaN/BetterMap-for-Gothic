@@ -6,10 +6,11 @@ namespace Gothic_II_Addon {
 bool has_union_hud_tile(minimap::TileKey key) noexcept;
 void set_union_hud_tile(minimap::TileKey key, minimap::Preview&& preview);
 void trim_union_hud_tiles(minimap::TileKey center) noexcept;
-void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction) noexcept;
+void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double capture_ms) noexcept;
 bool refresh_union_hud_presentation() noexcept;
 void read_union_hud_options(bool menu_preview);
 void __cdecl remove_union_hud_probe() noexcept;
+void __cdecl shutdown_union_hud() noexcept;
 void update_union_hud_probe() noexcept;
 void __cdecl begin_union_hud_load() noexcept;
 void __cdecl end_union_hud_load() noexcept;

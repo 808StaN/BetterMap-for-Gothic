@@ -149,8 +149,7 @@ std::uint16_t hud_terrain_argb1555(Rgb map, int x, int y, int size, HudDial dial
     const double dx = x + 0.5 - size / 2.0, dy = y + 0.5 - size / 2.0;
     // Hide the terrain cutoff underneath the opaque part of the bezel.
     const unsigned alpha = dx * dx + dy * dy < edge * edge ? 0x8000 : 0;
-    const auto channel = [](unsigned value) { return (value * 31 + 127) / 255; };
-    return static_cast<std::uint16_t>(alpha | (channel(map.r) << 10) | (channel(map.g) << 5) | channel(map.b));
+    return static_cast<std::uint16_t>(alpha | hud_rgb555(map));
 }
 
 std::uint16_t hud_bezel_argb4444(int x, int y, int size, HudDial dial) {

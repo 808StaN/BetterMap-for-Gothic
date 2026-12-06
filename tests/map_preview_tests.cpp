@@ -80,6 +80,38 @@ int main() {
     const auto fallback_taps = hud_filter_axis<3>(-0.125 * tile_texel_world);
     check(hud_filter_pixel(fallback_taps, fallback_taps, [=](TileKey, int, int) { return red; }) == red,
         "the wider fallback filter preserves constant colors");
+    const auto check_row_filter = [&]<int Radius>() {
+        constexpr int width = 24;
+        std::array<std::array<TileTap, 2 * Radius + 1>, width> xs;
+        for (int x = 0; x < width; ++x) xs[x] = hud_filter_axis<Radius>((x - 11.6) * tile_texel_world);
+        unsigned cached_reads{}, reference_reads{};
+        const auto color_at = [](TileKey tile, int x, int y) {
+            return Rgb{std::uint8_t(x), std::uint8_t(y), std::uint8_t((tile.x + tile.z + 2) * 63)};
+        };
+        HudRowFilter<width, 2 * Radius + 1> filter;
+        bool matches = true;
+        for (int y = 0; y < width; ++y) {
+            const auto zs = hud_filter_axis<Radius>((11.3 - y) * tile_texel_world);
+            const auto active = filter.prepare(xs, zs, [&](TileKey key, int x, int row) {
+                ++cached_reads;
+                return color_at(key, x, row);
+            });
+            for (int x = 0; x < width; ++x) {
+                const auto actual = filter.pixel(active, zs, x);
+                const auto expected = hud_filter_pixel(xs[x], zs, [&](TileKey key, int column, int row) {
+                    ++reference_reads;
+                    return color_at(key, column, row);
+                });
+                matches &= std::abs(actual.r - expected.r) <= 1 &&
+                    std::abs(actual.g - expected.g) <= 1 && std::abs(actual.b - expected.b) <= 1;
+            }
+        }
+        check(matches && cached_reads < reference_reads / 2,
+            "separable HUD filter preserves colors across tile seams while reusing source rows");
+    };
+    check_row_filter.operator()<1>();
+    check_row_filter.operator()<2>();
+    check_row_filter.operator()<3>();
     check(hud_dial_pixel(red, 64, 64, 128) == 0xfff00214u, "dial center preserves the opaque map");
     check(hud_dial_pixel(red, 0, 0, 128) == 0 && hud_dial_pixel(red, 127, 127, 128) == 0,
         "dial corners are transparent");
