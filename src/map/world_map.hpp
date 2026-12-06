@@ -32,6 +32,15 @@ inline bool clip_map_segment(MapRect rect, Point& from, Point& to) {
 }
 
 inline double world_map_tile_side(int level) { return std::ldexp(double(hud_tile_side), level); }
+inline constexpr int world_map_finest_level = -3;
+
+inline int world_map_detail_level(double pixels_per_unit, double viewport_span, int overview_level) {
+    // Keep texels near screen size while limiting the number of visible tiles
+    // at high display resolutions. Negative levels split the usual HUD tiles.
+    const double pixels_per_tile = (std::max)(360.0, viewport_span / 4);
+    const auto exact = std::log2(pixels_per_tile / (pixels_per_unit * hud_tile_side));
+    return std::clamp(int(std::round(exact)), world_map_finest_level, overview_level);
+}
 
 inline TileKey world_map_tile_at(double x, double z, int level) {
     const double side = world_map_tile_side(level);

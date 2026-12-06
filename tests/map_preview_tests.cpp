@@ -427,6 +427,9 @@ int main() {
     const auto small_edge = live_arrow(87, 64, 24);
     check((small_edge >> 24) > 0 && (small_edge >> 24) < (live_arrow(87, 64, 96) >> 24) &&
         (small_edge & 0x00ffffff) == 0x272017, "small HUD sizes filter the dark arrow edge over the screen pixel");
+    const auto white_arrow = [](int x, int y) { return arrow_texture_pixel(x, y, arrow_texture_size, 24, true); };
+    check(white_arrow(55, 64) == 0xffffffffu && (white_arrow(87, 64) >> 24) == (small_edge >> 24) &&
+        (white_arrow(87, 64) & 0x00ffffff) == 0x252525u, "white cursor preserves the minimap arrow's coverage and dark outline");
 
     WorldMapCamera atlas{{25, 45, 1225, 645}, {-6000, -3000, 6000, 3000}};
     atlas.constrain();
@@ -447,7 +450,14 @@ int main() {
     const auto atlas_key = world_map_tile_at(-1, -3201, 0);
     const auto atlas_tile = world_map_tile_region(atlas_key, 0), hud_tile = hud_tile_region(atlas_key);
     check(atlas_key == TileKey{-1, -2} && atlas_tile.x == hud_tile.x && atlas_tile.z == hud_tile.z &&
-        atlas_tile.radius == hud_tile.radius, "finest atlas tiles align with cached HUD tiles across the origin");
+        atlas_tile.radius == hud_tile.radius, "level zero aligns with HUD tiles across the origin");
+    const auto fit_level = world_map_detail_level(0.01, 1600, 6);
+    const auto zoomed_level = world_map_detail_level(1.0, 1600, 6);
+    const auto zoomed_key = world_map_tile_at(-1, -401, zoomed_level);
+    const auto zoomed_tile = world_map_tile_region(zoomed_key, zoomed_level);
+    check(fit_level == 4 && zoomed_level == -3 && zoomed_key == TileKey{-1, -2} &&
+        zoomed_tile.x + zoomed_tile.radius == 0 && zoomed_tile.z + zoomed_tile.radius == -400,
+        "world map selects sharper tiles at full view and subdivides the grid on deep zoom");
     Point from{-40, 10}, to{440, 10};
     check(clip_map_segment({0, 0, 400, 30}, from, to) && from.x == 0 && to.x == 400 && from.y == to.y,
         "route segments crossing both sides are clipped to the map frame");

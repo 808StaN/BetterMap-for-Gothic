@@ -47,7 +47,7 @@ struct TileFingerprint {
 void start_tile_disk_cache() noexcept;
 void discard_tile_disk_reads() noexcept;
 void stop_tile_disk_cache() noexcept;
-void request_disk_tiles(std::uint64_t world, std::vector<minimap::TileKey> keys);
+void request_disk_tiles(std::uint64_t world, std::vector<minimap::TileKey> keys, int side = minimap::Preview::size);
 std::optional<DiskTileBatch> take_disk_tiles() noexcept;
 void save_disk_tile(std::uint64_t world, CachedHudTile tile);
 }

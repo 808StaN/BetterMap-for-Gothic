@@ -10,6 +10,7 @@ inline constexpr float dial_radius = 0.925f; // In units of half the HUD square.
 inline constexpr int bezel_size = 256;
 inline constexpr int arrow_size = 32;
 inline constexpr int arrow_texture_size = 128;
+inline constexpr double arrow_tip_uv = 2.0 / arrow_size;
 inline constexpr Point hud_north{0, -1};
 
 struct HudRotation {
@@ -54,6 +55,6 @@ inline std::uint16_t hud_rgb555(Rgb map) {
 std::uint16_t hud_bezel_argb4444(int x, int y, int size, HudDial dial = {});
 std::uint16_t hud_argb4444(std::uint32_t argb, int x, int y);
 std::uint32_t arrow_pixel(int x, int y);
-std::uint32_t arrow_texture_pixel(int x, int y, int size, double screen_size);
+std::uint32_t arrow_texture_pixel(int x, int y, int size, double screen_size, bool white = false);
 
 } // namespace minimap

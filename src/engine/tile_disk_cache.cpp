@@ -22,8 +22,6 @@ using Clock = std::chrono::steady_clock;
 
 // Fixed slots bound the cache without directory scans or cleanup on the game thread.
 constexpr unsigned slot_count = 1024;
-constexpr std::size_t pixel_count = minimap::Preview::size * minimap::Preview::size;
-constexpr std::size_t pixel_bytes = pixel_count * sizeof(Rgb);
 static_assert(sizeof(Rgb) == 3);
 constexpr std::uint32_t format = 0x324d4d47; // GMM2; bump with rasterizer or file format changes.
 
@@ -80,13 +78,13 @@ fs::path slot_path(const fs::path& directory, std::uint64_t world, TileKey key) 
     return directory / (std::to_wstring(mixed % slot_count) + L".tile");
 }
 
-std::optional<CachedHudTile> read_tile(const fs::path& directory, std::uint64_t world, TileKey key) {
+std::optional<CachedHudTile> read_tile(const fs::path& directory, std::uint64_t world, TileKey key, int side) {
     std::ifstream input(slot_path(directory, world, key), std::ios::binary);
     TileHeader header{};
     if (!input.read(reinterpret_cast<char*>(&header), sizeof(header)) || header.format_id != format ||
             header.world != world || header.x != key.x || header.z != key.z) return {};
-    auto pixels = std::make_shared<std::vector<Rgb>>(pixel_count);
-    if (!input.read(reinterpret_cast<char*>(pixels->data()), pixel_bytes) ||
+    auto pixels = std::make_shared<std::vector<Rgb>>(side * side);
+    if (!input.read(reinterpret_cast<char*>(pixels->data()), pixels->size() * sizeof(Rgb)) ||
             input.peek() != std::char_traits<char>::eof() || input.bad() ||
             pixel_checksum(*pixels) != header.checksum) return {};
     return CachedHudTile{{key, std::move(pixels)}, header.geometry};
@@ -116,6 +114,7 @@ class TileDiskCache {
     struct Read {
         std::uint64_t world, serial;
         std::vector<TileKey> keys;
+        int side;
     };
     struct Write {
         std::uint64_t world;
@@ -158,7 +157,7 @@ class TileDiskCache {
                     const auto world = storage_key(request.world);
                     DiskTileBatch batch;
                     for (const auto key : request.keys)
-                        if (auto tile = read_tile(directory, world, key)) batch.tiles.push_back(std::move(*tile));
+                        if (auto tile = read_tile(directory, world, key, request.side)) batch.tiles.push_back(std::move(*tile));
                     batch.read_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
                     lock.lock();
                     if (request.serial == serial_) ready_ = std::move(batch);
@@ -197,10 +196,10 @@ public:
         ready_.reset();
     }
 
-    void request(std::uint64_t world, std::vector<TileKey> keys) {
+    void request(std::uint64_t world, std::vector<TileKey> keys, int side) {
         std::lock_guard lock(mutex_);
         if (stopped_) return;
-        pending_.emplace(Read{world, ++serial_, std::move(keys)});
+        pending_.emplace(Read{world, ++serial_, std::move(keys), side});
         ready_.reset();
         changed_.notify_one();
     }
@@ -234,8 +233,9 @@ void discard_tile_disk_reads() noexcept {
 
 void stop_tile_disk_cache() noexcept { delete std::exchange(disk_cache, nullptr); }
 
-void request_disk_tiles(std::uint64_t world, std::vector<TileKey> keys) {
-    if (disk_cache) disk_cache->request(world, std::move(keys));
+void request_disk_tiles(std::uint64_t world, std::vector<TileKey> keys, int side) {
+    if (disk_cache && (side == minimap::Preview::size || side == minimap::Preview::detail_size))
+        disk_cache->request(world, std::move(keys), side);
 }
 
 std::optional<DiskTileBatch> take_disk_tiles() noexcept {

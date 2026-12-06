@@ -216,16 +216,19 @@ struct Capture {
         if (!source) return nullptr;
         auto name = compiled_world_texture_name(*source);
         if (name.empty()) return nullptr;
-        auto& [textures, order] = detailed ? detail_textures : world_textures;
+        // The large world-map tiles benefit from more raster pixels, but
+        // still cover too much ground for the highest source texture mips.
+        const bool high_mip = detailed && region.radius <= minimap::hud_tile_side;
+        auto& [textures, order] = high_mip ? detail_textures : world_textures;
         auto entry = textures.find(name);
         if (entry == textures.end()) {
-            const std::size_t limit = detailed ? 128 : 512;
+            const std::size_t limit = high_mip ? 128 : 512;
             if (textures.size() >= limit) {
                 textures.erase(order.front());
                 order.pop_front();
             }
             const char* failure = nullptr;
-            auto texture = read_compiled_world_texture(name, &failure, detailed);
+            auto texture = read_compiled_world_texture(name, &failure, high_mip);
             ++reads;
             if (failure) {
                 ++unavailable;
@@ -433,8 +436,12 @@ struct TileModels {
         return false;
     }
 
-    bool draw_vob(Capture& capture, const zCVob* vob) {
+    bool draw_vob(Capture& capture, const zCVob* vob, double min_model_span) {
         if (!vob || !capture.overlaps(vob->bbox3D)) return true;
+        if (min_model_span > 0) {
+            const auto& box = vob->bbox3D;
+            if ((std::max)(box.maxs[0] - box.mins[0], box.maxs[2] - box.mins[2]) < min_model_span) return true;
+        }
         const auto id = reinterpret_cast<std::uintptr_t>(vob);
         if (seen.contains(id)) return true;
         const bool scenery = vob->type == zVOB_TYPE_NORMAL || vob->type == zVOB_TYPE_LEVEL_COMPONENT ||
@@ -494,8 +501,11 @@ struct TileModels {
         return true;
     }
 
-    bool step(Capture& capture, const zCBspTree& tree, Clock::time_point deadline) {
-        while (leaf_index < tree.numLeafs && work < tile_work_limit && capture.faces < tile_polygon_limit) {
+    bool step(Capture& capture, const zCBspTree& tree, Clock::time_point deadline,
+            double min_model_span = 0, bool overview = false) {
+        const auto work_limit = overview ? overview_work_limit : tile_work_limit;
+        const auto face_limit = overview ? overview_polygon_limit : tile_polygon_limit;
+        while (leaf_index < tree.numLeafs && work < work_limit && capture.faces < face_limit) {
             if (Clock::now() >= deadline) return false;
             ++work;
             const auto& leaf = tree.leafList[leaf_index];
@@ -507,7 +517,7 @@ struct TileModels {
                 continue;
             }
             const auto* vob = leaf.leafVobList[vob_index];
-            if (draw_vob(capture, vob)) {
+            if (draw_vob(capture, vob, min_model_span)) {
                 if (vob && capture.overlaps(vob->bbox3D)) seen.insert(reinterpret_cast<std::uintptr_t>(vob));
                 ++vob_index;
                 vob_id = visual_id = 0;
@@ -696,12 +706,13 @@ struct WorldMapCapture {
     Capture capture;
 
     WorldMapCapture(minimap::TileKey key, minimap::Region region) :
-        key(key), capture({float(region.x), 0, float(region.z)}, {}, false, region.radius) {}
+        key(key), capture({float(region.x), 0, float(region.z)}, {}, false, region.radius, true) {}
 };
 
 std::optional<WorldMapCapture> atlas_job;
 std::optional<WorldMapTileRequest> atlas_batch;
 bool capturing_atlas{};
+void clear_atlas_decoration_job() noexcept;
 
 void set_atlas_capture(bool active) {
     if (capturing_atlas == active) return;
@@ -709,6 +720,7 @@ void set_atlas_capture(bool active) {
     tile_validation.reset();
     atlas_batch.reset();
     atlas_job.reset();
+    clear_atlas_decoration_job();
     last_disk_bounds.reset();
     discard_tile_disk_reads();
 }
@@ -717,26 +729,14 @@ void update_atlas_tiles(const zCBspTree& tree, std::uint64_t identity) {
     auto wanted = world_map_tile_request();
     if (!wanted) return;
     const auto level = wanted->level;
-    if (!level) {
-        bool reused{};
-        for (auto key : wanted->keys) {
-            if (auto pixels = union_hud_tile_pixels(key)) {
-                set_world_map_tile(level, {key, std::move(pixels)});
-                reused = true;
-            }
-        }
-        if (reused) return;
-    }
-
-    // At level zero the terrain is identical to the HUD. Other levels share
-    // the same cache format and validation, with independent storage keys.
+    // Keep the 512px atlas tiles separate from the existing 256px HUD cache.
     TileFingerprint hash{identity};
-    hash.add_text<char>("world-map");
+    hash.add_text<char>("world-map-512");
     hash.add(level);
-    const auto cache_key = level == 0 ? identity : hash.value;
+    const auto cache_key = hash.value;
     if (!atlas_batch || atlas_batch->level != level || !std::ranges::includes(atlas_batch->keys, wanted->keys)) {
         if (!atlas_batch || atlas_batch->level != level) atlas_job.reset();
-        request_disk_tiles(cache_key, wanted->keys);
+        request_disk_tiles(cache_key, wanted->keys, minimap::Preview::detail_size);
         tile_validation.reset();
         atlas_batch = *wanted;
     }
@@ -920,14 +920,14 @@ struct DecorationCapture {
     explicit DecorationCapture(minimap::TileKey key, minimap::Region region, bool detailed = false)
         : key(key), capture({float(region.x), 0, float(region.z)}, {}, false, region.radius, detailed) {}
 
-    bool step(const zCBspTree& tree, Clock::time_point deadline) {
+    bool step(const zCBspTree& tree, Clock::time_point deadline, double min_model_span = 0, bool overview = false) {
         if (!models_done) {
-            if (!models.step(capture, tree, deadline)) return false;
+            if (!models.step(capture, tree, deadline, min_model_span, overview)) return false;
             models_done = true;
             capture.occlude_models = true;
             capture.faces = 0;
         }
-        const auto* stop = capture.preview.coverage() ? capture.step_tile(tree, deadline) : "complete";
+        const auto* stop = capture.preview.coverage() ? capture.step_tile(tree, deadline, overview) : "complete";
         if (!stop) return false;
         complete = std::string_view(stop) == "complete";
         if (complete && capture.preview.coverage())
@@ -945,6 +945,38 @@ struct DecorationCapture {
         return true;
     }
 };
+
+std::optional<DecorationCapture> atlas_decoration_job;
+int atlas_decoration_level{};
+
+void clear_atlas_decoration_job() noexcept { atlas_decoration_job.reset(); }
+
+void update_atlas_decorations(const zCBspTree& tree, Clock::time_point deadline) {
+    if (Clock::now() >= deadline) return;
+    const auto request = world_map_decoration_request();
+    if (!request) {
+        clear_atlas_decoration_job();
+        return;
+    }
+    const auto level = request->level;
+    if (atlas_decoration_job && (atlas_decoration_level != level ||
+            !std::ranges::binary_search(request->keys, atlas_decoration_job->key))) clear_atlas_decoration_job();
+    if (!atlas_decoration_job) {
+        const auto best = std::ranges::min_element(request->keys, {}, [&](minimap::TileKey key) {
+            return std::abs(key.x - request->nearest.x) + std::abs(key.z - request->nearest.z);
+        });
+        atlas_decoration_level = level;
+        atlas_decoration_job.emplace(*best, minimap::world_map_tile_region(*best, level), true);
+    }
+    auto& job = *atlas_decoration_job;
+    // Small props enter naturally as the map gets close enough to depict them.
+    const double min_span = 1.5 * minimap::world_map_tile_side(level) / minimap::Preview::detail_size;
+    if (job.step(tree, deadline, min_span, level > 0)) {
+        set_world_map_decorations(level, job.key,
+            job.pixels ? std::span<const minimap::Texel>(*job.pixels) : std::span<const minimap::Texel>{});
+        clear_atlas_decoration_job();
+    }
+}
 
 std::optional<DecorationCapture> decoration_job;
 
@@ -1189,9 +1221,11 @@ void update_union_hud_probe() noexcept {
     try {
         set_atlas_capture(update_world_map(*world, origin, heading));
         if (capturing_atlas) {
+            const auto deadline = Clock::now() + std::chrono::milliseconds(3);
             if (!world_locator) world_locator = world_cache_key(*world);
             update_union_hud_zoom_input(false);
             update_atlas_tiles(tree, *world_locator);
+            update_atlas_decorations(tree, deadline);
             return;
         }
     } catch (...) {

@@ -24,7 +24,9 @@ using minimap::TileKey;
 using minimap::Vec3;
 using minimap::WorldMapCamera;
 
-constexpr int pin_limit = 64;
+constexpr int legacy_pin_limit = 64;
+constexpr int atlas_tile_pixels = minimap::Preview::detail_size;
+constexpr double marker_size = 27.0;
 constexpr Rgb ink{22, 24, 21}, shadow{40, 31, 23}, brass{168, 130, 77},
     gold{249, 203, 112}, ivory{255, 236, 194}, untinted{255, 255, 255};
 
@@ -33,6 +35,7 @@ struct AtlasTile {
     zCTexture* texture{};
     std::uint64_t last_seen;
     ULONGLONG retry_upload{};
+    bool decorated{}, refresh_texture{};
 };
 
 struct AtlasKey {
@@ -45,8 +48,13 @@ class AtlasView;
 AtlasView* view{};
 zCView* parent{};
 oCGame* paused_game{};
+int previous_status_visibility{};
 zCRenderer* texture_renderer{};
 zCTexture* white{};
+zCTexture* hero_arrow{};
+zCTexture* mouse_arrow{};
+zCTexture* route_strip{};
+zCTexture* route_cap{};
 std::map<AtlasKey, AtlasTile> tiles;
 std::uint64_t frame{};
 std::uint64_t world_identity{};
@@ -57,13 +65,14 @@ int wheel_steps{};
 bool recenter_requested{};
 int overview_level{};
 WorldMapCamera camera;
-std::vector<Point> pins;
-int active_pin = -1;
+std::optional<Point> destination;
 WorldMapRoute route;
 bool route_dirty{};
 Vec3 hero_position{};
 Point hero_heading{}, cursor{}, press_origin{};
 bool left_down{}, right_down{}, drag_from_map{}, dragging{};
+struct DestinationClick { Point pixel; ULONGLONG tick; };
+std::optional<DestinationClick> first_click;
 float world_top{}, world_bottom{};
 
 bool pin_path(wchar_t* path, unsigned capacity, bool staging = false) {
@@ -73,38 +82,33 @@ bool pin_path(wchar_t* path, unsigned capacity, bool staging = false) {
     return system_path(path, capacity, file);
 }
 
-void load_pins() {
-    pins.clear();
-    active_pin = -1;
+void load_destination() {
+    destination.reset();
     wchar_t path[32768];
     if (!pin_path(path, ARRAYSIZE(path))) return;
     std::ifstream input{std::filesystem::path(path)};
     input.imbue(std::locale::classic());
     int version{}, selection{}, count{};
-    if (!(input >> version >> selection >> count) || version != 1 || count < 0 || count > pin_limit) return;
-    std::vector<Point> loaded;
-    int loaded_selection = -1;
+    if (!(input >> version >> selection >> count) || version != 1 || count < 0 || count > legacy_pin_limit) return;
+    std::optional<Point> selected;
     for (int i = 0; i < count; ++i) {
         Point pin{};
         if (!(input >> pin.x >> pin.y) || !std::isfinite(pin.x) || !std::isfinite(pin.y) ||
             std::abs(pin.x) > 1e8 || std::abs(pin.y) > 1e8) return;
-        if (camera.bounds.contains(pin)) {
-            if (i == selection) loaded_selection = int(loaded.size());
-            loaded.push_back(pin);
-        }
+        // Old saves can contain incidental markers left by previous routes.
+        if (i == selection && camera.bounds.contains(pin)) selected = pin;
     }
-    pins = std::move(loaded);
-    active_pin = loaded_selection;
+    destination = selected;
 }
 
-bool write_pins() {
+bool write_destination() {
     wchar_t path[32768], temporary[32768];
     if (!pin_path(path, ARRAYSIZE(path)) || !pin_path(temporary, ARRAYSIZE(temporary), true)) return false;
     std::ostringstream data;
     data.imbue(std::locale::classic());
     data.precision(std::numeric_limits<double>::max_digits10);
-    data << "1 " << active_pin << ' ' << pins.size() << '\n';
-    for (const auto& pin : pins) data << pin.x << ' ' << pin.y << '\n';
+    if (destination) data << "1 0 1\n" << destination->x << ' ' << destination->y << '\n';
+    else data << "1 -1 0\n";
     const auto bytes = data.str();
     const auto output = CreateFileW(temporary, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
@@ -133,41 +137,28 @@ Point cursor_position(int width, int height) {
     return {double(point.x) * width / client.right, double(point.y) * height / client.bottom};
 }
 
-int pin_at(Point pixel) {
-    double best_distance = 13;
-    int nearest = -1;
-    for (int i = 0; i < int(pins.size()); ++i) {
-        const auto center = camera.project(pins[i]);
-        const auto distance = std::hypot(center.x - pixel.x, center.y - pixel.y);
-        if (distance < best_distance && camera.viewport.contains(center)) {
-            nearest = i;
-            best_distance = distance;
-        }
-    }
-    return nearest;
+void set_destination(std::optional<Point> point) {
+    destination = point;
+    route_dirty = true;
+    pin_save_failed = !write_destination();
+    if (pin_save_failed) log_line("world-map: could not save destination");
 }
 
-void click_map(Point pixel, bool remove) {
-    if (!camera.viewport.contains(pixel)) return;
-    auto pin = pin_at(pixel);
-    const auto position = camera.unproject(pixel);
-    if (remove) {
-        if (pin < 0) return;
-        pins.erase(pins.begin() + pin);
-        if (active_pin == pin) active_pin = -1;
-        else if (active_pin > pin) --active_pin;
-    } else {
-        if (pin == active_pin && pin >= 0) return;
-        if (pin < 0) {
-            if (pins.size() >= pin_limit || !camera.bounds.contains(position)) return;
-            pin = int(pins.size());
-            pins.push_back(position);
-        }
-        active_pin = pin;
+void click_map(Point pixel) {
+    if (!camera.viewport.contains(pixel)) {
+        first_click.reset();
+        return;
     }
-    route_dirty = true;
-    pin_save_failed = !write_pins();
-    if (pin_save_failed) log_line("world-map: could not save pins");
+    const auto now = GetTickCount64();
+    if (first_click && now - first_click->tick <= GetDoubleClickTime() &&
+            std::abs(pixel.x - first_click->pixel.x) <= (std::max)(5, GetSystemMetrics(SM_CXDOUBLECLK)) &&
+            std::abs(pixel.y - first_click->pixel.y) <= (std::max)(5, GetSystemMetrics(SM_CYDOUBLECLK))) {
+        first_click.reset();
+        const auto point = camera.unproject(pixel);
+        if (camera.bounds.contains(point)) set_destination(point);
+    } else {
+        first_click = DestinationClick{pixel, now};
+    }
 }
 
 void read_pointer(int width, int height) {
@@ -175,12 +166,17 @@ void read_pointer(int width, int height) {
     const bool left = GetAsyncKeyState(VK_LBUTTON) < 0;
     const bool right = GetAsyncKeyState(VK_RBUTTON) < 0;
     if (std::exchange(recenter_requested, false)) {
+        first_click.reset();
         camera.zoom = 1;
         camera.constrain();
     }
     const auto wheel = std::exchange(wheel_steps, 0);
     if (wheel && camera.viewport.contains(cursor)) {
-        const double maximum = (std::max)(8.0, std::ldexp(4.0, overview_level));
+        first_click.reset();
+        const auto fit_scale = camera.scale() / camera.zoom;
+        const auto finest_span = minimap::world_map_tile_side(minimap::world_map_finest_level);
+        const double max_sample_zoom = 1.5 * atlas_tile_pixels / (finest_span * fit_scale);
+        const double maximum = (std::max)(1.0, (std::min)(max_sample_zoom, std::ldexp(8.0, overview_level)));
         camera.zoom_at(cursor, std::pow(1.25, wheel), maximum);
     }
     if (left && !left_down) {
@@ -190,26 +186,26 @@ void read_pointer(int width, int height) {
     } else if (left && drag_from_map) {
         if (!dragging && std::hypot(cursor.x - press_origin.x, cursor.y - press_origin.y) >= 5) {
             dragging = true;
+            first_click.reset();
             camera.pan({cursor.x - press_origin.x, cursor.y - press_origin.y});
         } else if (dragging) {
             camera.pan({cursor.x - previous.x, cursor.y - previous.y});
         }
     } else if (!left && left_down && drag_from_map && !dragging) {
-        click_map(cursor, false);
+        if (std::hypot(cursor.x - press_origin.x, cursor.y - press_origin.y) < 5) click_map(cursor);
+        else first_click.reset();
     }
-    if (right && !right_down && !left) click_map(cursor, true);
+    if (right && !right_down && !left && camera.viewport.contains(cursor)) {
+        first_click.reset();
+        if (destination) set_destination(std::nullopt);
+    }
     left_down = left;
     right_down = right;
 }
 
 int detail_level() {
-    // At small scales reuse the overview. Refine until a tile is roughly
-    // one screen pixel per texel, or until we reach the shared HUD tiles.
-    if (camera.zoom == 1) return overview_level;
-    const auto pixels_per_tile = (std::max)(double(minimap::Preview::size),
-        (std::max)(camera.viewport.width(), camera.viewport.height()) / 8);
-    const auto exact = std::log2(pixels_per_tile / (camera.scale() * minimap::hud_tile_side));
-    return std::clamp(int(std::ceil(exact)), 0, overview_level);
+    return minimap::world_map_detail_level(camera.scale(),
+        (std::max)(camera.viewport.width(), camera.viewport.height()), overview_level);
 }
 
 template<class Visit>
@@ -271,13 +267,52 @@ void diamond(Point pos, double radius, Rgb color) {
 void stroke(Point a, Point b, double width, Rgb color) {
     const auto length = std::hypot(b.x - a.x, b.y - a.y);
     if (length < 0.1) return;
-    const Point offset{(b.y - a.y) / length * width / 2, (a.x - b.x) / length * width / 2};
+    const double half = width * 0.5 + (route_strip ? 0.8 : 0);
+    const Point offset{(b.y - a.y) / length * half, (a.x - b.x) / length * half};
     zTRndSimpleVertex vertices[]{
         vertex({a.x + offset.x, a.y + offset.y}, {0, 0}, color),
         vertex({b.x + offset.x, b.y + offset.y}, {1, 0}, color),
         vertex({b.x - offset.x, b.y - offset.y}, {1, 1}, color),
         vertex({a.x - offset.x, a.y - offset.y}, {0, 1}, color)};
-    zrenderer->DrawPolySimple(white, vertices, int(std::size(vertices)));
+    zrenderer->DrawPolySimple(route_strip ? route_strip : white, vertices, int(std::size(vertices)));
+}
+
+void draw_route(double width, Rgb color, MapRect clip) {
+    clip = {clip.left - 5, clip.top - 5, clip.right + 5, clip.bottom + 5};
+    for (std::size_t i = 1; i < route.points.size(); ++i) {
+        const auto& a = route.points[i - 1];
+        const auto& b = route.points[i];
+        auto from = camera.project({a.x, -a.z}), to = camera.project({b.x, -b.z});
+        if (minimap::clip_map_segment(clip, from, to)) stroke(from, to, width, color);
+    }
+    if (!route_cap || route.points.size() < 2) return;
+    const double half = width * 0.5 + 0.8;
+    for (const auto& position : route.points) {
+        const auto point = camera.project({position.x, -position.z});
+        if (clip.contains(point)) quad(route_cap, {point.x - half, point.y - half, point.x + half, point.y + half},
+            {0, 0, 1, 1}, color);
+    }
+}
+
+void draw_arrow(zCTexture* texture, Point center, Point heading, Rgb fallback) {
+    const minimap::HudRotation rotation{-heading.y, -heading.x};
+    if (!texture) {
+        const auto project = [&](Point offset) {
+            const auto delta = rotation.to_screen(offset);
+            return Point{center.x + delta.x, center.y + delta.y};
+        };
+        draw_triangle(project({0, -11.8}), project({8.4, 9.3}), project({0, 5.1}), fallback);
+        draw_triangle(project({0, -11.8}), project({0, 5.1}), project({-8.4, 9.3}), fallback);
+        return;
+    }
+
+    constexpr Point uv[]{{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+    std::array<zTRndSimpleVertex, 4> shape;
+    for (std::size_t i = 0; i < shape.size(); ++i) {
+        const auto offset = rotation.to_screen({(uv[i].x - 0.5) * marker_size, (uv[i].y - 0.5) * marker_size});
+        shape[i] = vertex({center.x + offset.x, center.y + offset.y}, uv[i], untinted);
+    }
+    zrenderer->DrawPolySimple(texture, shape.data(), int(shape.size()));
 }
 
 void draw_text(zCFont* font, int x, int y, const char* text, Rgb color, int right) {
@@ -318,10 +353,12 @@ public:
         const auto depth_write = renderer.GetZBufferWriteEnabled();
         const auto fog = renderer.GetFog();
         const auto bilinear = renderer.GetBilerpFilterEnabled();
+        const auto wrap = renderer.GetTextureWrapEnabled();
         renderer.SetZBufferWriteEnabled(false);
         renderer.SetZBufferCompare(zRND_ZBUFFER_CMP_ALWAYS);
         renderer.SetFog(false);
         renderer.SetBilerpFilterEnabled(true);
+        renderer.SetTextureWrapEnabled(false);
         renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
 
@@ -345,17 +382,11 @@ public:
                 have_terrain = true;
             });
 
-        // Draw the route at a constant screen width and crop it with the frame below.
-        const auto draw_route = [&](double width, Rgb color) {
-            for (std::size_t i = 1; i < route.points.size(); ++i) {
-                const auto& a = route.points[i - 1];
-                const auto& b = route.points[i];
-                auto from = camera.project({a.x, -a.z}), to = camera.project({b.x, -b.z});
-                if (minimap::clip_map_segment(camera.viewport, from, to)) stroke(from, to, width, color);
-            }
-        };
-        draw_route(6, shadow);
-        draw_route(3, gold);
+        const auto& port = camera.viewport;
+        // Keep the trim and the round joints the same width at every zoom.
+        renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
+        draw_route(6, shadow, port);
+        draw_route(3.2, gold, port);
         if (!route.reaches_pin && !route.points.empty()) {
             const auto& end = route.points.back();
             const auto point = camera.project({end.x, -end.z});
@@ -364,25 +395,21 @@ public:
                 diamond(point, 3, shadow);
             }
         }
-        for (int i = 0; i < int(pins.size()); ++i) {
-            const auto point = camera.project(pins[i]);
-            if (!camera.viewport.contains(point)) continue;
-            const double radius = i == active_pin ? 9 : 6;
-            diamond(point, radius + 2, shadow);
-            diamond(point, radius, i == active_pin ? gold : ivory);
-            diamond(point, 2, shadow);
+        if (destination) {
+            const auto point = camera.project(*destination);
+            if (port.contains(point)) {
+                diamond(point, 11, shadow);
+                diamond(point, 9, gold);
+                diamond(point, 2, shadow);
+            }
         }
         const auto hero = camera.project({hero_position.x, -hero_position.z});
         if (camera.viewport.contains(hero)) {
             const auto heading = hero_heading.x || hero_heading.y ? hero_heading : minimap::hud_north;
-            const auto shape = [&](double forward, double side) {
-                return Point{hero.x + forward * heading.x - side * heading.y, hero.y + forward * heading.y + side * heading.x};
-            };
-            draw_triangle(shape(13, 0), shape(-8, 8), shape(-8, -8), shadow);
-            draw_triangle(shape(9, 0), shape(-5, 5), shape(-5, -5), ivory);
+            draw_arrow(hero_arrow, hero, heading, gold);
         }
 
-        const auto& port = camera.viewport;
+        renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
         fill({0, 0, double(psizex), port.top}, ink);
         fill({0, port.bottom, double(psizex), double(psizey)}, ink);
         fill({0, port.top, port.left, port.bottom}, ink);
@@ -394,23 +421,23 @@ public:
         auto* font = GetFont();
         draw_text(font, int(port.left), 12, "WORLD MAP", gold, psizex);
         draw_text(font, psizex - int(port.left) - 23, 12, "N", ivory, psizex);
-        const char* status = pin_save_failed ? "Pins could not be saved." : !have_terrain ? "Drawing terrain..." :
-            active_pin < 0 ? "Click the map to set a destination." : route.points.empty() ? "No route to this pin." :
+        const char* status = pin_save_failed ? "Destination could not be saved." : !have_terrain ? "Drawing terrain..." :
+            !destination ? "Double-click the map to set a destination." : route.points.empty() ? "No route to this pin." :
             route.reaches_pin ? "Route to selected pin" : "Route ends at the hollow marker. The pin is off the route.";
         draw_text(font, int(port.left), int(port.bottom) + 3, status, gold, int(port.right));
         const int help_y = int(port.bottom) + 24;
-        const int next = (std::min)(int(port.left) + 400, psizex / 2);
-        draw_text(font, int(port.left), help_y, "LMB: Pin / Drag    RMB: Remove", ivory, next);
-        draw_text(font, next, help_y, "Wheel: Zoom    Home: Overview    Esc: Close", ivory, int(port.right));
-        renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
+        draw_text(font, int(port.left), help_y, "2x LMB: Route   Drag: Move   Wheel: Zoom   RMB: Clear   Home: Overview   Esc: Close",
+            ivory, int(port.right));
         if (MapRect{0, 0, double(psizex - 1), double(psizey - 1)}.contains(cursor)) {
-            draw_triangle(cursor, {cursor.x + 14, cursor.y + 11}, {cursor.x + 4, cursor.y + 16}, shadow);
-            draw_triangle({cursor.x + 2, cursor.y + 3}, {cursor.x + 10, cursor.y + 10}, {cursor.x + 4, cursor.y + 13}, ivory);
+            constexpr Point heading{-0.5, -0.8660254037844386};
+            constexpr double offset = marker_size * (0.5 - minimap::arrow_tip_uv);
+            draw_arrow(mouse_arrow, {cursor.x - heading.x * offset, cursor.y - heading.y * offset}, heading, untinted);
         }
 
         renderer.SetAlphaBlendSource(alpha_source);
         renderer.SetAlphaBlendFunc(alpha);
         renderer.SetBilerpFilterEnabled(bilinear);
+        renderer.SetTextureWrapEnabled(wrap);
         renderer.SetFog(fog);
         renderer.SetZBufferCompare(depth_compare);
         renderer.SetZBufferWriteEnabled(depth_write);
@@ -423,11 +450,45 @@ void release_texture(zCTexture*& texture) {
 
 void release_textures() {
     release_texture(white);
+    release_texture(hero_arrow);
+    release_texture(mouse_arrow);
+    release_texture(route_strip);
+    release_texture(route_cap);
     for (auto& [key, tile] : tiles) {
         release_texture(tile.texture);
         tile.retry_upload = 0;
     }
     texture_renderer = nullptr;
+}
+
+void upload_map_art() {
+    constexpr int arrow_side = minimap::arrow_texture_size;
+    std::array<std::uint32_t, arrow_side * arrow_side> arrow;
+    const auto upload_arrow = [&](bool white_faces) {
+        for (int y = 0; y < arrow_side; ++y)
+            for (int x = 0; x < arrow_side; ++x)
+                arrow[y * arrow_side + x] = minimap::arrow_texture_pixel(x, y, arrow_side, marker_size, white_faces);
+        return upload_world_map_argb(arrow, arrow_side);
+    };
+    hero_arrow = upload_arrow(false);
+    mouse_arrow = upload_arrow(true);
+
+    constexpr int brush_side = 32;
+    std::array<std::uint32_t, brush_side * brush_side> brush;
+    const auto upload_brush = [&](bool round) {
+        for (int y = 0; y < brush_side; ++y) {
+            const auto across = 2.0 * y / (brush_side - 1) - 1;
+            for (int x = 0; x < brush_side; ++x) {
+                const auto along = 2.0 * x / (brush_side - 1) - 1;
+                const auto distance = round ? std::hypot(across, along) : std::abs(across);
+                const auto opacity = std::clamp((1 - distance) * 5, 0.0, 1.0);
+                brush[y * brush_side + x] = (std::uint32_t(opacity * 255 + 0.5) << 24) | 0xffffffu;
+            }
+        }
+        return upload_world_map_argb(brush, brush_side);
+    };
+    route_strip = upload_brush(false);
+    if (route_strip) route_cap = upload_brush(true);
 }
 
 bool prepare_textures() {
@@ -439,6 +500,7 @@ bool prepare_textures() {
         pixels.fill(untinted);
         white = upload_world_map_rgb(pixels.data(), 32);
         if (!white) return false;
+        upload_map_art();
     }
     ++frame;
     const auto now = GetTickCount64();
@@ -447,12 +509,19 @@ bool prepare_textures() {
         for_visible_tiles(level, [&](AtlasKey id) {
             if (auto entry = tiles.find(id); entry != tiles.end()) {
                 entry->second.last_seen = frame;
-                if (!next && !entry->second.texture && now >= entry->second.retry_upload) next = &entry->second;
+                auto& tile = entry->second;
+                if (now < tile.retry_upload) return;
+                if ((!next && tile.refresh_texture) || (!tile.texture && (!next || next->texture))) next = &tile;
             }
         });
     if (next) {
-        next->texture = upload_world_map_rgb(next->pixels->data(), minimap::Preview::size, white);
-        if (!next->texture) next->retry_upload = now + 1000;
+        if (auto* texture = upload_world_map_rgb(next->pixels->data(), atlas_tile_pixels, white)) {
+            release_texture(next->texture);
+            next->texture = texture;
+            next->refresh_texture = false;
+        } else {
+            next->retry_upload = now + 1000;
+        }
     }
     return true;
 }
@@ -492,7 +561,7 @@ bool init_world(oCWorld& world) {
     world_top = box.maxs[1] + 150;
     world_bottom = box.mins[1] - 150;
     world_identity = pin_world_identity(world);
-    load_pins();
+    load_destination();
     world_ready = true;
     return true;
 }
@@ -510,20 +579,22 @@ void close_world_map() noexcept {
         delete panel;
     }
     parent = nullptr;
-    if (auto* game = std::exchange(paused_game, nullptr); game && game == ogame && game->IsOnPause())
-        game->Unpause();
+    if (auto* game = std::exchange(paused_game, nullptr); game && game == ogame) {
+        if (game->IsOnPause()) game->Unpause();
+        if (screen) game->SetShowPlayerStatus(previous_status_visibility);
+    }
     if (panel) toggle_held = true;
     close_requested = recenter_requested = false;
     wheel_steps = 0;
+    first_click.reset();
 }
 
 void reset_world_map() noexcept {
     close_world_map();
     release_textures();
     tiles.clear();
-    pins.clear();
+    destination.reset();
     route = {};
-    active_pin = -1;
     world_ready = pin_save_failed = false;
 }
 
@@ -547,7 +618,9 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
         // Pause stops continuous gameplay input (including mouse look), while
         // the topmost view consumes discrete commands such as Esc and wheel.
         paused_game = ogame;
+        previous_status_visibility = paused_game->GetShowPlayerStatus();
         paused_game->Pause(1); // The nonzero flag suppresses the engine's pause overlay.
+        paused_game->SetShowPlayerStatus(0);
         view->SetEnableHandleEvent(1);
         view->SetHandleEventTop();
         route_dirty = true;
@@ -567,7 +640,7 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     }
     read_pointer(width, height);
     if (route_dirty) {
-        route = active_pin >= 0 ? find_world_map_route(world, *player, position, pins[active_pin], world_top, world_bottom) : WorldMapRoute{};
+        route = destination ? find_world_map_route(world, *player, position, *destination, world_top, world_bottom) : WorldMapRoute{};
         route_dirty = false;
     }
     if (!prepare_textures()) {
@@ -592,9 +665,20 @@ std::optional<WorldMapTileRequest> world_map_tile_request() {
     return {};
 }
 
+std::optional<WorldMapTileRequest> world_map_decoration_request() {
+    if (!view) return {};
+    const int level = detail_level();
+    WorldMapTileRequest request{level, {}, minimap::world_map_tile_at(camera.center.x, -camera.center.y, level)};
+    for_visible_tiles(level, [&](AtlasKey id) {
+        if (auto it = tiles.find(id); it != tiles.end() && !it->second.decorated) request.keys.push_back(id.key);
+    });
+    if (request.keys.empty()) return {};
+    return request;
+}
+
 void set_world_map_tile(int level, HudTile tile) {
     const AtlasKey id{level, tile.key};
-    constexpr std::size_t tile_limit = 128;
+    constexpr std::size_t tile_limit = 64; // At 512px, RGB pixels plus GPU surfaces are up to 112 MiB.
     if (tiles.size() >= tile_limit && !tiles.contains(id)) {
         auto oldest = tiles.end();
         for (auto it = tiles.begin(); it != tiles.end(); ++it) {
@@ -613,5 +697,20 @@ void set_world_map_tile(int level, HudTile tile) {
         tiles.erase(oldest);
     }
     tiles.try_emplace(id, AtlasTile{std::move(tile.pixels), nullptr, frame});
+}
+
+void set_world_map_decorations(int level, TileKey key, std::span<const minimap::Texel> pixels) {
+    auto it = tiles.find({level, key});
+    if (it == tiles.end()) return;
+    auto& tile = it->second;
+    if (!pixels.empty() && pixels.size() == tile.pixels->size()) {
+        auto combined = std::make_shared<std::vector<Rgb>>(*tile.pixels);
+        for (std::size_t i = 0; i < pixels.size(); ++i)
+            (*combined)[i] = minimap::hud_mix_rgb((*combined)[i], pixels[i].color, pixels[i].alpha);
+        // Keep showing the existing terrain until the combined texture is uploaded.
+        tile.pixels = std::move(combined);
+        tile.refresh_texture = true;
+    }
+    tile.decorated = true;
 }
 }

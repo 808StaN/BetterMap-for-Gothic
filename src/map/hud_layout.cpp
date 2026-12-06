@@ -13,9 +13,10 @@ std::uint32_t argb(std::uint32_t rgb, double opacity) {
 }
 
 constexpr std::uint32_t arrow_outline = 0x272017;
+constexpr std::uint32_t cursor_outline = 0x252525;
 
-std::uint32_t arrow_at(Point p, double feather = 1.0) {
-    constexpr Point tip{16, 2}, right{26, 27}, notch{16, 22};
+std::uint32_t arrow_at(Point p, double feather = 1.0, bool white = false) {
+    constexpr Point tip{16, arrow_size * arrow_tip_uv}, right{26, 27}, notch{16, 22};
     constexpr double width = right.x - tip.x, side_height = right.y - tip.y, tail_height = right.y - notch.y;
     static const double side_normalize = 1 / std::hypot(width, side_height);
     static const double tail_normalize = 1 / std::hypot(width, tail_height);
@@ -23,7 +24,10 @@ std::uint32_t arrow_at(Point p, double feather = 1.0) {
     const double side = (width * (p.y - tip.y) - side_height * across) * side_normalize;
     const double tail = (width * (notch.y - p.y) + tail_height * across) * tail_normalize;
     const double depth = std::min(side, tail);
-    return argb(depth < 1.65 ? arrow_outline : p.x < 16 ? 0xf6d598 : 0xc49b59, (depth + 0.5) / feather + 0.5);
+    auto color = white ? cursor_outline : arrow_outline;
+    if (depth >= 1.65)
+        color = p.x < 16 ? (white ? 0xffffffu : 0xf6d598u) : (white ? 0xe9e9e9u : 0xc49b59u);
+    return argb(color, (depth + 0.5) / feather + 0.5);
 }
 
 std::uint32_t bezel_at(double dx, double dy, double r, double edge) {
@@ -199,7 +203,7 @@ std::uint32_t arrow_pixel(int x, int y) {
     return arrow_at({x + 0.5, y + 0.5});
 }
 
-std::uint32_t arrow_texture_pixel(int x, int y, int size, double screen_size) {
+std::uint32_t arrow_texture_pixel(int x, int y, int size, double screen_size, bool white) {
     const double texel = double(arrow_size) / size;
     // At small HUD sizes, cover one screen pixel rather than letting bilinear
     // filtering pick a tiny patch of the much larger texture.
@@ -209,7 +213,7 @@ std::uint32_t arrow_texture_pixel(int x, int y, int size, double screen_size) {
     for (double sy : offsets) {
         for (double sx : offsets) {
             const auto pixel = arrow_at({(x + 0.5) * texel + sx * footprint,
-                (y + 0.5) * texel + sy * footprint}, footprint / 4);
+                (y + 0.5) * texel + sy * footprint}, footprint / 4, white);
             const auto opacity = pixel >> 24;
             alpha += opacity;
             r += ((pixel >> 16) & 255) * opacity;
@@ -218,7 +222,7 @@ std::uint32_t arrow_texture_pixel(int x, int y, int size, double screen_size) {
         }
     }
     // Keep the outline color just outside the silhouette for bilinear sampling.
-    if (!alpha) return arrow_outline;
+    if (!alpha) return white ? cursor_outline : arrow_outline;
     const auto channel = [alpha](unsigned weighted) { return (weighted + alpha / 2) / alpha; };
     return (((alpha + 8) / 16) << 24) | (channel(r) << 16) | (channel(g) << 8) | channel(b);
 }

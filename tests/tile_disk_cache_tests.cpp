@@ -60,9 +60,9 @@ void wait_until(Ready ready, const char* message) {
     }
 }
 
-DiskTileBatch restore(std::uint64_t world, std::vector<minimap::TileKey> keys) {
+DiskTileBatch restore(std::uint64_t world, std::vector<minimap::TileKey> keys, int side = minimap::Preview::size) {
     std::optional<DiskTileBatch> result;
-    request_disk_tiles(world, std::move(keys));
+    request_disk_tiles(world, std::move(keys), side);
     wait_until([&] {
         result = take_disk_tiles();
         return result.has_value();
@@ -120,6 +120,17 @@ int main() try {
     std::ofstream(installation.root / L"Data" / L"worlds.mod", std::ios::app) << " changed";
     start_tile_disk_cache();
     check(restore(world, {original}).tiles.empty(), "tile from outdated assets was accepted");
+    constexpr int atlas_side = minimap::Preview::detail_size;
+    const auto atlas_pixels = std::make_shared<const std::vector<minimap::Rgb>>(atlas_side * atlas_side, color);
+    save_disk_tile(world, {{original, atlas_pixels}, geometry});
+    wait_until([&] {
+        for (const auto& file : installation.slots())
+            if (fs::file_size(file) >= atlas_pixels->size() * sizeof(minimap::Rgb)) return true;
+        return false;
+    }, "512px atlas tile was not written");
+    check(restore(world, {original}).tiles.empty(), "512px atlas tile was accepted as a 256px tile");
+    const auto atlas = restore(world, {original}, atlas_side);
+    check(atlas.tiles.size() == 1 && *atlas.tiles.front().tile.pixels == *atlas_pixels, "512px atlas tile did not round-trip");
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());
