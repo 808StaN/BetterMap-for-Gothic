@@ -24,11 +24,13 @@ public:
         std::span<const std::uint8_t> data, std::span<const std::uint8_t> palette = {});
     static Texture decode_ztex(std::span<const std::uint8_t> data);
     bool empty() const { return pixels_.empty(); }
+    bool has_transparency() const { return has_transparency_; }
     Texel sample_repeat(double u, double v) const;
 
 private:
     int width_{}, height_{};
     std::vector<Texel> pixels_;
+    bool has_transparency_{};
 };
 
 } // namespace minimap

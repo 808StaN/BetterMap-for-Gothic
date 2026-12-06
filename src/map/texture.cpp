@@ -110,6 +110,8 @@ Texture Texture::decode(TextureFormat format, int width, int height, int pitch,
             }
         }
     }
+    result.has_transparency_ = std::any_of(result.pixels_.begin(), result.pixels_.end(),
+        [](const Texel& texel) { return texel.alpha < 255; });
     return result;
 }
 
