@@ -67,6 +67,7 @@ All three BMPs decoded at 256 x 256 and had distinct SHA-256 hashes. The game re
 - The user subsequently reported that a transition between different worlds worked and that the minimap worked after the transition. The game, worlds, transition direction and any diagnostic logs were not specified, so broader cross-world compatibility is not established by this report.
 - The larger Union HUD increases both the on-screen diameter and terrain span by 50% (48 m to 72 m across the texture). In Steam Archolos the user accepted the size but noticed a regular dot pattern with the dithered fallback. Removing dithering eliminated the pattern but degraded the colors. The user found the two-layer replacement acceptable; the log confirms ARGB1555 terrain and an ARGB4444 bezel. Slight shimmer remained visible during movement.
 - Direct 256 x 256 terrain sampling with a triangular filter passed all eight CTest checks. In Steam Archolos the user found the result much better and noticed slight pixelation around the enlarged bezel.
+- After the 512 x 512 bezel update, the Steam Archolos log confirmed that the renderer accepted it, and the user reported that the bezel looked OK.
 
 ## Implementation limits and next checks
 
