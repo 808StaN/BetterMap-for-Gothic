@@ -29,6 +29,10 @@ std::uint32_t bezel_pixel(int x, int y);
 std::uint32_t hud_dial_pixel(Rgb map, int x, int y, int size, HudDial dial = {});
 std::uint32_t hud_dial_pixel_256(Rgb map, int x, int y);
 std::uint16_t hud_terrain_argb1555(Rgb map, int x, int y, int size = bezel_size, HudDial dial = {});
+inline std::uint16_t hud_rgb555(Rgb map) {
+    const auto channel = [](unsigned value) { return (value * 31 + 127) / 255; };
+    return static_cast<std::uint16_t>((channel(map.r) << 10) | (channel(map.g) << 5) | channel(map.b));
+}
 std::uint16_t hud_bezel_argb4444(int x, int y, int size, HudDial dial = {});
 std::uint16_t hud_argb4444(std::uint32_t argb, int x, int y);
 std::uint32_t arrow_pixel(int x, int y);

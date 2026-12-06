@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <compare>
+#include <limits>
 
 namespace minimap {
 inline constexpr int hud_tile_side = 3200;
@@ -65,4 +66,61 @@ Rgb hud_filter_pixel(const std::array<TileTap, Count>& xs, const std::array<Tile
     }
     return {std::uint8_t(r + 0.5), std::uint8_t(g + 0.5), std::uint8_t(b + 0.5)};
 }
+
+// The triangular kernel is separable. Keep unrounded horizontal results for
+// the source rows in the current vertical footprint, reusing them as it moves.
+template<int Size, std::size_t Count>
+class HudRowFilter {
+    using Channels = std::array<double, 3>;
+    using Row = std::array<Channels, Size>;
+    std::array<Row, Count> rows;
+    std::array<int, Count> source_rows;
+
+public:
+    HudRowFilter() { source_rows.fill((std::numeric_limits<int>::min)()); }
+
+    template<class Fetch>
+    const Row& horizontal(const std::array<std::array<TileTap, Count>, Size>& xs, TileTap z, Fetch fetch) {
+        const int source = z.tile * Preview::size + z.local;
+        const int count = static_cast<int>(Count);
+        const int slot = (source % count + count) % count;
+        auto& row = rows[slot];
+        if (source_rows[slot] == source) return row;
+        source_rows[slot] = source;
+        for (int x = 0; x < Size; ++x) {
+            Channels sum{};
+            for (const auto& tap : xs[x]) {
+                if (tap.weight == 0) continue;
+                const auto color = fetch(TileKey{tap.tile, z.tile}, tap.local, Preview::size - 1 - z.local);
+                sum[0] += tap.weight * color.r;
+                sum[1] += tap.weight * color.g;
+                sum[2] += tap.weight * color.b;
+            }
+            row[x] = sum;
+        }
+        return row;
+    }
+
+    template<class Fetch>
+    auto prepare(const std::array<std::array<TileTap, Count>, Size>& xs,
+            const std::array<TileTap, Count>& zs, Fetch fetch) {
+        std::array<const Row*, Count> active{};
+        for (std::size_t i = 0; i < Count; ++i) {
+            if (zs[i].weight != 0) active[i] = &horizontal(xs, zs[i], fetch);
+        }
+        return active;
+    }
+
+    static Rgb pixel(const std::array<const Row*, Count>& active, const std::array<TileTap, Count>& zs, int x) {
+        Channels sum{};
+        for (std::size_t i = 0; i < Count; ++i) {
+            if (!active[i]) continue;
+            const auto& color = (*active[i])[x];
+            sum[0] += zs[i].weight * color[0];
+            sum[1] += zs[i].weight * color[1];
+            sum[2] += zs[i].weight * color[2];
+        }
+        return {std::uint8_t(sum[0] + 0.5), std::uint8_t(sum[1] + 0.5), std::uint8_t(sum[2] + 0.5)};
+    }
+};
 }

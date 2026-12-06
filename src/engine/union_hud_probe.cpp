@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -17,6 +18,10 @@ namespace {
 zCView* view{};
 zCView* bezel{};
 zCView* parent{};
+zCTexture* front_texture{};
+zCTexture* spare_texture{};
+zCRenderer* texture_renderer{};
+bool reuse_texture{};
 std::map<minimap::TileKey, minimap::Preview> tiles;
 minimap::Vec3 last_position{};
 minimap::Point last_heading{};
@@ -34,6 +39,27 @@ bool show_during_dialogue{};
 bool hud_visible = true;
 bool hud_on_left{};
 int hud_size_percent = 100;
+
+using Clock = std::chrono::steady_clock;
+double elapsed_ms(Clock::time_point start, Clock::time_point end) {
+    return std::chrono::duration<double, std::milli>(end - start).count();
+}
+
+struct Timing {
+    double total{}, peak{};
+    unsigned count{};
+    void add(double ms) {
+        total += ms;
+        peak = (std::max)(peak, ms);
+        ++count;
+    }
+    double mean() const { return count ? total / count : 0; }
+};
+
+struct HudTiming {
+    Timing capture, compose, texture;
+    ULONGLONG since{};
+} timing;
 
 constexpr int screen_extent = 8192;
 constexpr int hud_margin = 272;
@@ -78,6 +104,25 @@ void set_panel_visibility() {
 }
 
 template<int Size>
+const auto& terrain_mask(minimap::HudDial dial) {
+    static std::array<int, Size> first_opaque;
+    static double scale{};
+    if (scale != dial.scale) {
+        scale = dial.scale;
+        for (int y = 0; y < Size / 2; ++y) {
+            int first = 0, end = Size / 2;
+            while (first < end) {
+                const int mid = first + (end - first) / 2;
+                if (minimap::hud_terrain_argb1555({}, mid, y, Size, dial)) end = mid;
+                else first = mid + 1;
+            }
+            first_opaque[y] = first_opaque[Size - 1 - y] = first;
+        }
+    }
+    return first_opaque;
+}
+
+template<int Size>
 void write_terrain(void* buffer, int pitch, minimap::Vec3 position, minimap::Point heading,
         HudFormat mode, minimap::HudDial dial) {
     // The face keeps the same world span. Only the space behind the fixed-width rim changes.
@@ -86,6 +131,9 @@ void write_terrain(void* buffer, int pitch, minimap::Vec3 position, minimap::Poi
     const double step = 2 * radius / Size;
     // Scale with the map face, excluding the fixed padding around the rim.
     const double marker_scale = 0.5 / dial.terrain_window_scale();
+    const double marker_half = 18 * (0.85 * Size * marker_scale) / 128.0;
+    const int marker_start = int(std::floor(Size / 2.0 - marker_half));
+    const int marker_end = Size - marker_start;
     constexpr int filter_radius = Size >= 512 ? 1 : Size == 256 ? 2 : 3;
     constexpr auto padding = filter_radius * minimap::tile_texel_world;
     static_assert(2 * (minimap::union_hud_radius_world * minimum_dial.terrain_window_scale() + padding)
@@ -109,17 +157,33 @@ void write_terrain(void* buffer, int pitch, minimap::Vec3 position, minimap::Poi
     for (int x = 0; x < Size; ++x) {
         x_taps[x] = minimap::hud_filter_axis<filter_radius>(position.x - radius + (x + 0.5) * step);
     }
+    minimap::HudRowFilter<Size, 2 * filter_radius + 1> filter;
+    const auto* mask = mode == HudFormat::layered ? &terrain_mask<Size>(dial) : nullptr;
     for (int y = 0; y < Size; ++y) {
         auto* row = static_cast<unsigned char*>(buffer) + y * pitch;
+        const int opaque = mask ? (*mask)[y] : 0;
+        // Keep a one-texel color border around the mask for bilinear filtering.
+        const int border = mask ? (std::min)({opaque, (*mask)[(std::max)(0, y - 1)],
+            (*mask)[(std::min)(Size - 1, y + 1)]}) : 0;
+        const int start = border > 0 ? border - 1 : 0;
+        const int end = Size - start;
+        if (start > 0) {
+            auto* pixels = reinterpret_cast<std::uint16_t*>(row);
+            std::fill(pixels, pixels + start, 0);
+            std::fill(pixels + end, pixels + Size, 0);
+        }
         const auto z_taps = minimap::hud_filter_axis<filter_radius>(position.z + radius - (y + 0.5) * step);
-        for (int x = 0; x < Size; ++x) {
-            const auto color = minimap::hud_filter_pixel(x_taps[x], z_taps, fetch);
-            const auto marked = minimap::hud_marker_pixel(color, heading, x, y, Size, marker_scale);
+        const auto active = filter.prepare(x_taps, z_taps, fetch);
+        for (int x = start; x < end; ++x) {
+            const auto color = filter.pixel(active, z_taps, x);
+            const auto marked = x >= marker_start && x < marker_end && y >= marker_start && y < marker_end
+                ? minimap::hud_marker_pixel(color, heading, x, y, Size, marker_scale) : color;
             if (mode == HudFormat::square) {
                 const auto [r, g, b] = marked;
                 reinterpret_cast<std::uint16_t*>(row)[x] = static_cast<std::uint16_t>(((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3));
             } else if (mode == HudFormat::layered) {
-                reinterpret_cast<std::uint16_t*>(row)[x] = minimap::hud_terrain_argb1555(marked, x, y, Size, dial);
+                const unsigned alpha = x >= opaque && x < Size - opaque ? 0x8000 : 0;
+                reinterpret_cast<std::uint16_t*>(row)[x] = static_cast<std::uint16_t>(alpha | minimap::hud_rgb555(marked));
             } else {
                 const auto pixel = Size == 256 && dial.scale == 1.0
                     ? minimap::hud_dial_pixel_256(marked, x, y)
@@ -132,8 +196,8 @@ void write_terrain(void* buffer, int pitch, minimap::Vec3 position, minimap::Poi
 }
 
 zCTexture* upload_preview(minimap::Vec3 position, minimap::Point heading, HudFormat mode,
-        int upload_size, minimap::HudDial geometry) {
-    auto* texture = zrenderer->CreateTexture();
+        int upload_size, minimap::HudDial geometry, zCTexture* reusable = nullptr, double* compose_ms = nullptr) {
+    auto* texture = reusable ? reusable : zrenderer->CreateTexture();
     if (!texture) return nullptr;
     const bool dial = mode != HudFormat::square;
     const bool full_color = mode == HudFormat::full_color;
@@ -152,7 +216,7 @@ zCTexture* upload_preview(minimap::Vec3 position, minimap::Point heading, HudFor
     }
     void* buffer{};
     int pitch{};
-    const bool configured = texture->SetTextureInfo(info) != 0;
+    const bool configured = reusable || texture->SetTextureInfo(info) != 0;
     const bool allocated = configured && texture->GetTextureBuffer(0, buffer, pitch);
     const auto actual = configured ? texture->GetTextureInfo() : info;
     const bool ready = allocated && buffer && pitch >= upload_size * (full_color ? 4 : 2) &&
@@ -163,12 +227,14 @@ zCTexture* upload_preview(minimap::Vec3 position, minimap::Point heading, HudFor
             for (int x = 0; x < upload_size; ++x) row[x] = minimap::hud_bezel_argb4444(x, y, upload_size, geometry);
         }
     } else if (ready) {
+        const auto start = compose_ms ? Clock::now() : Clock::time_point{};
         switch (upload_size) {
         case 1024: write_terrain<1024>(buffer, pitch, position, heading, mode, geometry); break;
         case 512: write_terrain<512>(buffer, pitch, position, heading, mode, geometry); break;
         case 256: write_terrain<256>(buffer, pitch, position, heading, mode, geometry); break;
         case 128: write_terrain<128>(buffer, pitch, position, heading, mode, geometry); break;
         }
+        if (compose_ms) *compose_ms += elapsed_ms(start, Clock::now());
     }
     const bool unlocked = texture->Unlock() != 0;
     if (unlocked && ready && texture->cacheState == zRES_CACHED_IN) return texture;
@@ -187,6 +253,10 @@ void release_panel() noexcept {
     auto* panel = std::exchange(view, nullptr);
     auto* overlay = std::exchange(bezel, nullptr);
     auto* root = std::exchange(parent, nullptr);
+    if (auto* texture = std::exchange(front_texture, nullptr)) texture->Release();
+    if (auto* texture = std::exchange(spare_texture, nullptr)) texture->Release();
+    texture_renderer = nullptr;
+    timing = {};
     if (!panel) return;
     if (root != screen) {
         log_line("union-hud: screen root changed; not touching the old view");
@@ -228,6 +298,12 @@ bool attach_panel(HudDimensions dimensions, HudFormat mode, zCTexture* texture, 
     if (overlay) panel->InsertItem(overlay);
     view = panel;
     bezel = overlay;
+    // The view holds its own reference. Keep ours so the retired surface can
+    // be updated while the last successful image stays attached to the view.
+    texture->AddRef();
+    front_texture = texture;
+    texture_renderer = zrenderer;
+    reuse_texture = true;
     format = mode;
     attached_dimensions = dimensions;
     set_panel_visibility();
@@ -333,13 +409,15 @@ void read_union_hud_options(bool menu_preview) {
     if (menu_preview && view && parent == screen) refresh_union_hud_presentation();
 }
 
-void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction) noexcept {
+void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double capture_ms) noexcept {
     if (tiles.empty() || !screen || !zrenderer) return;
     if (view && parent != screen) release_panel();
     const auto dimensions = hud_dimensions();
     if (dimensions.width <= 0) return;
-    const bool rebuild = !view || dimensions != attached_dimensions;
+    const bool rebuild = !view || dimensions != attached_dimensions || texture_renderer != zrenderer;
     const auto now = GetTickCount64();
+    if (!timing.since) timing.since = now;
+    timing.capture.add(capture_ms);
     if (now < next_upload) return;
     const auto heading = minimap::heading_on_map(direction);
     if (!rebuild && !tiles_changed && std::abs(position.x - last_position.x) < 8 &&
@@ -349,11 +427,37 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction) noexcept 
     bool updated = false;
     if (rebuild) {
         updated = rebuild_panel(dimensions, position, heading);
-    } else if (auto* texture = upload_preview(position, heading, format, terrain_size, dimensions.dial())) {
-        view->InsertBack(texture);
-        set_panel_visibility();
-        texture->Release();
-        updated = true;
+    } else {
+        const auto start = Clock::now();
+        double compose_ms{};
+        auto* reusable = std::exchange(spare_texture, nullptr);
+        auto* texture = upload_preview(position, heading, format, terrain_size, dimensions.dial(), reusable, &compose_ms);
+        if (!texture && reusable) {
+            reuse_texture = false;
+            log_line("union-hud: reusable surface rejected; switching to new textures");
+            texture = upload_preview(position, heading, format, terrain_size, dimensions.dial(), nullptr, &compose_ms);
+        }
+        if (texture) {
+            view->InsertBack(texture);
+            set_panel_visibility();
+            auto* previous = std::exchange(front_texture, texture);
+            if (reuse_texture) spare_texture = previous;
+            else previous->Release();
+            updated = true;
+        }
+        timing.compose.add(compose_ms);
+        timing.texture.add((std::max)(0.0, elapsed_ms(start, Clock::now()) - compose_ms));
+        if (now - timing.since >= 3000 && timing.compose.count >= 10) {
+            char message[320];
+            std::snprintf(message, sizeof(message),
+                "union-hud: perf size=%d%% terrain=%d frames=%u updates=%u reuse=%d "
+                "capture=%.2f/%.2fms compose=%.2f/%.2fms texture=%.2f/%.2fms (mean/peak)",
+                hud_size_percent, terrain_size, timing.capture.count, timing.compose.count, int(reuse_texture),
+                timing.capture.mean(), timing.capture.peak, timing.compose.mean(), timing.compose.peak,
+                timing.texture.mean(), timing.texture.peak);
+            log_line(message);
+            timing = {};
+        }
     }
     if (!updated) {
         if (!upload_failed) log_line("union-hud: live texture upload failed");
