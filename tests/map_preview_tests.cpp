@@ -85,6 +85,15 @@ int main() {
         overlay[90 * Preview::size + 96].color == painted_floor &&
         overlay[180 * Preview::size + 52].alpha == 0,
         "the interior overlay preserves the original terrain wherever no floor is drawn");
+    const auto half_fade = hud_fade_weight(250, 500);
+    const auto fading_floor = hud_mix_overlay({}, {red, 255}, half_fade);
+    check(hud_fade_weight(0, 500) == 0 && half_fade == 128 && hud_fade_weight(600, 500) == 255 &&
+        fading_floor.alpha == half_fade && fading_floor.color == red,
+        "floor animation keeps the underlying terrain visible throughout the crossfade");
+    const auto floor_exit = hud_mix_overlay(fading_floor, {}, half_fade);
+    check(floor_exit.alpha == 64 && floor_exit.color == red &&
+        hud_mix_rgb(blue, floor_exit.color, floor_exit.alpha) == Rgb{68, 3, 185},
+        "an interrupted fade-out continues from the currently blended floor");
 
     const Preview blank({0, 0, 4000});
     const auto background = blank.pixel(0, 0);

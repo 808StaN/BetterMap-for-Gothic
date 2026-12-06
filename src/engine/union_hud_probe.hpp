@@ -6,7 +6,6 @@
 #include <optional>
 
 namespace Gothic_II_Addon {
-using HudTileSet = std::map<minimap::TileKey, HudTilePixels>;
 using InteriorTilePixels = std::shared_ptr<const std::vector<minimap::Texel>>;
 using InteriorTileSet = std::map<minimap::TileKey, InteriorTilePixels>;
 
