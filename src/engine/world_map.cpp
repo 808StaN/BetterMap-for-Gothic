@@ -518,7 +518,6 @@ public:
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
         auto* font = GetFont();
         draw_text(font, int(port.left), 12, "WORLD MAP", gold, psizex);
-        draw_text(font, psizex - int(port.left) - 23, 12, "N", ivory, psizex);
         char progress[96];
         std::snprintf(progress, sizeof(progress), "Preparing world map: %d%%  (first visit only)", bake_percent);
         const char* status = bake_percent == -2 ? "World map cache is unavailable." :
