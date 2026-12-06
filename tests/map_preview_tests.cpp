@@ -49,16 +49,24 @@ int main() {
         "live HUD heading rotates in place without moving the viewport");
     check(hud_tile_at(-0.1, -3200) == TileKey{-1, -1} && hud_tile_at(0, 3200) == TileKey{0, 1},
         "HUD tile grid floors negative coordinates and assigns exact boundaries");
+    check(hud_world_radius(hud_default_zoom_percent) == union_hud_radius_world &&
+        hud_world_radius(hud_min_zoom_percent) == 2 * union_hud_radius_world &&
+        hud_world_radius(hud_max_zoom_percent) == union_hud_radius_world / 2,
+        "continuous zoom uses exact 50%, 100%, and 200% world radii");
+    const double held_zoom = hud_zoom_after_hold(100, 1, 0.125);
+    check(held_zoom > 100 && held_zoom < 125 &&
+        std::abs(hud_zoom_after_hold(held_zoom, -1, 0.125) - 100) < 1e-9 &&
+        hud_zoom_after_hold(50, 1, 3) == 200 && hud_zoom_after_hold(200, -1, 3) == 50,
+        "holding a zoom key changes zoom continuously, reversibly, and within exact limits");
+    check(legacy_hud_zoom_percent(-1) == 51.2 && legacy_hud_zoom_percent(2) == 100 &&
+        legacy_hud_zoom_percent(5) == 195.3125 && legacy_hud_zoom_percent(6) == 100,
+        "saved zoom steps preserve their world radius when read as continuous zoom");
     for (float position : {-3200.1f, -3200.0f, -1600.0f, -0.1f, 0.0f, 1600.0f, 3199.9f}) {
         const Vec3 origin{position, 0, -position};
         const auto center = hud_tile_at(origin.x, origin.z);
-        constexpr auto default_radius = union_hud_radius_world * hud_zoom_radius_scales[hud_default_zoom];
-        constexpr auto widest_radius = union_hud_radius_world * hud_zoom_radius_scales.front();
-        constexpr auto closest_radius = union_hud_radius_world * hud_zoom_radius_scales.back();
+        constexpr auto widest_radius = hud_world_radius(hud_min_zoom_percent);
         const auto [first, last] = hud_tile_bounds(origin, widest_radius * HudDial{0.25}.terrain_window_scale() +
             3 * tile_texel_world);
-        check(default_radius == union_hud_radius_world && closest_radius < default_radius && default_radius < widest_radius,
-            "zoom changes the world radius around the original default");
         check(first.x >= center.x - hud_tile_cache_radius && last.x <= center.x + hud_tile_cache_radius &&
             first.z >= center.z - hud_tile_cache_radius && last.z <= center.z + hud_tile_cache_radius,
             "widest zoom and filter fit in the tile cache on both sides of world seams");

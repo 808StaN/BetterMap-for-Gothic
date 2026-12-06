@@ -11,10 +11,26 @@
 namespace minimap {
 inline constexpr int hud_tile_side = 3200;
 inline constexpr double union_hud_radius_world = 3600;
-// Indices run from the widest view to the closest.
-inline constexpr std::array hud_zoom_radius_scales{1.953125, 1.5625, 1.25, 1.0, 0.8, 0.64, 0.512};
-inline constexpr int hud_default_zoom = 3;
+inline constexpr double hud_min_zoom_percent = 50;
+inline constexpr double hud_default_zoom_percent = 100;
+inline constexpr double hud_max_zoom_percent = 200;
 inline constexpr int hud_tile_cache_radius = 3;
+
+constexpr double hud_world_radius(double zoom_percent) {
+    return union_hud_radius_world * (hud_default_zoom_percent / zoom_percent);
+}
+
+inline double hud_zoom_after_hold(double zoom_percent, int direction, double seconds) {
+    // Holding for one second doubles or halves the zoom, at any starting level.
+    return std::clamp(zoom_percent * std::exp2(direction * seconds), hud_min_zoom_percent, hud_max_zoom_percent);
+}
+
+constexpr double legacy_hud_zoom_percent(int saved_level) {
+    constexpr std::array radius_scales{1.953125, 1.5625, 1.25, 1.0, 0.8, 0.64, 0.512};
+    // The seven-level version extended the original saved range (0–4) to -1–5.
+    return saved_level >= -1 && saved_level <= 5 ?
+        hud_default_zoom_percent / radius_scales[saved_level + 1] : hud_default_zoom_percent;
+}
 
 struct TileKey {
     int x, z;
