@@ -157,6 +157,7 @@ Point cursor_position(int width, int height) {
 void set_destination(std::optional<Point> point) {
     reset_world_map_autorun();
     destination = point;
+    set_world_map_autorun_input_enabled(destination.has_value());
     route_dirty = true;
     autorun_start_failed = false;
     pin_save_failed = !write_destination();
@@ -834,6 +835,7 @@ void reset_world_map() noexcept {
     bake_percent = -1;
     world_map_title.clear();
     destination.reset();
+    set_world_map_autorun_input_enabled(false);
     route = {};
     route_line.clear();
     route_waypoint_samples.clear();
@@ -867,6 +869,7 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
         if (!destination_loaded && !ogame->IsOnPause() && (world_ready || init_world(world))) {
             load_destination();
             destination_loaded = true;
+            set_world_map_autorun_input_enabled(destination.has_value());
             if (destination)
                 set_route(find_world_map_route(world, *player, position, *destination, world_top, world_bottom), position);
         }
@@ -876,7 +879,7 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
             if (start_world_map_autorun(next_route, *player))
                 set_route(std::move(next_route), position);
             else
-                log_line("world-map: could not resume autorun from the current position");
+                log_line("world-map: could not start autorun from the current position");
         } else if (!toggle && !ogame->IsOnPause()) {
             update_navigation(world, *player, position);
         }

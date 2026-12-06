@@ -19,8 +19,7 @@ using minimap::Vec3;
 using WalkCycle = void (__thiscall*)(oCAIHuman*);
 using InputState = float (__thiscall*)(zCInput_Win32*, unsigned short);
 
-enum class RunState { idle, running, paused };
-RunState state = RunState::idle;
+bool running{};
 struct Run {
     std::vector<Vec3> points;
     std::size_t next{1}; // Point zero is the hero's position when the route was found.
@@ -57,8 +56,8 @@ bool manual_input() {
     return std::ranges::any_of(controls, [](auto control) { return zinput->GetState(control) != 0; });
 }
 
-void stop_run(RunState next, const char* message) noexcept {
-    state = next;
+void stop_run(const char* message) noexcept {
+    running = false;
     run = {};
     log_line(message);
 }
@@ -70,12 +69,12 @@ Vec3 feet_position(oCNpc& hero, oCAniCtrl_Human& controller) {
 
 bool continue_running() {
     if (!gameplay_available() || !can_run(*player)) {
-        stop_run(RunState::paused, "world-map: autorun interrupted by game state");
+        stop_run("world-map: autorun interrupted by game state");
         return false;
     }
     const auto health = player->GetAttribute(NPC_ATR_HITPOINTS);
     if (health < run.health) {
-        stop_run(RunState::paused, "world-map: autorun interrupted by damage");
+        stop_run("world-map: autorun interrupted by damage");
         return false;
     }
     run.health = health;
@@ -85,7 +84,7 @@ bool continue_running() {
 bool steer(oCAIHuman& controller) {
     if (!continue_running()) return false;
     if (manual_input()) {
-        stop_run(RunState::paused, "world-map: autorun interrupted by player input");
+        stop_run("world-map: autorun interrupted by player input");
         return false;
     }
 
@@ -96,9 +95,9 @@ bool steer(oCAIHuman& controller) {
     const auto next = minimap::world_map_walk_next(run.points, run.next, feet);
     if (next == run.points.size()) {
         if (run.ends_before_obstacle)
-            stop_run(RunState::paused, "world-map: autorun stopped at a non-walking segment");
+            stop_run("world-map: autorun stopped at a non-walking segment");
         else
-            stop_run(RunState::idle, run.reaches_pin ? "world-map: autorun reached the pin" :
+            stop_run(run.reaches_pin ? "world-map: autorun reached the pin" :
                 "world-map: autorun reached the end of the partial route");
         return false;
     }
@@ -111,7 +110,7 @@ bool steer(oCAIHuman& controller) {
         run.best_distance = distance;
         run.last_progress = now;
     } else if (now - run.last_progress >= 1800) {
-        stop_run(RunState::paused, "world-map: autorun stopped without progress");
+        stop_run("world-map: autorun stopped without progress");
         return false;
     }
     if (!std::isfinite(distance) || distance < 1.f) return false;
@@ -132,7 +131,7 @@ bool steer(oCAIHuman& controller) {
 }
 
 void __fastcall on_walk_cycle(oCAIHuman* controller, void*) {
-    if (state != RunState::running || controller->npc != player || !controller->model || controller->vob != player) {
+    if (!running || controller->npc != player || !controller->model || controller->vob != player) {
         original_walk_cycle(controller);
         return;
     }
@@ -173,9 +172,9 @@ public:
             return 0;
         // Consume an accepted key's repeat even if the hero reached the end in the meantime.
         if (held_enter && zinput->KeyPressed(held_enter)) return 1;
-        if (state == RunState::idle || !can_run(*player)) return 0;
+        if (!can_run(*player)) return 0;
         if (!queue_world_map_autorun(key)) return 0;
-        if (state == RunState::running)
+        if (running)
             pause_world_map_autorun();
         return 1;
     }
@@ -200,6 +199,14 @@ void remove_world_map_autorun() noexcept {
 }
 
 bool world_map_autorun_available() noexcept { return input_callback.has_value(); }
+
+void set_world_map_autorun_input_enabled(bool enabled) noexcept {
+    // The engine only dispatches input to registered callbacks. A pin is
+    // enough to register for Enter, even before the first run has started.
+    if (!input_callback) return;
+    if (enabled) input_callback->SetHandleEventTop();
+    else input_callback->SetEnableHandleEvent(0);
+}
 
 bool queue_world_map_autorun(int key) noexcept {
     if (!world_map_autorun_available() || !zinput || (key != KEY_RETURN && key != KEY_NUMPADENTER)) return false;
@@ -229,26 +236,26 @@ bool start_world_map_autorun(WorldMapRoute route, oCNpc& hero) noexcept {
     const auto now = GetTickCount64();
     run = {std::move(route.points), next, route.reaches_pin, route.first_nonwalking_point.has_value(),
         hero.GetAttribute(NPC_ATR_HITPOINTS), std::numeric_limits<float>::infinity(), now, now};
-    state = RunState::running;
+    running = true;
     input_callback->SetHandleEventTop();
     log_line(run.reaches_pin ? "world-map: autorun started" : "world-map: autorun started on a partial route");
     return true;
 }
 
 void update_world_map_autorun() noexcept {
-    if (state == RunState::running && continue_running() && GetTickCount64() - run.last_walk >= 1800)
-        stop_run(RunState::paused, "world-map: player movement is unavailable");
+    if (running && continue_running() && GetTickCount64() - run.last_walk >= 1800)
+        stop_run("world-map: player movement is unavailable");
 }
 
 void pause_world_map_autorun() noexcept {
     requested = false;
-    if (state == RunState::running)
-        stop_run(RunState::paused, "world-map: autorun paused");
+    if (running)
+        stop_run("world-map: autorun paused");
 }
 
 void reset_world_map_autorun() noexcept {
     requested = false;
-    state = RunState::idle;
+    running = false;
     run = {};
 }
 }
