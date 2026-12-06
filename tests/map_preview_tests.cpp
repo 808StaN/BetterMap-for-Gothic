@@ -49,33 +49,37 @@ int main() {
         "live HUD heading rotates in place without moving the viewport");
     check(hud_tile_at(-0.1, -3200) == TileKey{-1, -1} && hud_tile_at(0, 3200) == TileKey{0, 1},
         "HUD tile grid floors negative coordinates and assigns exact boundaries");
-    check(2 * union_hud_radius_world / union_hud_terrain_size == 3 * tile_texel_world,
-        "larger Union HUD keeps the same terrain filter footprint");
     for (double position : {-3200.1, -3200.0, -0.1, 0.0, 3199.9}) {
-        const auto first = hud_tile_at(position - union_hud_radius_world, 0);
-        const auto last = hud_tile_at(position + union_hud_radius_world, 0);
-        check(last.x - first.x < 4, "larger HUD fits in four visible tiles across grid phases");
+        constexpr auto reach = union_hud_radius_world + 3 * tile_texel_world;
+        const auto first = hud_tile_at(position - reach, 0);
+        const auto last = hud_tile_at(position + reach, 0);
+        check(last.x - first.x < 4, "larger HUD and its filter fit in four visible tiles");
     }
     const auto tile_region = hud_tile_region({-1, 1});
     check(tile_region.x == -1600 && tile_region.z == 4800 && tile_region.radius == 1600,
         "HUD tile region is fixed in world coordinates");
-    const auto checker = [](TileKey, int x, int y) {
-        const auto value = std::uint8_t((x + y) % 2 ? 255 : 0);
+    const auto stripes = [](TileKey, int x, int) {
+        const auto value = std::uint8_t(x % 2 ? 255 : 0);
         return Rgb{value, value, value};
     };
     for (int phase = 0; phase <= 8; ++phase) {
-        const auto x = hud_filter_axis(tile_texel_world * (10 + phase / 8.0));
-        const auto color = hud_filter_pixel(x, hud_filter_axis(0), checker);
-        check(color.r >= 113 && color.r <= 142, "area filter attenuates checkerboard across subpixel phases");
-        if (phase == 4) check(color == Rgb{128, 128, 128}, "half-texel shift averages a checkerboard to gray");
+        const auto x = hud_filter_axis<2>(tile_texel_world * phase / 8.0);
+        const auto color = hud_filter_pixel(x, hud_filter_axis<2>(0), stripes);
+        check(color.r >= 127 && color.r <= 128, "fine stripes stay gray during subpixel motion across a seam");
     }
-    const auto seam = hud_filter_axis(-1.5 * tile_texel_world);
+    const auto seam = hud_filter_axis<2>(0);
     check(seam[0].tile == -1 && seam[0].local == 254 && seam[2].tile == 0 && seam[2].local == 0,
         "area footprint crosses the tile boundary with correct negative indices");
-    const auto split = hud_filter_pixel(seam, hud_filter_axis(0), [](TileKey key, int, int) {
+    const auto edge = [](TileKey key, int, int) {
         return key.x < 0 ? Rgb{0, 0, 0} : Rgb{200, 200, 200};
-    });
+    };
+    const auto split = hud_filter_pixel(seam, hud_filter_axis<2>(0), edge);
     check(split == Rgb{100, 100, 100}, "tile border blends source colors by area without clamping to one tile");
+    check(hud_filter_pixel(hud_filter_axis<2>(tile_texel_world), seam, edge) == Rgb{175, 175, 175},
+        "the filter retains contrast a texel away from a terrain edge");
+    const auto fallback_taps = hud_filter_axis<3>(-0.125 * tile_texel_world);
+    check(hud_filter_pixel(fallback_taps, fallback_taps, [=](TileKey, int, int) { return red; }) == red,
+        "the wider fallback filter preserves constant colors");
     check(hud_dial_pixel(red, 64, 64, 128) == 0xfff00214u, "dial center preserves the opaque map");
     check(hud_dial_pixel(red, 0, 0, 128) == 0 && hud_dial_pixel(red, 127, 127, 128) == 0,
         "dial corners are transparent");

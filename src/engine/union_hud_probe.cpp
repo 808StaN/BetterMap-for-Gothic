@@ -25,10 +25,55 @@ enum class HudFormat { full_color, layered, dithered, square, bezel };
 HudFormat format{};
 ULONGLONG next_upload{};
 
+template<int Size>
+void write_terrain(void* buffer, int pitch, minimap::Vec3 position, minimap::Point heading, HudFormat mode) {
+    constexpr double radius = minimap::union_hud_radius_world;
+    constexpr double step = 2 * radius / Size;
+    constexpr int filter_radius = Size == 256 ? 2 : 3; // Source texels; wider for the 128 px fallback.
+    constexpr auto padding = filter_radius * minimap::tile_texel_world;
+    static_assert(2 * (radius + padding) < 3 * minimap::hud_tile_side);
+    const auto first = minimap::hud_tile_at(position.x - radius - padding, position.z - radius - padding);
+    // The view plus filter support spans at most four tiles on either axis.
+    const minimap::Preview* visible[4][4]{};
+    for (int z = 0; z < 4; ++z) {
+        for (int x = 0; x < 4; ++x) {
+            const auto it = tiles.find({first.x + x, first.z + z});
+            if (it != tiles.end()) visible[z][x] = &it->second;
+        }
+    }
+    const auto fetch = [&](minimap::TileKey key, int x, int y) {
+        const int tx = key.x - first.x, tz = key.z - first.z;
+        const auto* tile = tx >= 0 && tx < 4 && tz >= 0 && tz < 4 ? visible[tz][tx] : nullptr;
+        return tile ? tile->pixel(x, y) : minimap::Rgb{22, 23, 24};
+    };
+
+    std::array<std::array<minimap::TileTap, 2 * filter_radius + 1>, Size> x_taps;
+    for (int x = 0; x < Size; ++x) {
+        x_taps[x] = minimap::hud_filter_axis<filter_radius>(position.x - radius + (x + 0.5) * step);
+    }
+    for (int y = 0; y < Size; ++y) {
+        auto* row = static_cast<unsigned char*>(buffer) + y * pitch;
+        const auto z_taps = minimap::hud_filter_axis<filter_radius>(position.z + radius - (y + 0.5) * step);
+        for (int x = 0; x < Size; ++x) {
+            const auto color = minimap::hud_filter_pixel(x_taps[x], z_taps, fetch);
+            const auto marked = minimap::hud_marker_pixel(color, heading, x, y, Size, 2.0 / 3.0);
+            if constexpr (Size == 128) {
+                const auto [r, g, b] = marked;
+                reinterpret_cast<std::uint16_t*>(row)[x] = static_cast<std::uint16_t>(((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3));
+            } else if (mode == HudFormat::layered) {
+                reinterpret_cast<std::uint16_t*>(row)[x] = minimap::hud_terrain_argb1555(marked, x, y);
+            } else {
+                const auto pixel = minimap::hud_dial_pixel_256(marked, x, y);
+                if (mode == HudFormat::full_color) reinterpret_cast<std::uint32_t*>(row)[x] = pixel;
+                else reinterpret_cast<std::uint16_t*>(row)[x] = minimap::hud_argb4444(pixel, x, y);
+            }
+        }
+    }
+}
+
 zCTexture* upload_preview(minimap::Vec3 position, minimap::Point heading, HudFormat mode) {
     auto* texture = zrenderer->CreateTexture();
     if (!texture) return nullptr;
-    constexpr int size = minimap::union_hud_terrain_size;
     constexpr int dial_size = 256;
     const bool dial = mode != HudFormat::square;
     const bool full_color = mode == HudFormat::full_color;
@@ -59,64 +104,8 @@ zCTexture* upload_preview(minimap::Vec3 position, minimap::Point heading, HudFor
             for (int x = 0; x < upload_size; ++x) row[x] = minimap::hud_bezel_argb4444(x, y);
         }
     } else if (ready) {
-        constexpr double radius = minimap::union_hud_radius_world;
-        constexpr double step = 2 * radius / size;
-        static_assert(step == 3 * minimap::tile_texel_world);
-        const auto first = minimap::hud_tile_at(position.x - radius, position.z - radius);
-        // A 72 m view spans at most four 32 m tiles on either axis.
-        const minimap::Preview* visible[4][4]{};
-        for (int z = 0; z < 4; ++z) {
-            for (int x = 0; x < 4; ++x) {
-                const auto it = tiles.find({first.x + x, first.z + z});
-                if (it != tiles.end()) visible[z][x] = &it->second;
-            }
-        }
-        std::array<std::array<minimap::TileTap, 4>, size> x_taps;
-        for (int x = 0; x < size; ++x) x_taps[x] = minimap::hud_filter_axis(position.x - radius + x * step);
-        const auto fetch = [&](minimap::TileKey key, int x, int y) {
-            const int tx = key.x - first.x, tz = key.z - first.z;
-            const auto* tile = tx >= 0 && tx < 4 && tz >= 0 && tz < 4 ? visible[tz][tx] : nullptr;
-            return tile ? tile->pixel(x, y) : minimap::Rgb{22, 23, 24};
-        };
-        std::array<minimap::Rgb, size * size> terrain;
-        for (int y = 0; y < size; ++y) {
-            const auto z_taps = minimap::hud_filter_axis(position.z + radius - (y + 1) * step);
-            for (int x = 0; x < size; ++x) {
-                terrain[y * size + x] = minimap::hud_filter_pixel(x_taps[x], z_taps, fetch);
-            }
-        }
-        {
-            // Resample the filtered terrain to the supported upload dimensions.
-            for (int y = 0; y < upload_size; ++y) {
-                auto* row = static_cast<unsigned char*>(buffer) + y * pitch;
-                const double fy = (y + 0.5) * size / upload_size - 0.5;
-                const int iy = std::clamp(int(std::floor(fy)), 0, size - 1), ny = std::clamp(int(std::floor(fy)) + 1, 0, size - 1);
-                const double wy = fy - std::floor(fy);
-                for (int x = 0; x < upload_size; ++x) {
-                    const double fx = (x + 0.5) * size / upload_size - 0.5;
-                    const int ix = std::clamp(int(std::floor(fx)), 0, size - 1), nx = std::clamp(int(std::floor(fx)) + 1, 0, size - 1);
-                    const double wx = fx - std::floor(fx);
-                    const auto a = terrain[iy * size + ix], b = terrain[iy * size + nx];
-                    const auto c = terrain[ny * size + ix], d = terrain[ny * size + nx];
-                    const auto mix = [&](auto channel) {
-                        return std::uint8_t((1 - wy) * ((1 - wx) * (a.*channel) + wx * (b.*channel)) +
-                            wy * ((1 - wx) * (c.*channel) + wx * (d.*channel)) + 0.5);
-                    };
-                    const minimap::Rgb color{mix(&minimap::Rgb::r), mix(&minimap::Rgb::g), mix(&minimap::Rgb::b)};
-                    const auto marked = minimap::hud_marker_pixel(color, heading, x, y, upload_size, 2.0 / 3.0);
-                    if (layered) {
-                        reinterpret_cast<std::uint16_t*>(row)[x] = minimap::hud_terrain_argb1555(marked, x, y);
-                    } else if (dial) {
-                        const auto pixel = minimap::hud_dial_pixel_256(marked, x, y);
-                        if (full_color) reinterpret_cast<std::uint32_t*>(row)[x] = pixel;
-                        else reinterpret_cast<std::uint16_t*>(row)[x] = minimap::hud_argb4444(pixel, x, y);
-                    } else {
-                        const auto [r, g, b] = marked;
-                        reinterpret_cast<std::uint16_t*>(row)[x] = static_cast<std::uint16_t>(((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3));
-                    }
-                }
-            }
-        }
+        if (dial) write_terrain<dial_size>(buffer, pitch, position, heading, mode);
+        else write_terrain<128>(buffer, pitch, position, heading, mode);
     }
     const bool unlocked = texture->Unlock() != 0;
     if (unlocked && ready && texture->cacheState == zRES_CACHED_IN) return texture;
@@ -226,6 +215,7 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction) noexcept 
                 panel->InsertItem(overlay);
                 bezel = overlay;
             }
+            log_line("union-hud: native-resolution terrain sampling with triangular filter");
             log_line(square_fallback ? "union-hud: live screen view attached (RGB565 128)" :
                 format == HudFormat::full_color ? "union-hud: live screen view attached (ARGB8888 256)" :
                 overlay ? "union-hud: live screen view attached (ARGB1555 terrain + ARGB4444 bezel)" :

@@ -10,7 +10,6 @@
 namespace minimap {
 inline constexpr int hud_tile_side = 3200;
 inline constexpr double union_hud_radius_world = 3600;
-inline constexpr int union_hud_terrain_size = 192;
 
 struct TileKey {
     int x, z;
@@ -28,23 +27,31 @@ inline Region hud_tile_region(TileKey key) {
 struct TileTap { int tile, local; double weight; };
 inline constexpr double tile_texel_world = double(hud_tile_side) / Preview::size;
 
-inline std::array<TileTap, 4> hud_filter_axis(double world_start) {
-    // A HUD pixel spans exactly three source texels, or four with fractional edges.
-    const double start = world_start / tile_texel_world;
-    const int first = int(std::floor(start));
-    const double fraction = start - first;
-    const double weights[]{1 - fraction, 1, 1, fraction};
-    std::array<TileTap, 4> taps{};
-    for (int i = 0; i < 4; ++i) {
+template<int Radius>
+std::array<TileTap, 2 * Radius + 1> hud_filter_axis(double world_center) {
+    // Integrate a triangular kernel over each source texel. The weights change
+    // smoothly as the HUD moves, including across world tile boundaries.
+    const double center = world_center / tile_texel_world;
+    const int first = int(std::floor(center)) - Radius;
+    const auto integral = [](double offset) {
+        const double tail = std::clamp(1 - std::abs(offset) / Radius, 0.0, 1.0);
+        const double area = 0.5 * tail * tail;
+        return offset < 0 ? area : 1 - area;
+    };
+    std::array<TileTap, 2 * Radius + 1> taps{};
+    double previous = integral(first - center);
+    for (int i = 0; i < int(taps.size()); ++i) {
         const int index = first + i;
         const int tile = (index < 0 ? index - (Preview::size - 1) : index) / Preview::size;
-        taps[i] = {tile, index - tile * Preview::size, weights[i]};
+        const double next = integral(index + 1 - center);
+        taps[i] = {tile, index - tile * Preview::size, next - previous};
+        previous = next;
     }
     return taps;
 }
 
-template<class Fetch>
-Rgb hud_filter_pixel(const std::array<TileTap, 4>& xs, const std::array<TileTap, 4>& zs, Fetch fetch) {
+template<std::size_t Count, class Fetch>
+Rgb hud_filter_pixel(const std::array<TileTap, Count>& xs, const std::array<TileTap, Count>& zs, Fetch fetch) {
     double r{}, g{}, b{};
     for (const auto& z : zs) {
         for (const auto& x : xs) {
@@ -56,6 +63,6 @@ Rgb hud_filter_pixel(const std::array<TileTap, 4>& xs, const std::array<TileTap,
             b += area * color.b;
         }
     }
-    return {std::uint8_t(r / 9 + 0.5), std::uint8_t(g / 9 + 0.5), std::uint8_t(b / 9 + 0.5)};
+    return {std::uint8_t(r + 0.5), std::uint8_t(g + 0.5), std::uint8_t(b + 0.5)};
 }
 }
