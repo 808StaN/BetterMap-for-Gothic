@@ -41,6 +41,7 @@ constexpr double marker_size = 27.0;
 constexpr Rgb ink{22, 24, 21}, shadow{40, 31, 23}, brass{168, 130, 77},
     gold{249, 203, 112}, ivory{255, 236, 194}, untinted{255, 255, 255};
 constexpr Rgb search_highlight{79, 58, 34};
+constexpr Rgb search_icon_color{232, 198, 139}; // Match the visible ink of the font atlas.
 constexpr char search_label[] = "Find a character";
 constexpr int search_icon_size = 16, search_icon_gap = 7, search_button_padding = 11;
 constexpr std::array npc_filter_labels{"Non-enemies", "Enemies"};
@@ -781,8 +782,9 @@ void draw_npc_search(zCFont* font, const SearchLayout& layout) {
     const double icon_left = button.left + search_button_padding;
     const double icon_top = std::floor((button.top + button.bottom - search_icon_size) / 2);
     if (search_icon)
-        quad(search_icon, {icon_left, icon_top, icon_left + search_icon_size, icon_top + search_icon_size},
-            {0, 0, 1, 1}, untinted);
+        zrenderer->DrawTile(search_icon, zVEC2(float(icon_left), float(icon_top)),
+            zVEC2(float(icon_left + search_icon_size), float(icon_top + search_icon_size)),
+            1, zVEC2(0, 0), zVEC2(1, 1), native_color(untinted));
     draw_text(font, int(icon_left) + search_icon_size + search_icon_gap, text_y(button), search_label,
         ivory, int(button.right) - search_button_padding);
     for (std::size_t i = 0; i < layout.filters.size(); ++i) {
@@ -1095,7 +1097,8 @@ void release_textures() {
 zCTexture* upload_search_icon() {
     constexpr int side = 64;
     constexpr double samples_per_pixel = double(side) / search_icon_size;
-    constexpr auto color = (std::uint32_t(ivory.r) << 16) | (std::uint32_t(ivory.g) << 8) | std::uint32_t(ivory.b);
+    constexpr auto color = (std::uint32_t(search_icon_color.r) << 16) |
+        (std::uint32_t(search_icon_color.g) << 8) | std::uint32_t(search_icon_color.b);
     std::array<std::uint32_t, side * side> pixels;
     for (int y = 0; y < side; ++y) {
         for (int x = 0; x < side; ++x) {
