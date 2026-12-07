@@ -417,10 +417,10 @@ public:
         // hero position so motion between texture uploads does not step their markers.
         const auto marker_fraction = animations_enabled ? map_npc_marker_fraction() : 1.0;
         if (navigation_ink) {
-            constexpr float radius = 4;
+            constexpr float radius = 8;
             const auto reach = (std::max)(0.0, edge - radius - 2) / pixels_per_unit;
             for (const auto& npc : map_npcs()) {
-                if (!map_npc_category_visible(npc.hostile) || navigation.npc == npc.id ||
+                if (!map_npc_category_visible(npc.hostile()) || navigation.npc == npc.id ||
                         (showing_floor && std::abs(npc.position.y - live_position.y) >= 210))
                     continue;
                 if (std::abs(npc.position.x - live_position.x) > reach + 160 ||
@@ -429,7 +429,8 @@ public:
                 const double dx = point.x - live_position.x, dy = live_position.z - point.z;
                 if (dx * dx + dy * dy > reach * reach) continue;
                 const auto offset = rotation.to_screen({dx * pixels_per_unit, dy * pixels_per_unit});
-                draw_map_npc(renderer, *navigation_ink, npc_marker, {center.x + offset.x, center.y + offset.y}, radius);
+                draw_map_npc(renderer, *navigation_ink, npc_marker, {center.x + offset.x, center.y + offset.y}, radius,
+                    npc.attitude);
             }
         }
         if (bezel_texture) draw_hud_quad(renderer, bezel_texture, center, half, rotation);

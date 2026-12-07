@@ -392,7 +392,7 @@ void update_npc_search(bool roster_changed, int rows) {
         const auto query = minimap::npc_search_key({npc_search.text.data(), npc_search.length});
         if (!query.empty()) {
             for (const auto& npc : map_npcs()) {
-                if (!map_npc_category_visible(npc.hostile)) continue;
+                if (!map_npc_category_visible(npc.hostile())) continue;
                 const auto match = npc.search_key.find(query);
                 if (match == std::string::npos || !camera.bounds.contains(npc.on_map())) continue;
                 const auto meters = std::hypot(npc.position.x - hero_position.x, npc.position.z - hero_position.z) / 100;
@@ -589,10 +589,14 @@ void for_visible_tiles(const WorldMapCamera& viewpoint, int level, Visit visit) 
     }
 }
 
+int npc_legend_height(int width, int height) {
+    return width >= 320 && height >= 220 ? 21 : 0;
+}
+
 bool layout(WorldMapCamera& viewpoint, int width, int height) {
     if (width < 160 || height < 140) return false;
     const int margin = width < 800 ? 8 : 18;
-    viewpoint.viewport = {double(margin), 42, double(width - margin), double(height - 51)};
+    viewpoint.viewport = {double(margin), 42, double(width - margin), double(height - 51 - npc_legend_height(width, height))};
     viewpoint.constrain();
     return true;
 }
@@ -809,7 +813,7 @@ void draw_npc_search(zCFont* font, const SearchLayout& layout) {
         const auto& hit = npc_search.hits[index];
         const auto* npc = find_map_npc(hit.id);
         if (!npc) continue;
-        draw_map_npc(*zrenderer, *white, npc_marker, {row.left + 9, row.top + row.height() / 2}, 5);
+        draw_map_npc(*zrenderer, *white, npc_marker, {row.left + 9, row.top + row.height() / 2}, 5, npc->attitude);
         char distance[24];
         std::snprintf(distance, sizeof(distance), "%.0f m", hit.meters);
         const int distance_left = (std::max)(left + 30, right - text_width(font, distance));
@@ -825,6 +829,25 @@ void draw_npc_search(zCFont* font, const SearchLayout& layout) {
         draw_text(font, counter_left, bottom, scroll, ivory, right);
     } else {
         draw_text(font, left, bottom, "Enter / Click: Route", gold, right);
+    }
+}
+
+void draw_npc_legend(zCFont* font, int left, int top, int right) {
+    if (!font) return;
+    constexpr std::array entries{
+        std::pair{MapNpcAttitude::friendly, "Friendly"},
+        std::pair{MapNpcAttitude::neutral, "Neutral"},
+        std::pair{MapNpcAttitude::angry, "Angry"},
+        std::pair{MapNpcAttitude::hostile, "Hostile"},
+    };
+    const double center_y = top + font->GetFontY() * 0.5;
+    for (const auto& [attitude, label] : entries) {
+        const int label_left = left + 16;
+        const int label_right = label_left + text_width(font, label);
+        if (label_right > right) break;
+        draw_map_npc(*zrenderer, *white, npc_marker, {left + 6.0, center_y}, 5, attitude);
+        draw_text(font, label_left, top, label, ivory, right);
+        left = label_right + 14;
     }
 }
 
@@ -926,9 +949,9 @@ public:
         draw_route();
         if (show_npc_markers) {
             for (const auto& npc : map_npcs()) {
-                if (!map_npc_category_visible(npc.hostile) || (npc_destination && npc_destination->id == npc.id)) continue;
+                if (!map_npc_category_visible(npc.hostile()) || (npc_destination && npc_destination->id == npc.id)) continue;
                 const auto point = camera.project(npc.on_map());
-                if (port.contains(point)) draw_map_npc(renderer, *white, npc_marker, point, 5);
+                if (port.contains(point)) draw_map_npc(renderer, *white, npc_marker, point, 10, npc.attitude);
             }
         }
         if (destination) {
@@ -985,8 +1008,10 @@ public:
         draw_text(font, int(port.left), status_y, status, gold, status_right);
         if (distance_width)
             draw_text(font, int(port.right) - distance_width, status_y, distance, gold, int(port.right));
-        const int help_y = int(port.bottom) + 24;
+        const int legend_height = npc_legend_height(psizex, psizey);
+        const int help_y = int(port.bottom) + 24 + legend_height;
         const int help_left = int(port.left), help_right = int(port.right);
+        if (legend_height) draw_npc_legend(font, help_left, help_y - legend_height, help_right);
         const char* controls = route.points.size() > 1 && world_map_autorun_available() ?
             "Enter: Autorun   2x LMB: Route   Drag: Move   Wheel: Zoom   RMB: Clear   Esc: Close" :
             "2x LMB: Route   Drag: Move   Wheel: Zoom   RMB: Clear   Esc: Close";

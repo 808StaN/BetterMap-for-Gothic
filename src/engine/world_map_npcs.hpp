@@ -12,6 +12,8 @@ class oCNpc;
 class zCRenderer;
 class zCTexture;
 
+enum class MapNpcAttitude { friendly, neutral, angry, hostile };
+
 struct MapNpcId {
     // Opaque identity for this world session; never converted back to an engine pointer.
     std::uintptr_t token{};
@@ -23,8 +25,10 @@ struct MapNpc {
     MapNpcId id;
     std::string name, search_key;
     minimap::Vec3 position, previous_position;
-    bool approximate, hostile;
+    bool approximate;
+    MapNpcAttitude attitude = MapNpcAttitude::neutral;
 
+    bool hostile() const noexcept { return attitude == MapNpcAttitude::hostile; }
     minimap::Point on_map() const { return {position.x, -position.z}; }
     minimap::Vec3 marker_position(double fraction) const noexcept;
 };
@@ -37,5 +41,6 @@ void set_map_npc_category_visible(bool hostile, bool visible);
 double map_npc_marker_fraction() noexcept;
 const MapNpc* find_map_npc(MapNpcId id) noexcept;
 zCTexture* upload_map_npc_marker();
-void draw_map_npc(zCRenderer& renderer, zCTexture& white, zCTexture* marker, minimap::Point center, float radius);
+void draw_map_npc(zCRenderer& renderer, zCTexture& white, zCTexture* marker, minimap::Point center, float radius,
+    MapNpcAttitude attitude);
 }

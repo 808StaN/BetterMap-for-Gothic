@@ -14,6 +14,15 @@
 namespace Gothic_II_Addon {
 namespace {
 using minimap::Vec3;
+using Attitude = MapNpcAttitude;
+
+constexpr int marker_side = 64, marker_radius = 28;
+constexpr std::array marker_colors{
+    minimap::Rgb{116, 218, 112}, // Friendly
+    minimap::Rgb{249, 203, 112}, // Neutral
+    minimap::Rgb{245, 139, 43},  // Angry
+    minimap::Rgb{229, 64, 74},   // Hostile
+};
 
 std::vector<MapNpc> npcs;
 std::unordered_map<std::string, Vec3> waypoints;
@@ -61,29 +70,43 @@ bool valid_ai_variable(const oCNpc& npc, int index) {
     return index >= 0 && index < int(std::size(npc.aiscriptvars));
 }
 
-bool hostile_to_hero(oCNpc& npc, oCNpc& hero, const NpcAttitudeScripts& scripts, bool bandit_disguise) {
-    const bool guild_hostile = npc.GetTrueGuild() >= 0 && hero.GetGuild() >= 0 &&
-        npc.GetGuildAttitude(hero.GetGuild()) == NPC_ATT_HOSTILE;
-    if (!npc.IsHuman()) return guild_hostile || npc.GetAttitude(&hero) == NPC_ATT_HOSTILE;
+Attitude map_attitude(int attitude) {
+    switch (attitude) {
+    case NPC_ATT_FRIENDLY: return Attitude::friendly;
+    case NPC_ATT_ANGRY: return Attitude::angry;
+    case NPC_ATT_HOSTILE: return Attitude::hostile;
+    default: return Attitude::neutral;
+    }
+}
+
+Attitude attitude_to_hero(oCNpc& npc, oCNpc& hero, const NpcAttitudeScripts& scripts, bool bandit_disguise) {
+    const auto guild = npc.GetTrueGuild() >= 0 && hero.GetGuild() >= 0 ?
+        map_attitude(npc.GetGuildAttitude(hero.GetGuild())) : Attitude::neutral;
+    const auto current = map_attitude(npc.GetAttitude(&hero));
+    if (!npc.IsHuman())
+        return guild == Attitude::hostile || current == Attitude::neutral ? guild : current;
 
     // NotR's B_AssessEnemy checks the bandit disguise before reading attitude.
     if (bandit_disguise && npc.GetGuild() == NPC_GIL_BANDIT &&
             valid_ai_variable(npc, scripts.ignores_armor) &&
             valid_ai_variable(npc, scripts.ignores_fake_guild) &&
             !npc.aiscriptvars[scripts.ignores_armor] && !npc.aiscriptvars[scripts.ignores_fake_guild])
-        return false;
+        return Attitude::neutral;
 
-    const bool hostile = npc.GetAttitude(&hero) == NPC_ATT_HOSTILE;
-    if (guild_hostile || npc.GetPermAttitude(&hero) == NPC_ATT_HOSTILE ||
+    if (guild == Attitude::hostile || npc.GetPermAttitude(&hero) == NPC_ATT_HOSTILE ||
             !valid_ai_variable(npc, scripts.last_player_reason))
-        return hostile;
+        return current;
 
     // ZS_Attack_End can leave a human temporarily HOSTILE after a nonlethal pursuit.
     const int reason = npc.aiscriptvars[scripts.last_player_reason];
-    if (reason < 0) return hostile;
-    if (std::ranges::find(scripts.nonlethal_reasons, reason) != scripts.nonlethal_reasons.end()) return false;
-    return hostile || (scripts.attack_state >= 0 && npc.enemy == &hero && npc.state.IsInState(scripts.attack_state) &&
-        std::ranges::find(scripts.lethal_reasons, reason) != scripts.lethal_reasons.end());
+    if (reason < 0) return current;
+    const bool fighting_hero = scripts.attack_state >= 0 && npc.enemy == &hero &&
+        npc.state.IsInState(scripts.attack_state);
+    if (std::ranges::find(scripts.nonlethal_reasons, reason) != scripts.nonlethal_reasons.end())
+        return current == Attitude::hostile || fighting_hero ? Attitude::angry : current;
+    if (fighting_hero && std::ranges::find(scripts.lethal_reasons, reason) != scripts.lethal_reasons.end())
+        return Attitude::hostile;
+    return current;
 }
 
 struct NpcLocation {
@@ -192,14 +215,14 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force) {
         const auto* prior = home ? find_map_npc(id) : nullptr;
         const auto previous = prior && !prior->approximate ? prior->position : *position;
         next.push_back({id, text, std::move(key), *position, previous, !home,
-            hostile_to_hero(*npc, hero, scripts, bandit_disguise)});
+            attitude_to_hero(*npc, hero, scripts, bandit_disguise)});
         estimated += !home;
     }
     std::ranges::sort(next, {}, &MapNpc::id);
     npcs.swap(next);
     sampled_at = now;
     if (!roster_logged && !npcs.empty()) {
-        const auto hostile = std::ranges::count(npcs, true, &MapNpc::hostile);
+        const auto hostile = std::ranges::count(npcs, Attitude::hostile, &MapNpc::attitude);
         char message[128];
         std::snprintf(message, sizeof(message), "world-map: NPC positions ready (live=%zu, approximate=%zu, hostile=%zu)",
             npcs.size() - estimated, estimated, std::size_t(hostile));
@@ -242,26 +265,27 @@ const MapNpc* find_map_npc(MapNpcId id) noexcept {
 }
 
 zCTexture* upload_map_npc_marker() {
-    constexpr int side = 32;
-    constexpr int radius = 14; // Transparent padding keeps the filtered edge inside the sprite.
-    constexpr std::uint32_t outline = 0x281f17, gold = 0xf9cb70;
-    std::array<std::uint32_t, side * side> pixels;
-    for (int y = 0; y < side; ++y) {
-        for (int x = 0; x < side; ++x) {
-            const auto across = std::abs(x + 0.5 - side / 2) + std::abs(y + 0.5 - side / 2);
-            const auto opacity = std::clamp(0.5 + (radius - across) / 3.0, 0.0, 1.0);
-            pixels[y * side + x] = (std::uint32_t(opacity * 255 + 0.5) << 24) |
-                (across <= radius * 0.68 ? gold : outline);
+    // The white center takes the vertex tint; the dark rim stays legible on terrain.
+    std::array<std::uint32_t, marker_side * marker_side> pixels;
+    for (int y = 0; y < marker_side; ++y) {
+        for (int x = 0; x < marker_side; ++x) {
+            const auto across = std::abs(x + 0.5 - marker_side / 2) + std::abs(y + 0.5 - marker_side / 2);
+            const auto opacity = std::clamp(0.5 + (marker_radius - across) / 3.0, 0.0, 1.0);
+            const auto fill = std::clamp(0.5 + (marker_radius * 0.73 - across) / 3.0, 0.0, 1.0);
+            const auto shade = std::uint32_t(std::lerp(26.0, 255.0, fill) + 0.5);
+            pixels[y * marker_side + x] = (std::uint32_t(opacity * 255 + 0.5) << 24) | (shade * 0x010101u);
         }
     }
-    return upload_world_map_argb(pixels, side);
+    return upload_world_map_argb(pixels, marker_side);
 }
 
-void draw_map_npc(zCRenderer& renderer, zCTexture& white, zCTexture* marker, minimap::Point center, float radius) {
+void draw_map_npc(zCRenderer& renderer, zCTexture& white, zCTexture* marker, minimap::Point center, float radius,
+        MapNpcAttitude attitude) {
     const float x = float(center.x), y = float(center.y);
+    const auto [r, g, b] = marker_colors[static_cast<std::size_t>(attitude)];
+    const zCOLOR color(r, g, b, 255);
     if (marker) {
-        const auto half = radius * (16.f / 14.f);
-        const zCOLOR color(255, 255, 255, 255);
+        const auto half = radius * (marker_side / (2.f * marker_radius));
         zTRndSimpleVertex vertices[]{
             {zVEC2(x - half, y - half), 1.0f, zVEC2(0, 0), color},
             {zVEC2(x + half, y - half), 1.0f, zVEC2(1, 0), color},
@@ -283,7 +307,7 @@ void draw_map_npc(zCRenderer& renderer, zCTexture& white, zCTexture* marker, min
     const auto alpha = renderer.GetAlphaBlendFunc();
     renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
     diamond(radius, zCOLOR(40, 31, 23, 255));
-    diamond(radius - 1.5f, zCOLOR(249, 203, 112, 255));
+    diamond(radius * 0.73f, color);
     renderer.SetAlphaBlendFunc(alpha);
 }
 }
