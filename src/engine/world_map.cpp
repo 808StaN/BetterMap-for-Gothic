@@ -42,6 +42,7 @@ constexpr Rgb ink{22, 24, 21}, shadow{40, 31, 23}, brass{168, 130, 77},
     gold{249, 203, 112}, ivory{255, 236, 194}, untinted{255, 255, 255};
 constexpr Rgb search_highlight{79, 58, 34};
 constexpr char search_label[] = "Find a character";
+constexpr int search_icon_size = 16, search_icon_gap = 7, search_button_padding = 11;
 constexpr std::array npc_filter_labels{"Non-enemies", "Enemies"};
 
 struct AtlasTile {
@@ -65,6 +66,7 @@ zCTexture* hero_arrow{};
 zCTexture* mouse_arrow{};
 zCTexture* destination_pin{};
 zCTexture* npc_marker{};
+zCTexture* search_icon{};
 constexpr int route_tile_side = 128;
 std::map<TileKey, zCTexture*> route_textures;
 std::optional<std::array<double, 7>> route_projection;
@@ -330,7 +332,9 @@ SearchLayout search_layout(zCFont* font) {
     const auto font_height = font ? font->GetFontY() : 16;
     const auto row_height = (std::max)(24, font_height + 2);
     const auto field_height = (std::max)(24, font_height + 4);
-    const auto button_width = (std::min)(port.width(), double(text_width(font, search_label) + 22));
+    const int preferred_button_width = 2 * search_button_padding + search_icon_size + search_icon_gap +
+        text_width(font, search_label);
+    const auto button_width = (std::min)(port.width(), double(preferred_button_width));
     const MapRect button{port.right - button_width, 8, port.right, double(8 + field_height)};
     constexpr double filter_gap = 4;
     const double non_hostile_width = text_width(font, npc_filter_labels[0]) + 31;
@@ -774,7 +778,13 @@ void draw_npc_search(zCFont* font, const SearchLayout& layout) {
     }
 
     zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
-    draw_text(font, int(button.left) + 11, text_y(button), search_label, gold, int(button.right));
+    const double icon_left = button.left + search_button_padding;
+    const double icon_top = std::floor((button.top + button.bottom - search_icon_size) / 2);
+    if (search_icon)
+        quad(search_icon, {icon_left, icon_top, icon_left + search_icon_size, icon_top + search_icon_size},
+            {0, 0, 1, 1}, ivory);
+    draw_text(font, int(icon_left) + search_icon_size + search_icon_gap, text_y(button), search_label,
+        ivory, int(button.right) - search_button_padding);
     for (std::size_t i = 0; i < layout.filters.size(); ++i) {
         const auto& rect = layout.filters[i];
         draw_text(font, int(rect.left) + 25, text_y(rect), npc_filter_labels[i], ivory, int(rect.right) - 4);
@@ -992,7 +1002,7 @@ public:
             "2x LMB: Route   Drag: Move   Wheel: Zoom   RMB: Clear   Esc: Close";
         constexpr char search_hint[] = "Ctrl+F: Find a character";
         const int hint_right = help_left + text_width(font, search_hint);
-        draw_text(font, help_left, help_y, search_hint, gold, help_right);
+        draw_text(font, help_left, help_y, search_hint, ivory, help_right);
         draw_text(font, hint_right + 20, help_y, controls, ivory, help_right);
         draw_npc_search(font, search);
         if (MapRect{0, 0, double(psizex - 1), double(psizey - 1)}.contains(cursor)) {
@@ -1068,6 +1078,7 @@ void prepare_route_textures(ULONGLONG now) {
 void release_textures() {
     release_texture(white);
     release_texture(npc_marker);
+    release_texture(search_icon);
     release_texture(hero_arrow);
     release_texture(mouse_arrow);
     release_texture(destination_pin);
@@ -1081,8 +1092,29 @@ void release_textures() {
     texture_renderer = nullptr;
 }
 
+zCTexture* upload_search_icon() {
+    constexpr int side = 64;
+    constexpr double samples_per_pixel = double(side) / search_icon_size;
+    std::array<std::uint32_t, side * side> pixels;
+    for (int y = 0; y < side; ++y) {
+        for (int x = 0; x < side; ++x) {
+            const double px = (x + 0.5) / samples_per_pixel;
+            const double py = (y + 0.5) / samples_per_pixel;
+            const double lens = std::abs(std::hypot(px - 6, py - 6) - 4.1);
+            // Distance to the diagonal handle, with rounded ends.
+            const double handle_point = std::clamp((px + py) / 2, 9.0, 13.5);
+            const double handle = std::hypot(px - handle_point, py - handle_point);
+            const double distance = (std::min)(lens, handle);
+            const double opacity = std::clamp(0.5 + (0.95 - distance) * samples_per_pixel, 0.0, 1.0);
+            pixels[y * side + x] = (std::uint32_t(opacity * 255 + 0.5) << 24) | 0x00ffffffu;
+        }
+    }
+    return upload_world_map_argb(pixels, side);
+}
+
 void upload_map_art() {
     npc_marker = upload_map_npc_marker();
+    search_icon = upload_search_icon();
     constexpr int arrow_side = minimap::arrow_texture_size;
     std::array<std::uint32_t, arrow_side * arrow_side> arrow;
     const auto upload_arrow = [&](bool white_faces) {
