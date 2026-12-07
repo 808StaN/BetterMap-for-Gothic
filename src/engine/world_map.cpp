@@ -42,6 +42,7 @@ constexpr Rgb ink{22, 24, 21}, shadow{40, 31, 23}, brass{168, 130, 77},
     gold{249, 203, 112}, ivory{255, 236, 194}, untinted{255, 255, 255};
 constexpr Rgb search_highlight{79, 58, 34};
 constexpr char search_label[] = "Find a character";
+constexpr std::array npc_filter_labels{"Non-hostile", "Hostile"};
 
 struct AtlasTile {
     HudTilePixels pixels;
@@ -302,6 +303,8 @@ void update_navigation(oCWorld& world, oCNpc& hero, Vec3 position) {
 
 struct SearchLayout {
     MapRect button, panel, field;
+    std::array<MapRect, npc_filter_labels.size()> filters;
+    double title_right;
     int rows, row_height, title_y, footer_y, results_gap;
 
     MapRect row(int index) const {
@@ -329,8 +332,23 @@ SearchLayout search_layout(zCFont* font) {
     const auto field_height = (std::max)(24, font_height + 4);
     const auto button_width = (std::min)(port.width(), double(text_width(font, search_label) + 22));
     const MapRect button{port.right - button_width, 8, port.right, double(8 + field_height)};
-    const bool compact = port.height() < 60 + 2 * font_height + field_height + row_height;
-    const auto top = compact ? button.bottom + 2 : port.top + 6;
+    constexpr double filter_gap = 4;
+    const double non_hostile_width = text_width(font, npc_filter_labels[0]) + 31;
+    const double hostile_width = text_width(font, npc_filter_labels[1]) + 31;
+    const auto filters_width = non_hostile_width + filter_gap + hostile_width;
+    const bool filters_in_header = button.left - port.left >= filters_width + 108;
+    const double filter_right = filters_in_header ? button.left - 10 : port.right - 6;
+    const double filter_top = filters_in_header ? button.top : port.top + 6;
+    const double filter_left = (std::max)(port.left + 6, filter_right - filters_width);
+    const double second_filter = filter_right - (std::min)(hostile_width, (filter_right - filter_left) * 0.45);
+    const std::array filters{
+        MapRect{filter_left, filter_top, second_filter - filter_gap, filter_top + field_height},
+        MapRect{second_filter, filter_top, filter_right, filter_top + field_height},
+    };
+    const double title_right = (filters_in_header ? filter_left : button.left) - 8;
+    const auto panel_top = filters_in_header ? port.top + 6 : filters.back().bottom + 6;
+    const bool compact = port.bottom - panel_top < 60 + 2 * font_height + field_height + row_height;
+    const auto top = compact && filters_in_header ? button.bottom + 2 : panel_top;
     const int title_y = int(top) + (compact ? 3 : 8);
     const int field_y = title_y + font_height + (compact ? 3 : 8);
     const double right = port.right - 6, left = right - width;
@@ -339,7 +357,7 @@ SearchLayout search_layout(zCFont* font) {
     const int fixed_bottom = int(field.bottom) + results_gap + footer_gap + font_height + bottom_gap;
     const int rows = std::clamp(int((port.bottom - 6 - fixed_bottom) / row_height), 1, 8);
     const int footer_y = int(field.bottom) + results_gap + rows * row_height + footer_gap;
-    return {button, {left, top, right, double(fixed_bottom + rows * row_height)}, field,
+    return {button, {left, top, right, double(fixed_bottom + rows * row_height)}, field, filters, title_right,
         rows, row_height, title_y, footer_y, results_gap};
 }
 
@@ -374,6 +392,7 @@ void update_npc_search(bool roster_changed, int rows) {
         const auto query = minimap::npc_search_key({npc_search.text.data(), npc_search.length});
         if (!query.empty()) {
             for (const auto& npc : map_npcs()) {
+                if (!map_npc_category_visible(npc.hostile)) continue;
                 const auto match = npc.search_key.find(query);
                 if (match == std::string::npos || !camera.bounds.contains(npc.on_map())) continue;
                 const auto meters = std::hypot(npc.position.x - hero_position.x, npc.position.z - hero_position.z) / 100;
@@ -437,15 +456,21 @@ void read_pointer(int width, int height, const SearchLayout& search) {
     const bool right = GetAsyncKeyState(VK_RBUTTON) < 0;
     const auto wheel = std::exchange(wheel_steps, 0);
     const auto on_panel = [&](Point point) { return npc_search.open && search.panel.contains(point); };
+    const auto filter_at = [&](Point point) {
+        for (int i = 0; i < int(search.filters.size()); ++i)
+            if (search.filters[i].contains(point)) return i;
+        return -1;
+    };
+    const int filter = filter_at(cursor);
     if (wheel && on_panel(cursor)) {
         move_search_selection(-wheel, search.rows);
-    } else if (wheel && camera.viewport.contains(cursor)) {
+    } else if (wheel && filter < 0 && camera.viewport.contains(cursor)) {
         first_click.reset();
         camera.zoom_at(cursor, std::pow(wheel_zoom, wheel), camera.maximum_zoom(overview_level));
     }
     if (left && !left_down) {
         press_origin = cursor;
-        drag_from_map = camera.viewport.contains(cursor) && !on_panel(cursor);
+        drag_from_map = filter < 0 && camera.viewport.contains(cursor) && !on_panel(cursor);
         dragging = false;
     } else if (left && drag_from_map) {
         if (!dragging && std::hypot(cursor.x - press_origin.x, cursor.y - press_origin.y) >= 5) {
@@ -458,6 +483,11 @@ void read_pointer(int width, int height, const SearchLayout& search) {
     } else if (!left && left_down && !dragging) {
         if (search.button.contains(press_origin) && search.button.contains(cursor)) {
             toggle_npc_search();
+        } else if (filter >= 0 && filter == filter_at(press_origin)) {
+            const bool hostile = filter == 1;
+            set_map_npc_category_visible(hostile, !map_npc_category_visible(hostile));
+            npc_search.dirty = true;
+            first_click.reset();
         } else if (on_panel(press_origin) && on_panel(cursor)) {
             for (int i = 0; i < search.rows; ++i) {
                 if (search.row(i).contains(press_origin) && search.row(i).contains(cursor)) {
@@ -465,14 +495,14 @@ void read_pointer(int width, int height, const SearchLayout& search) {
                     break;
                 }
             }
-        } else if (drag_from_map && !on_panel(cursor) &&
+        } else if (drag_from_map && filter < 0 && !on_panel(cursor) &&
                 std::hypot(cursor.x - press_origin.x, cursor.y - press_origin.y) < 5) {
             click_map(cursor);
         } else {
             first_click.reset();
         }
     }
-    if (right && !right_down && !left && camera.viewport.contains(cursor) && !on_panel(cursor)) {
+    if (right && !right_down && !left && filter < 0 && camera.viewport.contains(cursor) && !on_panel(cursor)) {
         first_click.reset();
         if (destination || npc_destination) set_destination(std::nullopt);
     }
@@ -718,6 +748,20 @@ void draw_npc_search(zCFont* font, const SearchLayout& layout) {
     zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
     fill(button, npc_search.open || button.contains(cursor) ? search_highlight : shadow);
     fill({button.left, button.bottom - 1, button.right, button.bottom}, brass);
+    for (std::size_t i = 0; i < layout.filters.size(); ++i) {
+        const auto& rect = layout.filters[i];
+        fill(rect, rect.contains(cursor) ? search_highlight : shadow);
+        const double x = rect.left + 7, y = std::floor((rect.top + rect.bottom - 12) / 2);
+        fill({x, y, x + 12, y + 12}, brass);
+        fill({x + 1, y + 1, x + 11, y + 11}, ink);
+        if (map_npc_category_visible(i == 1)) {
+            const Point tip{x + 5, y + 8}, elbow{x + 5, y + 10};
+            draw_triangle({x + 2, y + 5}, tip, elbow, gold);
+            draw_triangle({x + 2, y + 5}, elbow, {x + 2, y + 7}, gold);
+            draw_triangle(tip, {x + 10, y + 2}, {x + 10, y + 4}, gold);
+            draw_triangle(tip, {x + 10, y + 4}, elbow, gold);
+        }
+    }
     if (npc_search.open) {
         fill(panel, shadow);
         fill({panel.left, panel.top, panel.right, panel.top + 1}, brass);
@@ -731,6 +775,10 @@ void draw_npc_search(zCFont* font, const SearchLayout& layout) {
 
     zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
     draw_text(font, int(button.left) + 11, text_y(button), search_label, gold, int(button.right));
+    for (std::size_t i = 0; i < layout.filters.size(); ++i) {
+        const auto& rect = layout.filters[i];
+        draw_text(font, int(rect.left) + 25, text_y(rect), npc_filter_labels[i], ivory, int(rect.right) - 4);
+    }
     if (!npc_search.open) return;
 
     const int left = int(panel.left) + 12, right = int(panel.right) - 12;
@@ -878,7 +926,7 @@ public:
         draw_route();
         if (show_npc_markers) {
             for (const auto& npc : map_npcs()) {
-                if (npc_destination && npc_destination->id == npc.id) continue;
+                if (!map_npc_category_visible(npc.hostile) || (npc_destination && npc_destination->id == npc.id)) continue;
                 const auto point = camera.project(npc.on_map());
                 if (port.contains(point)) draw_map_npc(renderer, *white, npc_marker, point, 5);
             }
@@ -906,7 +954,7 @@ public:
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
         auto* font = GetFont();
         const auto search = search_layout(font);
-        draw_text(font, int(port.left), 12, world_map_title.c_str(), gold, int(search.button.left) - 8);
+        draw_text(font, int(port.left), 12, world_map_title.c_str(), gold, int(search.title_right));
         char progress[96];
         std::snprintf(progress, sizeof(progress), "Preparing world map: %d%%  (first visit only)", bake_percent);
         char npc_status[180]{};
@@ -1233,7 +1281,7 @@ void clear_world_map_tiles() noexcept {
 }
 
 bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
-    const bool roster_changed = !ogame->IsOnPause() && refresh_map_npcs(world, *player);
+    bool roster_changed = !ogame->IsOnPause() && refresh_map_npcs(world, *player);
     if (roster_changed) update_npc_destination();
     const bool autorun = take_world_map_autorun_request() && !npc_search.open;
     const bool pressed = toggle_key && zinput && focused() && zinput->KeyPressed(toggle_key);
@@ -1263,6 +1311,10 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
         }
         if (!toggle || !can_open_map() || ogame->IsOnPause() || zrenderer->GetSurfaceLost()) return false;
         if (!prepare_world_map(world)) return false;
+        if (!roster_changed) {
+            roster_changed = refresh_map_npcs(world, *player, true);
+            if (roster_changed) update_npc_destination();
+        }
         pause_world_map_autorun();
         auto panel = std::make_unique<AtlasView>();
         parent = screen;

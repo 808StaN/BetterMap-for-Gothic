@@ -23,15 +23,17 @@ struct MapNpc {
     MapNpcId id;
     std::string name, search_key;
     minimap::Vec3 position, previous_position;
-    bool approximate;
+    bool approximate, hostile;
 
     minimap::Point on_map() const { return {position.x, -position.z}; }
     minimap::Vec3 marker_position(double fraction) const noexcept;
 };
 
-bool refresh_map_npcs(oCWorld& world, oCNpc& hero);
+bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force = false);
 void reset_map_npcs() noexcept;
 std::span<const MapNpc> map_npcs() noexcept;
+bool map_npc_category_visible(bool hostile) noexcept;
+void set_map_npc_category_visible(bool hostile, bool visible);
 double map_npc_marker_fraction() noexcept;
 const MapNpc* find_map_npc(MapNpcId id) noexcept;
 zCTexture* upload_map_npc_marker();

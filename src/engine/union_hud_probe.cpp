@@ -420,7 +420,7 @@ public:
             constexpr float radius = 4;
             const auto reach = (std::max)(0.0, edge - radius - 2) / pixels_per_unit;
             for (const auto& npc : map_npcs()) {
-                if (navigation.npc == npc.id ||
+                if (!map_npc_category_visible(npc.hostile) || navigation.npc == npc.id ||
                         (showing_floor && std::abs(npc.position.y - live_position.y) >= 210))
                     continue;
                 if (std::abs(npc.position.x - live_position.x) > reach + 160 ||
