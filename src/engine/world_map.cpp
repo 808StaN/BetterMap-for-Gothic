@@ -42,7 +42,7 @@ constexpr ULONGLONG detail_fade_ms = 200;
 constexpr double marker_size = 27.0;
 constexpr float npc_marker_radius = 10;
 constexpr ULONGLONG npc_hover_delay_ms = 180;
-constexpr int tooltip_padding = 8, tooltip_portrait_gap = 8;
+constexpr int tooltip_horizontal_padding = 16, tooltip_vertical_padding = 8, tooltip_portrait_gap = 8;
 constexpr Rgb ink{22, 24, 21}, shadow{40, 31, 23}, brass{168, 130, 77},
     gold{249, 203, 112}, ivory{255, 236, 194}, untinted{255, 255, 255};
 constexpr Rgb search_highlight{79, 58, 34};
@@ -804,9 +804,10 @@ void update_npc_hover(ULONGLONG now) {
 
 int npc_portrait_display_size(double width_ratio) {
     const auto& port = camera.viewport;
-    constexpr int min_portrait = 48, min_text = 90, inset = 2 * tooltip_padding + 2;
-    const double available_width = port.width() - inset - tooltip_portrait_gap - min_text;
-    const int size = int((std::min)({double(npc_portrait_size), port.height() - inset, available_width / width_ratio}));
+    constexpr int min_portrait = 48, min_text = 90;
+    const double available_width = port.width() - 2 * tooltip_horizontal_padding - 2 - tooltip_portrait_gap - min_text;
+    const double available_height = port.height() - 2 * tooltip_vertical_padding - 2;
+    const int size = int((std::min)({double(npc_portrait_size), available_height, available_width / width_ratio}));
     return size >= min_portrait ? size : 0;
 }
 
@@ -837,7 +838,7 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     const auto* npc = find_map_npc(*hovered_npc);
     if (!npc) return;
 
-    constexpr int pad = tooltip_padding, distance_gap = 3;
+    constexpr int distance_gap = 3;
     char details[32];
     std::snprintf(details, sizeof(details), "%.0f m", npc_distance(*npc));
     const auto portrait = map_npc_portrait_texture(npc->id);
@@ -845,8 +846,8 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     int portrait_size = portrait ? npc_portrait_display_size(width_ratio) : 0;
     const auto& port = camera.viewport;
     const int font_height = font->GetFontY();
-    const int available_width = int(port.width()) - 2 - 2 * pad;
-    const int available_height = int(port.height()) - 2 - 2 * pad;
+    const int available_width = int(port.width()) - 2 - 2 * tooltip_horizontal_padding;
+    const int available_height = int(port.height()) - 2 - 2 * tooltip_vertical_padding;
     const int distance_width = text_width(font, details);
     if (font_height <= 0 || available_width < distance_width || available_height < 2 * font_height + distance_gap) return;
 
@@ -872,9 +873,9 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     }
     int content_width = distance_width;
     for (const auto line : lines) content_width = (std::max)(content_width, text_width(font, line));
-    const int width = 2 * pad + portrait_width + (std::min)(content_width, text_limit);
+    const int width = 2 * tooltip_horizontal_padding + portrait_width + (std::min)(content_width, text_limit);
     const int text_height = (int(lines.size()) + 1) * font_height + distance_gap;
-    const int height = 2 * pad + (std::max)(text_height, portrait_size);
+    const int height = 2 * tooltip_vertical_padding + (std::max)(text_height, portrait_size);
     constexpr int cursor_gap = 15;
     const int left = std::clamp(int(cursor.x) + cursor_gap + width < port.right ?
         int(cursor.x) + cursor_gap : int(cursor.x) - cursor_gap - width, int(port.left) + 1, int(port.right) - width - 1);
@@ -886,11 +887,11 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     fill({card.left + 1, card.top + 1, card.right - 1, card.bottom - 1}, shadow);
     zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
     if (portrait_size) {
-        const double x = card.left + pad, y = std::floor(card.top + (height - portrait_size) / 2.0);
+        const double x = card.left + tooltip_horizontal_padding, y = std::floor(card.top + (height - portrait_size) / 2.0);
         const MapRect image{x, y, x + image_width, y + portrait_size};
         quad(portrait->texture, image, portrait->uv, untinted);
     }
-    const int x = left + pad + portrait_width, right = left + width - pad;
+    const int x = left + tooltip_horizontal_padding + portrait_width, right = left + width - tooltip_horizontal_padding;
     int y = top + (height - text_height) / 2;
     for (const auto line : lines) {
         draw_text(font, x, y, line, gold, right);
