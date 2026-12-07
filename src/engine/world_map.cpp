@@ -802,11 +802,11 @@ void update_npc_hover(ULONGLONG now) {
     }
 }
 
-int npc_portrait_display_size() {
+int npc_portrait_display_size(double width_ratio) {
     const auto& port = camera.viewport;
     constexpr int min_portrait = 48, min_text = 90, inset = 2 * tooltip_padding + 2;
-    const int size = (std::min)({npc_portrait_size, int(port.height()) - inset,
-        int(port.width()) - inset - tooltip_portrait_gap - min_text});
+    const double available_width = port.width() - inset - tooltip_portrait_gap - min_text;
+    const int size = int((std::min)({double(npc_portrait_size), port.height() - inset, available_width / width_ratio}));
     return size >= min_portrait ? size : 0;
 }
 
@@ -840,8 +840,9 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     constexpr int pad = tooltip_padding, distance_gap = 3;
     char details[32];
     std::snprintf(details, sizeof(details), "%.0f m", npc_distance(*npc));
-    auto* portrait = map_npc_portrait_texture(npc->id);
-    int portrait_size = portrait ? npc_portrait_display_size() : 0;
+    const auto portrait = map_npc_portrait_texture(npc->id);
+    const double width_ratio = portrait ? portrait->uv.width() : 0;
+    int portrait_size = portrait ? npc_portrait_display_size(width_ratio) : 0;
     const auto& port = camera.viewport;
     const int font_height = font->GetFontY();
     const int available_width = int(port.width()) - 2 - 2 * pad;
@@ -849,7 +850,8 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     const int distance_width = text_width(font, details);
     if (font_height <= 0 || available_width < distance_width || available_height < 2 * font_height + distance_gap) return;
 
-    int portrait_width = portrait_size ? portrait_size + tooltip_portrait_gap : 0;
+    const int image_width = (std::max)(1, int(std::lround(portrait_size * width_ratio)));
+    int portrait_width = portrait_size ? image_width + tooltip_portrait_gap : 0;
     int text_limit = available_width - portrait_width;
     auto lines = wrap_npc_name(*font, npc->name, text_limit);
     const auto max_name_lines = std::size_t((available_height - font_height - distance_gap) / font_height);
@@ -885,8 +887,8 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
     if (portrait_size) {
         const double x = card.left + pad, y = std::floor(card.top + (height - portrait_size) / 2.0);
-        const MapRect image{x, y, x + portrait_size, y + portrait_size};
-        quad(portrait, image, {0, 0, 1, 1}, untinted);
+        const MapRect image{x, y, x + image_width, y + portrait_size};
+        quad(portrait->texture, image, portrait->uv, untinted);
     }
     const int x = left + pad + portrait_width, right = left + width - pad;
     int y = top + (height - text_height) / 2;
@@ -1570,7 +1572,7 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     const auto now = GetTickCount64();
     update_npc_hover(now);
     prepare_map_npc_portrait(world, hovered_npc);
-    if (hovered_npc && now - npc_hover_since >= npc_hover_delay_ms && npc_portrait_display_size())
+    if (hovered_npc && now - npc_hover_since >= npc_hover_delay_ms)
         upload_map_npc_portrait(*hovered_npc);
     return true;
 }

@@ -28,7 +28,10 @@ constexpr int vertex_limit = 16000, face_limit = 20000;
 constexpr int render_side = 2 * npc_portrait_size;
 constexpr ULONGLONG portrait_interval = 85;
 constexpr std::size_t portrait_limit = 8192;
-using Pixels = std::vector<std::uint32_t>;
+struct Pixels {
+    std::vector<std::uint32_t> argb;
+    int first_column = npc_portrait_size, end_column{};
+};
 struct CreatureAppearance {
     int instance;
     std::uint64_t details;
@@ -338,14 +341,14 @@ struct Portrait {
         for (const auto& [points, color, texture] : faces)
             preview.add_surface(points[0], points[1], points[2], color, texture, texture && texture->has_transparency());
         if (!preview.coverage()) return {};
-        const auto pixels = preview.overlay_pixels();
-        Pixels argb(npc_portrait_size * npc_portrait_size);
+        const auto samples = preview.overlay_pixels();
+        Pixels pixels{std::vector<std::uint32_t>(npc_portrait_size * npc_portrait_size)};
         for (int y = 0; y < npc_portrait_size; ++y) {
             for (int x = 0; x < npc_portrait_size; ++x) {
                 unsigned hits{}, red{}, green{}, blue{};
                 for (int dy = 0; dy < 2; ++dy) {
                     for (int dx = 0; dx < 2; ++dx) {
-                        const auto& [color, alpha] = pixels[(2 * y + dy) * render_side + 2 * x + dx];
+                        const auto& [color, alpha] = samples[(2 * y + dy) * render_side + 2 * x + dx];
                         if (!alpha) continue;
                         ++hits;
                         red += color.r;
@@ -353,11 +356,14 @@ struct Portrait {
                         blue += color.b;
                     }
                 }
-                if (hits) argb[y * npc_portrait_size + x] = ((hits * 255 / 4) << 24) |
+                if (!hits) continue;
+                pixels.first_column = (std::min)(pixels.first_column, x);
+                pixels.end_column = (std::max)(pixels.end_column, x + 1);
+                pixels.argb[y * npc_portrait_size + x] = ((hits * 255 / 4) << 24) |
                     ((red / hits) << 16) | ((green / hits) << 8) | (blue / hits);
             }
         }
-        return argb;
+        return pixels;
     }
 };
 
@@ -463,7 +469,7 @@ Pixels render_portrait(oCNpc& npc, const char*& failure) {
         portrait.add_mesh(*skin, positions, nullptr, skin_texture_state(*model, *skin), scale);
     }
     auto pixels = portrait.rasterize();
-    if (pixels.empty()) failure = "no renderable portrait geometry";
+    if (pixels.argb.empty()) failure = "no renderable portrait geometry";
     return pixels;
 }
 
@@ -573,7 +579,7 @@ void prepare_map_npc_portrait(oCWorld& world, std::optional<MapNpcId> preferred)
             const char* failure = "model unavailable";
             auto pixels = render_portrait(*npc, failure);
             next_portrait = GetTickCount64() + portrait_interval;
-            if (pixels.empty()) {
+            if (pixels.argb.empty()) {
                 if (!model && unavailable_detached.size() < portrait_limit)
                     unavailable_detached.insert(portrait.appearance.exact);
                 log_portrait_status(id, *npc, failure);
@@ -592,8 +598,11 @@ void prepare_map_npc_portrait(oCWorld& world, std::optional<MapNpcId> preferred)
     }
 }
 
-zCTexture* map_npc_portrait_texture(MapNpcId id) noexcept {
-    return portrait_pixels(id) == uploaded_pixels ? uploaded_texture : nullptr;
+std::optional<NpcPortraitTexture> map_npc_portrait_texture(MapNpcId id) noexcept {
+    if (!uploaded_texture || !uploaded_pixels || portrait_pixels(id) != uploaded_pixels) return {};
+    constexpr double side = npc_portrait_size;
+    return NpcPortraitTexture{uploaded_texture, {uploaded_pixels->first_column / side, 0,
+        uploaded_pixels->end_column / side, 1}};
 }
 
 void upload_map_npc_portrait(MapNpcId id) {
@@ -602,7 +611,7 @@ void upload_map_npc_portrait(MapNpcId id) {
     if (!pixels || pixels == uploaded_pixels || now < next_upload || zrenderer->GetSurfaceLost()) return;
     // The uploader consumes the reusable texture if locking or uploading fails.
     auto* reusable = std::exchange(uploaded_texture, nullptr);
-    if (auto* texture = upload_world_map_argb(*pixels, npc_portrait_size, reusable)) {
+    if (auto* texture = upload_world_map_argb(pixels->argb, npc_portrait_size, reusable)) {
         uploaded_texture = texture;
         uploaded_pixels = pixels;
     } else {
