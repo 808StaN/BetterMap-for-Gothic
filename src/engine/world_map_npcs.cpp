@@ -4,6 +4,7 @@
 #include "core/log.hpp"
 #include "engine/world_map.hpp"
 #include "engine/world_map_npcs.hpp"
+#include "engine/world_map_portrait.hpp"
 #include "map/npc_navigation.hpp"
 
 #include <algorithm>
@@ -212,6 +213,7 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force) {
         auto key = minimap::npc_search_key(text);
         if (key.empty()) continue;
         const MapNpcId id{reinterpret_cast<std::uintptr_t>(npc), npc->GetInstance()};
+        observe_map_npc_portrait(*npc, id);
         const auto* prior = home ? find_map_npc(id) : nullptr;
         const auto previous = prior && !prior->approximate ? prior->position : *position;
         next.push_back({id, text, std::move(key), *position, previous, !home,

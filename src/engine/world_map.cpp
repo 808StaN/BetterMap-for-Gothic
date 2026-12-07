@@ -112,11 +112,6 @@ struct NpcSearch {
 } npc_search;
 std::optional<MapNpcId> hovered_npc;
 ULONGLONG npc_hover_since{};
-struct NpcPortrait {
-    zCTexture* texture;
-    std::uint64_t last_seen;
-};
-std::map<MapNpcId, NpcPortrait> npc_portraits;
 WorldMapRoute route;
 std::vector<Point> route_line;
 std::vector<std::size_t> route_waypoint_samples;
@@ -814,13 +809,10 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     const auto* npc = find_map_npc(*hovered_npc);
     if (!npc) return;
 
-    constexpr std::array attitudes{"Friendly", "Neutral", "Angry", "Hostile"};
     constexpr int pad = 8, gap = 6;
-    char details[64];
-    std::snprintf(details, sizeof(details), "%.0f m  |  %s", npc_distance(*npc),
-        attitudes[static_cast<std::size_t>(npc->attitude)]);
-    const auto entry = npc_portraits.find(npc->id);
-    auto* portrait = entry != npc_portraits.end() && npc_portrait_fits() ? entry->second.texture : nullptr;
+    char details[32];
+    std::snprintf(details, sizeof(details), "%.0f m", npc_distance(*npc));
+    auto* portrait = npc_portrait_fits() ? map_npc_portrait_texture(npc->id) : nullptr;
     const auto& port = camera.viewport;
     const int font_height = font->GetFontY();
     const int text_height = 2 * font_height + 3;
@@ -1138,30 +1130,6 @@ void release_texture(zCTexture*& texture) {
     if (auto* old = std::exchange(texture, nullptr)) old->Release();
 }
 
-void release_npc_portraits() noexcept {
-    for (auto& [id, portrait] : npc_portraits) release_texture(portrait.texture);
-    npc_portraits.clear();
-}
-
-void prepare_npc_portrait(oCWorld& world, ULONGLONG now) {
-    if (!hovered_npc || now - npc_hover_since < npc_hover_delay_ms ||
-            zrenderer->GetSurfaceLost() || !npc_portrait_fits()) return;
-    if (const auto found = npc_portraits.find(*hovered_npc); found != npc_portraits.end()) {
-        found->second.last_seen = frame;
-        return;
-    }
-    if (npc_portraits.size() >= 32) {
-        const auto oldest = std::ranges::min_element(npc_portraits, {}, [](const auto& entry) {
-            return entry.second.last_seen;
-        });
-        release_texture(oldest->second.texture);
-        npc_portraits.erase(oldest);
-    }
-    // Keep the cache local to this pause so a change of armor appears on reopening.
-    auto& portrait = npc_portraits[*hovered_npc];
-    portrait = {upload_map_npc_portrait(world, *hovered_npc), frame};
-}
-
 void release_route_textures() {
     route_projection.reset();
     for (auto& [key, texture] : route_textures) release_texture(texture);
@@ -1212,7 +1180,7 @@ void prepare_route_textures(ULONGLONG now) {
 }
 
 void release_textures() {
-    release_npc_portraits();
+    release_map_npc_portrait_texture();
     release_texture(white);
     release_texture(npc_marker);
     release_texture(search_icon);
@@ -1416,7 +1384,6 @@ void close_world_map() noexcept {
     first_click.reset();
     npc_search = {};
     hovered_npc.reset();
-    release_npc_portraits();
     release_route_textures();
 }
 
@@ -1432,6 +1399,7 @@ void reset_world_map() noexcept {
     destination.reset();
     npc_destination.reset();
     reset_map_npcs();
+    reset_map_npc_portraits();
     set_world_map_autorun_input_enabled(false);
     route = {};
     route_line.clear();
@@ -1482,7 +1450,10 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
         } else if (!toggle && !ogame->IsOnPause()) {
             update_navigation(world, *player, position);
         }
-        if (!toggle || !can_open_map() || ogame->IsOnPause() || zrenderer->GetSurfaceLost()) return false;
+        if (!toggle || !can_open_map() || ogame->IsOnPause() || zrenderer->GetSurfaceLost()) {
+            if (toggle_key && can_open_map() && !ogame->IsOnPause()) prepare_map_npc_portrait(world, {});
+            return false;
+        }
         if (!prepare_world_map(world)) return false;
         if (!roster_changed) {
             roster_changed = refresh_map_npcs(world, *player, true);
@@ -1546,7 +1517,9 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     }
     const auto now = GetTickCount64();
     update_npc_hover(now);
-    prepare_npc_portrait(world, now);
+    prepare_map_npc_portrait(world, hovered_npc);
+    if (hovered_npc && now - npc_hover_since >= npc_hover_delay_ms && npc_portrait_fits())
+        upload_map_npc_portrait(*hovered_npc);
     return true;
 }
 

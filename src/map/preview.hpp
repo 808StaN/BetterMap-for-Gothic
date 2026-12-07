@@ -29,6 +29,7 @@ public:
     static constexpr int size = 256;
     static constexpr int detail_size = 512;
     explicit Preview(Region region, const InteriorPlan* interior = nullptr, bool detailed = false);
+    Preview(Region region, int side);
     static constexpr float interior_below_floor = 95;
     static constexpr float interior_above_floor = 53;
     static constexpr float prop_floor_tolerance = 45;
@@ -47,6 +48,7 @@ public:
     std::vector<Texel> overlay_pixels() const;
 
 private:
+    Preview(Region region, const InteriorPlan* interior, int side);
     void rasterize(MapVertex a, MapVertex b, MapVertex c, Rgb color,
         const Texture* texture, bool cutout, double shade, bool occlude = false, std::optional<float> prop_base = {});
     Region region_;
