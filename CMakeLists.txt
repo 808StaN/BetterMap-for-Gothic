@@ -37,7 +37,8 @@ string(SUBSTRING "${gothic_binding}" 0 ${rtti_offset} gothic_binding)
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gothic_binding.cpp" CONTENT "${gothic_binding}" @ONLY)
 set_property(TARGET gothic_api PROPERTY INTERFACE_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/gothic_binding.cpp")
 
-add_library(map_preview STATIC src/map/preview.cpp src/map/hud_layout.cpp src/map/texture.cpp src/map/interior_plan.cpp)
+add_library(map_preview STATIC src/map/preview.cpp src/map/hud_layout.cpp src/map/texture.cpp
+    src/map/interior_plan.cpp src/map/world_map_interior.cpp)
 target_include_directories(map_preview PUBLIC src)
 target_compile_features(map_preview PUBLIC cxx_std_20)
 target_compile_options(map_preview PRIVATE /W4)

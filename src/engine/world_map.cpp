@@ -2,6 +2,7 @@
 #include <ZenGin/zGothicAPI.h>
 
 #include "core/log.hpp"
+#include "engine/interior_map.hpp"
 #include "engine/world_map.hpp"
 #include "engine/world_map_autorun.hpp"
 #include "engine/world_map_npcs.hpp"
@@ -10,6 +11,7 @@
 #include "map/hud_layout.hpp"
 #include "map/npc_navigation.hpp"
 #include "map/route_stroke.hpp"
+#include "map/world_map_interior.hpp"
 #include "map/world_map_walk.hpp"
 
 #include <array>
@@ -37,6 +39,7 @@ using minimap::WorldMapCamera;
 constexpr int legacy_pin_limit = 64;
 constexpr int atlas_tile_pixels = minimap::Preview::detail_size;
 constexpr std::size_t tile_limit = 128; // At 512px, RGB pixels plus GPU surfaces are up to 224 MiB.
+constexpr std::size_t interior_tile_limit = 96;
 constexpr double wheel_zoom = 1.25;
 constexpr ULONGLONG detail_fade_ms = 200;
 constexpr double marker_size = 27.0;
@@ -78,6 +81,12 @@ std::map<TileKey, zCTexture*> route_textures;
 std::optional<std::array<double, 7>> route_projection;
 ULONGLONG route_retry_upload{};
 std::map<AtlasKey, AtlasTile> tiles;
+using InteriorTileKey = std::tuple<std::size_t, std::size_t, TileKey>;
+struct InteriorTile {
+    AtlasTile image;
+    std::size_t revision;
+};
+std::map<InteriorTileKey, InteriorTile> interior_tiles;
 std::set<AtlasKey> unavailable_detail;
 std::uint64_t frame{};
 std::uint64_t world_identity{};
@@ -91,7 +100,17 @@ std::optional<minimap::WorldMapPyramid> pyramid;
 int overview_level{}, bake_percent{-1};
 std::string world_map_title;
 WorldMapCamera camera;
+WorldMapCamera surface_camera;
+MapRect world_bounds{};
+bool enclosed_world{}, interior_view{};
+std::size_t interior_area{}, interior_level{};
+std::optional<std::size_t> last_interior_area;
+std::vector<std::pair<Point, Point>> interior_route_segments;
+std::optional<std::pair<Point, bool>> interior_route_transition;
+std::optional<std::pair<std::uint64_t, std::size_t>> interior_route_revision;
+ULONGLONG interior_route_refresh{};
 std::optional<Point> destination;
+std::optional<float> destination_floor;
 struct NpcDestination {
     MapNpcId id;
     std::string name;
@@ -129,6 +148,64 @@ struct DestinationClick { Point pixel; ULONGLONG tick; };
 std::optional<DestinationClick> first_click;
 float world_top{}, world_bottom{};
 
+const minimap::WorldMapInterior* shown_interior() {
+    const auto areas = world_map_interiors();
+    return interior_view && interior_area < areas.size() ? &areas[interior_area] : nullptr;
+}
+
+const minimap::WorldMapInterior::Layer* shown_interior_layer() {
+    const auto* area = shown_interior();
+    return area && interior_level < area->layers().size() ? &area->layers()[interior_level] : nullptr;
+}
+
+std::optional<std::size_t> interior_level_at(Vec3 position, float tolerance = 105) {
+    const auto* area = shown_interior();
+    // Vob positions and Waynet heights may sit above the walking surface.
+    return area ? area->layer_at(position, tolerance) : std::nullopt;
+}
+
+void update_interior_bounds(bool reset) {
+    const auto* layer = shown_interior_layer();
+    const auto origin = world_map_interior_feet().value_or(hero_position);
+    const auto lo = layer ? layer->mins : origin, hi = layer ? layer->maxs : origin;
+    constexpr double padding = 250, minimum_half_span = 1600;
+    const double x = (lo.x + hi.x) * 0.5, z = (lo.z + hi.z) * 0.5;
+    const double half_width = (std::max)(minimum_half_span, (hi.x - lo.x) * 0.5 + padding);
+    const double half_height = (std::max)(minimum_half_span, (hi.z - lo.z) * 0.5 + padding);
+    const MapRect bounds{x - half_width, -z - half_height, x + half_width, -z + half_height};
+    if (!reset && bounds.left == camera.bounds.left && bounds.right == camera.bounds.right &&
+            bounds.top == camera.bounds.top && bounds.bottom == camera.bounds.bottom) return;
+    const double old_scale = camera.scale();
+    camera.bounds = bounds;
+    if (reset) {
+        camera.zoom = 1;
+        camera.center = layer && interior_level_at(origin) != interior_level ? Point{x, -z} : Point{origin.x, -origin.z};
+    } else {
+        camera.zoom = 1;
+        if (old_scale > 0 && camera.scale() > 0)
+            camera.zoom = std::clamp(old_scale / camera.scale(), 1.0, camera.maximum_zoom(overview_level));
+    }
+    camera.constrain();
+}
+
+void show_interior(bool enabled, std::size_t area = 0, std::size_t level = 0) {
+    if (enabled && !interior_view) surface_camera = camera;
+    if (!enabled && interior_view) camera = surface_camera;
+    interior_view = enabled;
+    interior_area = area;
+    interior_level = level;
+    if (enabled) {
+        if (shown_interior()) last_interior_area = area;
+        update_interior_bounds(true);
+    }
+    first_click.reset();
+    hovered_npc.reset();
+    route_projection.reset();
+    interior_route_revision.reset();
+    interior_route_segments.clear();
+    interior_route_transition.reset();
+}
+
 double npc_distance(const MapNpc& npc) {
     return std::hypot(npc.position.x - hero_position.x, npc.position.z - hero_position.z) / 100;
 }
@@ -142,19 +219,26 @@ bool pin_path(wchar_t* path, unsigned capacity, bool staging = false) {
 
 void load_destination() {
     destination.reset();
+    destination_floor.reset();
     wchar_t path[32768];
     if (!pin_path(path, ARRAYSIZE(path))) return;
     std::ifstream input{std::filesystem::path(path)};
     input.imbue(std::locale::classic());
     int version{}, selection{}, count{};
-    if (!(input >> version >> selection >> count) || version != 1 || count < 0 || count > legacy_pin_limit) return;
+    if (!(input >> version >> selection >> count) || (version != 1 && version != 2) ||
+            count < 0 || count > legacy_pin_limit || (version == 2 && count != 1)) return;
     std::optional<Point> selected;
     for (int i = 0; i < count; ++i) {
         Point pin{};
         if (!(input >> pin.x >> pin.y) || !std::isfinite(pin.x) || !std::isfinite(pin.y) ||
             std::abs(pin.x) > 1e8 || std::abs(pin.y) > 1e8) return;
         // Old saves can contain incidental markers left by previous routes.
-        if (i == selection && camera.bounds.contains(pin)) selected = pin;
+        if (i == selection && world_bounds.contains(pin)) selected = pin;
+    }
+    if (version == 2) {
+        float height{};
+        if (!(input >> height) || !std::isfinite(height) || std::abs(height) >= 1e8) return;
+        if (selected) destination_floor = height;
     }
     destination = selected;
 }
@@ -165,7 +249,9 @@ bool write_destination() {
     std::ostringstream data;
     data.imbue(std::locale::classic());
     data.precision(std::numeric_limits<double>::max_digits10);
-    if (destination) data << "1 0 1\n" << destination->x << ' ' << destination->y << '\n';
+    if (destination_floor && destination)
+        data << "2 0 1\n" << destination->x << ' ' << destination->y << '\n' << *destination_floor << '\n';
+    else if (destination) data << "1 0 1\n" << destination->x << ' ' << destination->y << '\n';
     else data << "1 -1 0\n";
     const auto bytes = data.str();
     const auto output = CreateFileW(temporary, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
@@ -200,11 +286,12 @@ void save_destination() {
     if (pin_save_failed) log_line("world-map: could not save destination");
 }
 
-void set_destination(std::optional<Point> point) {
+void set_destination(std::optional<Point> point, std::optional<float> floor = {}) {
     const bool save = !npc_destination || point.has_value() || pin_save_failed;
     reset_world_map_autorun();
     npc_destination.reset();
     destination = point;
+    destination_floor = floor;
     set_world_map_autorun_input_enabled(destination.has_value());
     route_dirty = true;
     autorun_start_failed = false;
@@ -213,6 +300,17 @@ void set_destination(std::optional<Point> point) {
 
 void select_npc(const MapNpc& npc) {
     const auto point = npc.on_map();
+    if (interior_view) {
+        const auto areas = world_map_interiors();
+        bool found = false;
+        for (std::size_t area = 0; area < areas.size() && !found; ++area) {
+            if (const auto level = areas[area].layer_at(npc.position, 105)) {
+                if (area != interior_area || *level != interior_level) show_interior(true, area, *level);
+                found = true;
+            }
+        }
+        if (!found && !enclosed_world) show_interior(false);
+    }
     camera.zoom = (std::max)(camera.zoom, std::sqrt(camera.maximum_zoom(overview_level)));
     camera.center = point;
     camera.constrain();
@@ -223,6 +321,7 @@ void select_npc(const MapNpc& npc) {
     reset_world_map_autorun();
     if (!npc_destination && (destination || pin_save_failed)) {
         destination.reset();
+        destination_floor.reset();
         save_destination();
     }
     npc_destination = std::move(selected);
@@ -239,7 +338,7 @@ const MapNpc* selected_npc() {
 void update_npc_destination() {
     if (!npc_destination) return;
     const auto* npc = selected_npc();
-    const bool available = npc && camera.bounds.contains(npc->on_map());
+    const bool available = npc && world_bounds.contains(npc->on_map());
     if (available != destination.has_value()) {
         route_dirty = true;
         if (!available) pause_world_map_autorun();
@@ -254,6 +353,18 @@ WorldMapRoute route_to_destination(oCWorld& world, oCNpc& hero, Vec3 position, b
     if (npc_destination) {
         const auto* npc = selected_npc();
         return npc ? find_world_map_npc_route(world, hero, position, npc->position, resume_walking) : WorldMapRoute{};
+    }
+    if (destination_floor)
+        return find_world_map_floor_route(world, hero, position,
+            {float(destination->x), *destination_floor, float(-destination->y)}, resume_walking);
+    if (enclosed_world) {
+        const auto areas = world_map_interiors();
+        const auto feet = world_map_interior_feet();
+        if (areas.empty() || !feet) return {};
+        const auto level = areas.front().layer_at(*feet, 105);
+        const auto x = float(destination->x), z = float(-destination->y);
+        const auto floor = level ? areas.front().floor_at(*level, x, z) : std::nullopt;
+        return floor ? find_world_map_floor_route(world, hero, position, {x, *floor, z}, resume_walking) : WorldMapRoute{};
     }
     return find_world_map_route(world, hero, position, *destination, world_top, world_bottom, resume_walking);
 }
@@ -379,6 +490,61 @@ SearchLayout search_layout(zCFont* font) {
         rows, row_height, title_y, footer_y, results_gap};
 }
 
+struct InteriorControls {
+    std::array<MapRect, 3> buttons{};
+    std::array<std::string, 3> labels{};
+
+    int at(Point point) const {
+        for (int i = 0; i < int(buttons.size()); ++i)
+            if (buttons[i].contains(point)) return i;
+        return -1;
+    }
+};
+
+InteriorControls interior_controls(zCFont* font, const SearchLayout& search) {
+    InteriorControls controls;
+    const auto areas = world_map_interiors();
+    const auto* area = shown_interior();
+    if (!enclosed_world && !areas.empty()) controls.labels[0] = interior_view ? "Surface" : "Interior";
+    if (area && areas.size() > 1)
+        controls.labels[1] = "Interior " + std::to_string(interior_area + 1) + "/" + std::to_string(areas.size());
+    if (area && area->layers().size() > 1)
+        controls.labels[2] = "Level " + std::to_string(interior_level + 1) + "/" + std::to_string(area->layers().size());
+
+    const auto& port = camera.viewport;
+    double x = port.left + 6, y = port.top + 6;
+    const double height = (std::max)(24, (font ? font->GetFontY() : 16) + 4);
+    for (std::size_t i = 0; i < controls.labels.size(); ++i) {
+        if (controls.labels[i].empty()) continue;
+        const double width = (std::min)(double(text_width(font, controls.labels[i]) + 22), port.width() - 12);
+        const bool overlap_filters = search.filters.front().top == y && x + width > search.filters.front().left - 4;
+        if (overlap_filters || x + width > port.right - 6) {
+            x = port.left + 6;
+            y += height + 4;
+        }
+        controls.buttons[i] = {x, y, x + width, y + height};
+        x += width + 4;
+    }
+    return controls;
+}
+
+void activate_interior_control(int index) {
+    const auto areas = world_map_interiors();
+    if (index == 0) {
+        const auto area = current_world_map_interior().value_or(last_interior_area.value_or(0));
+        const auto feet = world_map_interior_feet();
+        const auto level = feet && area < areas.size() ? areas[area].layer_at(*feet, 105) : std::nullopt;
+        show_interior(!interior_view, area, level.value_or(0));
+    } else if (index == 1) {
+        show_interior(true, (interior_area + 1) % areas.size());
+    } else if (index == 2) {
+        if (const auto* area = shown_interior()) {
+            const auto level = (interior_level + 1) % area->layers().size();
+            show_interior(true, interior_area, level);
+        }
+    }
+}
+
 void toggle_npc_search() {
     npc_search.open = !npc_search.open;
     npc_search.dirty = true;
@@ -462,13 +628,21 @@ void click_map(Point pixel) {
             std::abs(pixel.y - first_click->pixel.y) <= (std::max)(5, GetSystemMetrics(SM_CYDOUBLECLK))) {
         first_click.reset();
         const auto point = camera.unproject(pixel);
-        if (camera.bounds.contains(point)) set_destination(point);
+        if (!world_bounds.contains(point)) return;
+        if (interior_view) {
+            const auto* area = shown_interior();
+            if (!area) return;
+            const auto floor = area->floor_at(interior_level, float(point.x), float(-point.y));
+            if (floor) set_destination(point, floor);
+        } else {
+            set_destination(point);
+        }
     } else {
         first_click = DestinationClick{pixel, now};
     }
 }
 
-void read_pointer(int width, int height, const SearchLayout& search) {
+void read_pointer(int width, int height, const SearchLayout& search, const InteriorControls& controls) {
     const Point previous = std::exchange(cursor, cursor_position(width, height));
     const bool left = GetAsyncKeyState(VK_LBUTTON) < 0;
     const bool right = GetAsyncKeyState(VK_RBUTTON) < 0;
@@ -480,15 +654,16 @@ void read_pointer(int width, int height, const SearchLayout& search) {
         return -1;
     };
     const int filter = filter_at(cursor);
+    const int interior_button = controls.at(cursor);
     if (wheel && on_panel(cursor)) {
         move_search_selection(-wheel, search.rows);
-    } else if (wheel && filter < 0 && camera.viewport.contains(cursor)) {
+    } else if (wheel && filter < 0 && interior_button < 0 && camera.viewport.contains(cursor)) {
         first_click.reset();
         camera.zoom_at(cursor, std::pow(wheel_zoom, wheel), camera.maximum_zoom(overview_level));
     }
     if (left && !left_down) {
         press_origin = cursor;
-        drag_from_map = filter < 0 && camera.viewport.contains(cursor) && !on_panel(cursor);
+        drag_from_map = filter < 0 && interior_button < 0 && camera.viewport.contains(cursor) && !on_panel(cursor);
         dragging = false;
     } else if (left && drag_from_map) {
         if (!dragging && std::hypot(cursor.x - press_origin.x, cursor.y - press_origin.y) >= 5) {
@@ -513,14 +688,17 @@ void read_pointer(int width, int height, const SearchLayout& search) {
                     break;
                 }
             }
-        } else if (drag_from_map && filter < 0 && !on_panel(cursor) &&
+        } else if (!on_panel(cursor) && interior_button >= 0 && interior_button == controls.at(press_origin)) {
+            activate_interior_control(interior_button);
+        } else if (drag_from_map && filter < 0 && interior_button < 0 && !on_panel(cursor) &&
                 std::hypot(cursor.x - press_origin.x, cursor.y - press_origin.y) < 5) {
             click_map(cursor);
         } else {
             first_click.reset();
         }
     }
-    if (right && !right_down && !left && filter < 0 && camera.viewport.contains(cursor) && !on_panel(cursor)) {
+    if (right && !right_down && !left && filter < 0 && interior_button < 0 &&
+            camera.viewport.contains(cursor) && !on_panel(cursor)) {
         first_click.reset();
         if (destination || npc_destination) set_destination(std::nullopt);
     }
@@ -679,6 +857,51 @@ std::array<double, 7> route_projection_key() {
     return {camera.center.x, camera.center.y, camera.scale(), port.left, port.top, port.right, port.bottom};
 }
 
+void refresh_interior_route(ULONGLONG now) {
+    const auto* area = shown_interior();
+    if (!area) return;
+    const auto revision = std::pair{route_revision, area->sample_count()};
+    if (interior_route_revision && (interior_route_revision == revision ||
+            (interior_route_revision->first == route_revision && now < interior_route_refresh))) return;
+    interior_route_revision = revision;
+    interior_route_refresh = now + 250;
+    interior_route_segments.clear();
+    interior_route_transition.reset();
+    route_projection.reset();
+    for (std::size_t i = 1; i < route.points.size(); ++i) {
+        const auto from = route.points[i - 1], to = route.points[i];
+        const float span = (std::max)(std::hypot(to.x - from.x, to.z - from.z), std::abs(to.y - from.y));
+        const int steps = int(std::clamp(std::ceil(double(span) / 45), 1.0, 2048.0));
+        auto previous = from;
+        auto previous_level = area->layer_at(previous, 105);
+        for (int step = 1; step <= steps; ++step) {
+            const float t = float(step) / steps;
+            const Vec3 point{std::lerp(from.x, to.x, t), std::lerp(from.y, to.y, t), std::lerp(from.z, to.z, t)};
+            const auto level_at_point = area->layer_at(point, 105);
+            if (previous_level == interior_level && level_at_point == interior_level) {
+                interior_route_segments.push_back({{previous.x, -previous.z}, {point.x, -point.z}});
+            } else if (previous_level == interior_level && level_at_point && !interior_route_transition) {
+                const auto floor_here = area->floor_at(interior_level, point.x, point.z);
+                const auto floor_next = area->floor_at(*level_at_point, point.x, point.z);
+                const float rise = floor_here && floor_next ? *floor_next - *floor_here : point.y - previous.y;
+                if (std::abs(rise) > 5)
+                    interior_route_transition = std::pair{Point{previous.x, -previous.z}, rise > 0};
+            }
+            previous = point;
+            previous_level = level_at_point;
+        }
+    }
+}
+
+template<class Visit>
+void for_display_route_segment(Visit visit) {
+    if (interior_view) {
+        for (const auto& [from, to] : interior_route_segments) visit(from, to);
+    } else {
+        for (std::size_t i = 1; i < route_line.size(); ++i) visit(route_line[i - 1], route_line[i]);
+    }
+}
+
 void draw_route() {
     if (route_line.size() < 2) return;
     if (route_projection == route_projection_key()) {
@@ -697,10 +920,10 @@ void draw_route() {
     const MapRect clip{port.left - radius, port.top - radius, port.right + radius, port.bottom + radius};
     for (const auto& [width, color] : {std::pair{2 * radius, minimap::route_shadow},
             std::pair{2 * minimap::route_core_radius, minimap::route_gold}}) {
-        for (std::size_t i = 1; i < route_line.size(); ++i) {
-            auto from = camera.project(route_line[i - 1]), to = camera.project(route_line[i]);
+        for_display_route_segment([&](Point a, Point b) {
+            auto from = camera.project(a), to = camera.project(b);
             if (minimap::clip_map_segment(clip, from, to)) stroke(from, to, width, color);
-        }
+        });
     }
 }
 
@@ -770,14 +993,33 @@ void draw_text(zCFont* font, int x, int y, std::string_view text, Rgb color, int
 bool visible_npc_marker(const MapNpc& npc, Point& point) {
     if (!show_npc_markers || !map_npc_category_visible(npc.hostile()) ||
             (npc_destination && npc_destination->id == npc.id)) return false;
+    if (interior_view && interior_level_at(npc.position) != interior_level) return false;
     point = camera.project(npc.on_map());
     return camera.viewport.contains(point);
 }
 
-void update_npc_hover(ULONGLONG now) {
+std::optional<Vec3> destination_position_in_interior() {
+    if (!destination) return {};
+    if (npc_destination) {
+        if (const auto* npc = selected_npc()) return npc->position;
+        return {};
+    }
+    if (!destination_floor) return {};
+    return Vec3{float(destination->x), *destination_floor, float(-destination->y)};
+}
+
+bool show_destination_pin() {
+    if (!destination) return false;
+    if (!interior_view) return true;
+    const auto target = destination_position_in_interior();
+    return target && interior_level_at(*target) == interior_level;
+}
+
+void update_npc_hover(ULONGLONG now, const InteriorControls& controls) {
     std::optional<MapNpcId> hit;
     const auto& port = camera.viewport;
-    if (!npc_search.open && !left_down && !right_down && port.contains(cursor)) {
+    if (!npc_search.open && !left_down && !right_down && port.contains(cursor) &&
+            controls.at(cursor) < 0) {
         double nearest = std::numeric_limits<double>::infinity();
         for (const auto& npc : map_npcs()) {
             Point point;
@@ -789,7 +1031,7 @@ void update_npc_hover(ULONGLONG now) {
                 hit = npc.id;
             }
         }
-        if (destination && npc_destination) {
+        if (npc_destination && show_destination_pin()) {
             const auto* npc = selected_npc();
             const auto tip = camera.project(*destination);
             if (npc && map_npc_category_visible(npc->hostile()) && port.contains(tip) && destination_pin_contains(tip, cursor))
@@ -998,6 +1240,66 @@ void draw_npc_search(zCFont* font, const SearchLayout& layout) {
     }
 }
 
+void draw_interior_controls(zCFont* font, const InteriorControls& controls) {
+    for (std::size_t i = 0; i < controls.buttons.size(); ++i) {
+        if (controls.labels[i].empty()) continue;
+        const auto& rect = controls.buttons[i];
+        fill(rect, brass);
+        fill({rect.left + 1, rect.top + 1, rect.right - 1, rect.bottom - 1},
+            rect.contains(cursor) ? search_highlight : ink);
+        const auto x = int(rect.left + 11);
+        const auto y = int(rect.top + (rect.height() - (font ? font->GetFontY() : 0)) * 0.5);
+        draw_text(font, x, y, controls.labels[i], i == 2 ? gold : ivory, int(rect.right - 6));
+    }
+}
+
+bool draw_terrain_tile(zCTexture* texture, minimap::Region region) {
+    const auto top_left = camera.project({region.x - region.radius, -region.z - region.radius});
+    const auto bottom_right = camera.project({region.x + region.radius, -region.z + region.radius});
+    const auto& viewport = camera.viewport;
+    const MapRect clipped{(std::max)(top_left.x, viewport.left), (std::max)(top_left.y, viewport.top),
+        (std::min)(bottom_right.x, viewport.right), (std::min)(bottom_right.y, viewport.bottom)};
+    if (clipped.width() <= 0 || clipped.height() <= 0) return false;
+    const auto side = bottom_right.x - top_left.x;
+    const MapRect uv{(clipped.left - top_left.x) / side, (clipped.top - top_left.y) / side,
+        (clipped.right - top_left.x) / side, (clipped.bottom - top_left.y) / side};
+    quad(texture, clipped, uv, untinted);
+    return true;
+}
+
+bool draw_surface_atlas(zCRenderer& renderer, ULONGLONG now) {
+    bool have_terrain = false;
+    const auto visible = camera.visible_world();
+    // Draw resident tiles from coarsest to sharpest. Zoom controls what to
+    // fetch, but never hides the detail we already have.
+    for (auto it = tiles.rbegin(); it != tiles.rend(); ++it) {
+        const auto& [id, tile] = *it;
+        if (!tile.texture || !minimap::world_map_tile_overlaps(id, visible)) continue;
+        const bool blend = fading(tile, now);
+        if (blend) {
+            renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_CONSTANT);
+            renderer.SetAlphaBlendFactor(float(now - tile.fade_start) / detail_fade_ms);
+            renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
+        }
+        have_terrain |= draw_terrain_tile(tile.texture, minimap::world_map_tile_region(id.key, id.level));
+        if (blend) {
+            renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
+            renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
+        }
+    }
+    return have_terrain;
+}
+
+bool draw_interior_atlas() {
+    bool have_terrain = false;
+    for (const auto& [id, tile] : interior_tiles) {
+        const auto& [area, level, key] = id;
+        if (area == interior_area && level == interior_level && tile.image.texture)
+            have_terrain |= draw_terrain_tile(tile.image.texture, minimap::hud_tile_region(key));
+    }
+    return have_terrain;
+}
+
 class AtlasView final : public zCView {
 public:
     AtlasView() : zCView(0, 0, 8192, 8192) {}
@@ -1057,54 +1359,32 @@ public:
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
 
         fill({0, 0, double(psizex), double(psizey)}, ink);
-        bool have_terrain = false;
         const auto now = GetTickCount64();
         const auto factor = renderer.GetAlphaBlendFactor();
-        // Draw resident tiles from coarsest to sharpest. Zoom controls what to
-        // fetch, but never hides the detail we already have.
-        for (auto it = tiles.rbegin(); it != tiles.rend(); ++it) {
-            const auto& [id, tile] = *it;
-            if (!tile.texture) continue;
-            const auto region = minimap::world_map_tile_region(id.key, id.level);
-            const auto top_left = camera.project({region.x - region.radius, -region.z - region.radius});
-            const auto bottom_right = camera.project({region.x + region.radius, -region.z + region.radius});
-            const auto& viewport = camera.viewport;
-            const MapRect clipped{(std::max)(top_left.x, viewport.left), (std::max)(top_left.y, viewport.top),
-                (std::min)(bottom_right.x, viewport.right), (std::min)(bottom_right.y, viewport.bottom)};
-            if (clipped.width() <= 0 || clipped.height() <= 0) continue;
-            const auto side = bottom_right.x - top_left.x;
-            const MapRect uv{(clipped.left - top_left.x) / side, (clipped.top - top_left.y) / side,
-                (clipped.right - top_left.x) / side, (clipped.bottom - top_left.y) / side};
-            const bool blend = fading(tile, now);
-            if (blend) {
-                renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_CONSTANT);
-                renderer.SetAlphaBlendFactor(float(now - tile.fade_start) / detail_fade_ms);
-                renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
-            }
-            quad(tile.texture, clipped, uv, untinted);
-            if (blend) {
-                renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
-                renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
-            }
-            have_terrain = true;
-        }
+        const bool have_terrain = interior_view ? draw_interior_atlas() : draw_surface_atlas(renderer, now);
         renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
         renderer.SetAlphaBlendFactor(1.0f);
 
         const auto& port = camera.viewport;
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
         draw_route();
+        if (interior_view && interior_route_transition) {
+            const auto [point, upwards] = *interior_route_transition;
+            const auto pixel = camera.project(point);
+            if (port.contains(pixel)) draw_arrow(nullptr, pixel, {0, upwards ? -1.0 : 1.0}, gold);
+        }
         for (const auto& npc : map_npcs()) {
             Point point;
             if (visible_npc_marker(npc, point))
                 draw_map_npc(renderer, *white, npc_marker, point, npc_marker_radius, npc.attitude);
         }
-        if (destination) {
+        if (show_destination_pin()) {
             const auto point = camera.project(*destination);
             if (port.contains(point)) draw_destination_pin(point);
         }
         const auto hero = camera.project({hero_position.x, -hero_position.z});
-        if (camera.viewport.contains(hero)) {
+        const auto feet = world_map_interior_feet().value_or(hero_position);
+        if (camera.viewport.contains(hero) && (!interior_view || interior_level_at(feet) == interior_level)) {
             const auto heading = hero_heading.x || hero_heading.y ? hero_heading : minimap::hud_north;
             draw_arrow(hero_arrow, hero, heading, gold);
         }
@@ -1139,10 +1419,26 @@ public:
                 std::snprintf(distance, sizeof(distance), "%.0f m %s", units / 100, measure);
             }
         }
+        const auto* area = shown_interior();
+        const auto target = interior_view ? destination_position_in_interior() : std::nullopt;
+        const auto target_level = target ? interior_level_at(*target) : std::nullopt;
+        const char* other_level_status = nullptr;
+        if (target_level && *target_level != interior_level) {
+            const auto here = area->floor_at(interior_level, target->x, target->z);
+            if (here) other_level_status = target->y > *here ? "Destination is one or more levels up." :
+                "Destination is one or more levels down.";
+            else other_level_status = "Destination is on another level.";
+        }
         const char* status = autorun_start_failed ? "Autorun cannot start from here." :
-            bake_percent == world_map_cache_failed ? "Could not read or write the world map cache." :
-            bake_percent == world_map_generation_failed ? "Could not generate the world map." :
-            bake_percent == -1 ? "Checking world map cache..." : bake_percent < 100 ? progress :
+            interior_view && !area ? "Looking for walkable floor..." :
+            area && world_map_interior_scanning(interior_area) ? "Surveying interior..." :
+            interior_view && !have_terrain ? "No surveyed floor in view." :
+            area && !destination && world_map_interior_limited(interior_area) ? "Showing surveyed part of this interior." :
+            !interior_view && bake_percent == world_map_cache_failed ? "Could not read or write the world map cache." :
+            !interior_view && bake_percent == world_map_generation_failed ? "Could not generate the world map." :
+            !interior_view && bake_percent == -1 ? "Checking world map cache..." :
+            !interior_view && bake_percent < 100 ? progress :
+            other_level_status ? other_level_status :
             npc_destination ? npc_status :
             !have_terrain ? "Loading world map..." : pin_save_failed ? "Destination could not be saved." :
             !destination ? "Double-click the map to set a destination." : route.points.empty() ? "No route to this pin." :
@@ -1162,6 +1458,7 @@ public:
         const int hint_right = help_left + text_width(font, search_hint);
         draw_text(font, help_left, help_y, search_hint, ivory, help_right);
         draw_text(font, hint_right + 20, help_y, controls, ivory, help_right);
+        draw_interior_controls(font, interior_controls(font, search));
         draw_npc_search(font, search);
         draw_npc_tooltip(font, now);
         if (MapRect{0, 0, double(psizex - 1), double(psizey - 1)}.contains(cursor)) {
@@ -1204,12 +1501,9 @@ void prepare_route_textures(ULONGLONG now) {
         pixel.outline |= sample.outline;
         pixel.core |= sample.core;
     };
-    auto from = camera.project(route_line.front());
-    for (std::size_t i = 1; i < route_line.size(); ++i) {
-        const auto to = camera.project(route_line[i]);
-        minimap::rasterize_route_segment(from, to, camera.viewport, add);
-        from = to;
-    }
+    for_display_route_segment([&](Point from, Point to) {
+        minimap::rasterize_route_segment(camera.project(from), camera.project(to), camera.viewport, add);
+    });
 
     for (auto it = route_textures.begin(); it != route_textures.end();) {
         if (coverage.contains(it->first)) {
@@ -1248,6 +1542,10 @@ void release_textures() {
         release_texture(tile.texture);
         tile.retry_upload = 0;
         tile.fade_start = 0;
+    }
+    for (auto& [key, entry] : interior_tiles) {
+        release_texture(entry.image.texture);
+        entry.image.retry_upload = 0;
     }
     texture_renderer = nullptr;
 }
@@ -1296,6 +1594,25 @@ void upload_map_art() {
     destination_pin = upload_world_map_argb(pin, pin_side);
 }
 
+bool interior_tile_visible(const InteriorTileKey& id, MapRect visible) {
+    const auto& [area, level, key] = id;
+    return area == interior_area && level == interior_level &&
+        minimap::world_map_tile_overlaps({0, key}, visible);
+}
+
+void prepare_interior_textures(ULONGLONG now, MapRect visible) {
+    AtlasTile* next = nullptr;
+    for (auto& [id, entry] : interior_tiles) {
+        if (!interior_tile_visible(id, visible)) continue;
+        auto& tile = entry.image;
+        tile.last_seen = frame;
+        if (tile.pixels && !tile.texture && now >= tile.retry_upload && !next) next = &tile;
+    }
+    if (!next) return;
+    next->texture = upload_world_map_rgb(next->pixels->data(), atlas_tile_pixels, white);
+    if (!next->texture) next->retry_upload = now + 1000;
+}
+
 bool prepare_textures() {
     if (texture_renderer != zrenderer || zrenderer->GetSurfaceLost()) release_textures();
     if (zrenderer->GetSurfaceLost()) return true;
@@ -1309,8 +1626,13 @@ bool prepare_textures() {
     }
     ++frame;
     const auto now = GetTickCount64();
+    if (interior_view) refresh_interior_route(now);
     prepare_route_textures(now);
     const auto visible = camera.visible_world();
+    if (interior_view) {
+        prepare_interior_textures(now, visible);
+        return true;
+    }
     const int baseline = baseline_level(camera);
     auto next = tiles.end();
     const auto upload_priority = [&](AtlasKey id) {
@@ -1380,6 +1702,8 @@ bool init_world(oCWorld& world) {
     const double padding = span * 0.018;
     camera = {};
     camera.bounds = {extents.left - padding, extents.top - padding, extents.right + padding, extents.bottom + padding};
+    world_bounds = camera.bounds;
+    enclosed_world = world.bspTree.bspTreeMode == zBSP_MODE_INDOOR;
     overview_level = (std::max)(0, int(std::ceil(std::log2(span / minimap::hud_tile_side))));
     pyramid.emplace(camera.bounds, overview_level);
     world_top = box.maxs[1] + 150;
@@ -1404,6 +1728,7 @@ void set_world_map_key(int key) noexcept { toggle_key = key; }
 void set_world_map_animations(bool enabled) noexcept { animations_enabled = enabled; }
 
 bool world_map_is_open() noexcept { return view != nullptr; }
+bool world_map_shows_interior() noexcept { return interior_view; }
 
 WorldMapNavigation world_map_navigation() noexcept {
     WorldMapNavigation navigation{destination, {}, {}, route_revision,
@@ -1439,6 +1764,7 @@ void close_world_map() noexcept {
     first_click.reset();
     npc_search = {};
     hovered_npc.reset();
+    if (interior_view) show_interior(false);
     release_route_textures();
 }
 
@@ -1447,11 +1773,14 @@ void reset_world_map() noexcept {
     close_world_map();
     release_textures();
     tiles.clear();
+    interior_tiles.clear();
     unavailable_detail.clear();
     pyramid.reset();
     bake_percent = -1;
     world_map_title.clear();
     destination.reset();
+    destination_floor.reset();
+    last_interior_area.reset();
     npc_destination.reset();
     reset_map_npcs();
     reset_map_npc_portraits();
@@ -1462,7 +1791,7 @@ void reset_world_map() noexcept {
     ++route_revision;
     route_progress = {};
     next_route_search = 0;
-    world_ready = camera_started = destination_loaded = pin_save_failed = false;
+    world_ready = camera_started = destination_loaded = pin_save_failed = enclosed_world = false;
     show_npc_markers = false;
 }
 
@@ -1488,7 +1817,8 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
         close_world_map();
         return false;
     }
-    if (!view) {
+    const bool opening = !view;
+    if (opening) {
         if (!destination_loaded && !ogame->IsOnPause() && (world_ready || init_world(world))) {
             load_destination();
             destination_loaded = true;
@@ -1548,9 +1878,19 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
         camera.start_at({position.x, -position.z}, overview_level);
         camera_started = true;
     }
-    const auto search = search_layout(view->GetFont());
+    if (opening && (enclosed_world || current_world_map_interior())) {
+        const auto area = current_world_map_interior().value_or(0);
+        const auto areas = world_map_interiors();
+        const auto feet = world_map_interior_feet();
+        const auto level = feet && area < areas.size() ? areas[area].layer_at(*feet, 105) : std::nullopt;
+        show_interior(true, area, level.value_or(0));
+    }
+    if (interior_view) update_interior_bounds(false);
+    auto* font = view->GetFont();
+    const auto search = search_layout(font);
+    const auto controls = interior_controls(font, search);
     update_npc_search(roster_changed, search.rows);
-    read_pointer(width, height, search);
+    read_pointer(width, height, search, controls);
     if (npc_search.dirty) update_npc_search(false, search.rows);
     // Keep markers stable around the visibility threshold when zoom or screen size changes slightly.
     show_npc_markers = camera.scale() >= (show_npc_markers ? 0.040 : 0.045);
@@ -1571,11 +1911,62 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
         return false;
     }
     const auto now = GetTickCount64();
-    update_npc_hover(now);
+    update_npc_hover(now, controls);
     prepare_map_npc_portrait(world, hovered_npc);
     if (hovered_npc && now - npc_hover_since >= npc_hover_delay_ms)
         upload_map_npc_portrait(*hovered_npc);
     return true;
+}
+
+std::optional<WorldMapInteriorTileRequest> world_map_interior_tile_request() {
+    const auto* layer = shown_interior_layer();
+    if (!layer) return {};
+    const auto visible = camera.visible_world();
+    const bool has_space = interior_tiles.size() < interior_tile_limit ||
+        std::ranges::any_of(interior_tiles, [&](const auto& entry) {
+            return !interior_tile_visible(entry.first, visible);
+        });
+    std::optional<WorldMapInteriorTileRequest> best;
+    double best_distance = std::numeric_limits<double>::infinity();
+    bool best_missing = false;
+    const Vec3 center{float(camera.center.x), 0, float(-camera.center.y)};
+    for (const auto& [key, revision] : layer->tiles) {
+        const InteriorTileKey id{interior_area, interior_level, key};
+        if (!interior_tile_visible(id, visible)) continue;
+        const auto found = interior_tiles.find(id);
+        const bool missing = found == interior_tiles.end();
+        if (missing ? !has_space : found->second.revision == revision) continue;
+        const auto distance = minimap::hud_distance_to_tile(center, key);
+        if (!best || (missing && !best_missing) || (missing == best_missing && distance < best_distance)) {
+            best = WorldMapInteriorTileRequest{interior_area, interior_level, key, revision};
+            best_distance = distance;
+            best_missing = missing;
+        }
+    }
+    return best;
+}
+
+void set_world_map_interior_tile(WorldMapInteriorTileRequest request, HudTilePixels pixels) {
+    const InteriorTileKey id{request.area, request.layer, request.key};
+    auto found = interior_tiles.find(id);
+    if (found != interior_tiles.end()) {
+        release_texture(found->second.image.texture);
+        found->second = {{std::move(pixels), nullptr, frame}, request.revision};
+        return;
+    }
+    if (interior_tiles.size() >= interior_tile_limit) {
+        const auto visible = camera.visible_world();
+        auto oldest = interior_tiles.end();
+        for (auto entry = interior_tiles.begin(); entry != interior_tiles.end(); ++entry) {
+            if (interior_tile_visible(entry->first, visible)) continue;
+            if (oldest == interior_tiles.end() || entry->second.image.last_seen < oldest->second.image.last_seen)
+                oldest = entry;
+        }
+        if (oldest == interior_tiles.end()) return;
+        release_texture(oldest->second.image.texture);
+        interior_tiles.erase(oldest);
+    }
+    interior_tiles.emplace(id, InteriorTile{{std::move(pixels), nullptr, frame}, request.revision});
 }
 
 std::optional<WorldMapTileRequest> world_map_tile_request(Vec3 hero) {

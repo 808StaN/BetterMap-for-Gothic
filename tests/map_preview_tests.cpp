@@ -5,6 +5,7 @@
 #include "map/npc_navigation.hpp"
 #include "map/route_stroke.hpp"
 #include "map/world_map.hpp"
+#include "map/world_map_interior.hpp"
 #include "map/world_map_walk.hpp"
 
 #include <array>
@@ -92,6 +93,39 @@ int main() {
     detailed_map.add({-8, 10, 8}, {8, 10, 8}, {-8, 10, -8}, red);
     check(detailed_map.pixel(300, 100) == red && detailed_map.pixel(405, 405) != red &&
         detailed_map.overlay_pixels().size() == 512 * 512, "detailed tiles rasterize on a 512-pixel grid over the same region");
+
+    WorldMapInterior mine;
+    mine.seed({0, 0, 0});
+    const auto mine_floor = [](Vec3 from, Vec3 to) -> std::optional<float> {
+        if (to.x < 0 || to.x > 6600 || to.z < 0 || to.z > 360) return {};
+        if (to.x == 6600) return to.z;
+        if (to.z != 0 && to.x != 6540) return {};
+        if (to.z == 0 && from.y < 180) return 0.f;
+        return 360.f;
+    };
+    for (int edges = 0; edges < 2000 && !mine.complete(); ++edges) mine.advance(mine_floor);
+    check(mine.complete() && mine.layers().size() == 2, "overlapping mine passages get two separate layers");
+    check(mine.floor_at(0, 6600, 180) == 180 && mine.floor_at(0, 6300, 0) == 0 &&
+            mine.floor_at(1, 6300, 0) == 360 && !mine.floor_at(0, 6300, 60),
+        "interior flood follows a ramp beyond minimap range without filling solid rock or hiding either passage");
+    check(mine.render_floor_at(1, 6540, 60) == 360 && mine.layer_at({6540, 360, 60}, 40) == 0 &&
+            mine.layer_at({6300, 355, 0}, 80) == 1,
+        "sheets share the visible transition without changing floor identity for pins and markers");
+    const auto mine_tile = InteriorPlan::sample_region(hud_tile_region(hud_tile_at(6300, 0)),
+        [&](float x, float z) { return mine.render_floor_at(1, x, z); });
+    Preview mine_slice({6300, 0, 27}, &mine_tile);
+    const auto add_mine_face = [&](float y, Rgb color) {
+        mine_slice.add({6273, y, 27}, {6327, y, 27}, {6327, y, -27}, color);
+        mine_slice.add({6273, y, 27}, {6327, y, -27}, {6273, y, -27}, color);
+    };
+    add_mine_face(0, blue);
+    add_mine_face(360, red);
+    add_mine_face(580, blue);
+    check(mine_slice.pixel(128, 128) == red && mine_slice.coverage() > 0,
+        "interior tile draws the chosen floor and cuts away both the ceiling and the overlapping floor");
+    mine.seed({6900, 0, 0});
+    check(mine.layers().size() == 2 && mine.floor_at(0, 6900, 0) == 0,
+        "a waypoint beyond a closed passage can reveal a detached room on the existing storey");
 
     const auto stacked_corridors = [](Vec3 from, Vec3 to) -> std::optional<float> {
         if (to.x < -60 || to.x > 240 || to.z < -60 || to.z > 60) return {};

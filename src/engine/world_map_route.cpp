@@ -179,4 +179,13 @@ WorldMapRoute find_world_map_npc_route(oCWorld& world, oCNpc& hero, Vec3 positio
     route.npc_target = true;
     return route;
 }
+
+WorldMapRoute find_world_map_floor_route(oCWorld& world, oCNpc& hero, Vec3 position, Vec3 target,
+        bool resume_walking) {
+    // The survey stores an approximate floor height at the center of the grid
+    // cell. Confirm the click against this floor without tracing from the sky.
+    constexpr float tolerance = 55;
+    const auto floor = ground_at(world, target.x, target.z, target.y + tolerance, target.y - tolerance);
+    return find_route(world, hero, position, target, floor, true, resume_walking);
+}
 }

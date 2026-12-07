@@ -17,6 +17,12 @@ struct WorldMapTileRequest {
     minimap::TileKey nearest;
 };
 
+struct WorldMapInteriorTileRequest {
+    std::size_t area, layer;
+    minimap::TileKey key;
+    std::size_t revision;
+};
+
 struct WorldMapNavigation {
     std::optional<minimap::Point> destination;
     minimap::Point route_head{};
@@ -35,6 +41,9 @@ void clear_world_map_tiles() noexcept;
 bool update_world_map(oCWorld& world, minimap::Vec3 position, minimap::Vec3 heading);
 bool prepare_world_map(oCWorld& world);
 bool world_map_is_open() noexcept;
+bool world_map_shows_interior() noexcept;
+std::optional<WorldMapInteriorTileRequest> world_map_interior_tile_request();
+void set_world_map_interior_tile(WorldMapInteriorTileRequest request, HudTilePixels pixels);
 void set_world_map_key(int key) noexcept;
 void set_world_map_animations(bool enabled) noexcept;
 void close_world_map() noexcept;

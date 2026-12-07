@@ -3,6 +3,7 @@
 #include "map/preview.hpp"
 
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <vector>
 
@@ -16,6 +17,27 @@ public:
     static constexpr int default_reach = 56 * spacing;
 
     explicit InteriorPlan(Vec3 seed, int reach = default_reach);
+    template<class Floor>
+    static InteriorPlan sample_region(Region region, Floor&& floor) {
+        InteriorPlan plan({float(region.x), 0, float(region.z)}, int(std::ceil(region.radius)) + spacing);
+        plan.floors_[plan.center_] = -std::numeric_limits<float>::infinity();
+        bool first = true;
+        constexpr float cell_half = spacing * 0.5f;
+        for (int z = 0; z < plan.side_; ++z) {
+            for (int x = 0; x < plan.side_; ++x) {
+                auto point = plan.position(x, z, 0);
+                if (!region.overlaps(point.x - cell_half, point.z - cell_half,
+                        point.x + cell_half, point.z + cell_half)) continue;
+                if (const auto y = floor(point.x, point.z)) {
+                    point.y = *y;
+                    if (first) plan.mins_ = plan.maxs_ = point;
+                    first = false;
+                    plan.set_floor(x, z, *y);
+                }
+            }
+        }
+        return plan;
+    }
     Vec3 seed() const noexcept { return seed_; }
     int reach() const noexcept { return half_ * spacing; }
     std::optional<float> floor_at(float x, float z) const noexcept;

@@ -20,6 +20,7 @@
 #include "engine/world_map_disk.hpp"
 #include "map/hud_layout.hpp"
 #include "map/interior_plan.hpp"
+#include "map/world_map_interior.hpp"
 #endif
 
 #include <algorithm>
@@ -825,6 +826,57 @@ std::optional<InteriorTileCapture> interior_job;
 InteriorTileCache interior_cache;
 unsigned shown_interior_layer{};
 
+struct WorldInteriorCapture {
+    WorldMapInteriorTileRequest request;
+    Capture capture;
+    TileModels models;
+    bool bsp_done{};
+
+    explicit WorldInteriorCapture(WorldMapInteriorTileRequest tile)
+        : request(tile), capture(make_capture(tile)) {}
+
+    static Capture make_capture(WorldMapInteriorTileRequest tile) {
+        const auto region = minimap::hud_tile_region(tile.key);
+        const auto& area = world_map_interiors()[tile.area];
+        const auto floor = minimap::InteriorPlan::sample_region(region,
+            [&](float x, float z) { return area.render_floor_at(tile.layer, x, z); });
+        return Capture(region, floor, true);
+    }
+
+    bool step(const zCBspTree& tree, Clock::time_point deadline) {
+        if (!bsp_done) {
+            bsp_done = capture.step_tile(tree, deadline) != nullptr;
+            if (!bsp_done) return false;
+        }
+        if (!models.step(capture, tree, deadline)) return false;
+
+        HudTilePixels pixels;
+        if (capture.preview.coverage()) {
+            constexpr Rgb background{22, 24, 21};
+            const auto image = capture.preview.overlay_pixels();
+            auto rgb = std::make_shared<std::vector<Rgb>>(image.size());
+            std::ranges::transform(image, rgb->begin(),
+                [](const minimap::Texel& texel) { return texel.alpha ? texel.color : background; });
+            pixels = std::move(rgb);
+        }
+        set_world_map_interior_tile(request, std::move(pixels));
+        return true;
+    }
+};
+
+std::optional<WorldInteriorCapture> world_interior_job;
+
+void prepare_world_interior(const zCBspTree& tree, Clock::time_point deadline) {
+    if (world_interior_job) {
+        // Finish a snapshot even when the survey adds more floor to this
+        // tile; the next request will carry the newer revision.
+        if (!world_interior_job->step(tree, deadline)) return;
+        world_interior_job.reset();
+    } else if (const auto request = world_map_interior_tile_request()) {
+        world_interior_job.emplace(*request);
+    }
+}
+
 void update_interior_tiles(const InteriorMapSnapshot& snapshot, const zCBspTree& tree,
         Vec3 origin, double reach, Clock::time_point deadline) {
     if (!snapshot.plan) {
@@ -1281,6 +1333,8 @@ void update_detail_tiles(const zCBspTree& tree, Vec3 origin, double reach, Clock
 
 void reset_tile_capture() noexcept {
     reset_world_map();
+    world_interior_job.reset();
+    reset_world_map_interiors();
     atlas_bake.reset();
     atlas_start_failed = false;
     discard_atlas_disk_work();
@@ -1402,9 +1456,19 @@ void update_union_hud_probe() noexcept {
     }
 
     try {
+        const auto survey_budget = world_map_is_open() ? std::chrono::microseconds(1900) : std::chrono::microseconds(350);
+        try {
+            update_world_map_interiors(*world, *player, origin, Clock::now() + survey_budget);
+        } catch (...) {
+            reset_tile_capture();
+            log_line("world-map: C++ error while surveying interior");
+            return;
+        }
         if (update_world_map(*world, origin, heading)) {
             update_union_hud_zoom_input(false);
-            prepare_atlas(*world, origin, Clock::now() + std::chrono::milliseconds(4));
+            const auto deadline = Clock::now() + std::chrono::milliseconds(4);
+            if (world_map_shows_interior()) prepare_world_interior(tree, deadline);
+            else prepare_atlas(*world, origin, deadline);
             return;
         }
     } catch (...) {
@@ -1526,7 +1590,7 @@ void update_union_hud_probe() noexcept {
     }
     const double capture_ms = std::chrono::duration<double, std::milli>(Clock::now() - capture_start).count();
     redraw_union_hud(origin, heading, capture_ms);
-    if (union_hud_surface_ready() && has_union_hud_tile(center)) {
+    if (tree.bspTreeMode != zBSP_MODE_INDOOR && union_hud_surface_ready() && has_union_hud_tile(center)) {
         // The small map gets its normal budget first. Disk work may still be
         // queued when there's no frame time left for engine geometry.
         const auto background_deadline = (std::min)(deadline, Clock::now() + std::chrono::microseconds(650));
