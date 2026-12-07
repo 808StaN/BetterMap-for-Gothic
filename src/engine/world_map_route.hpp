@@ -1,6 +1,7 @@
 #pragma once
 
 #include "map/preview.hpp"
+#include "map/world_map_walk.hpp"
 
 namespace Gothic_II_Addon {
 class oCWorld;
@@ -10,6 +11,11 @@ struct WorldMapRoute {
     std::vector<minimap::Vec3> points;
     bool reaches_pin{};
     std::optional<std::size_t> first_nonwalking_point;
+    bool npc_target{};
+
+    float arrival_radius() const noexcept {
+        return npc_target && reaches_pin && !first_nonwalking_point ? 120.f : minimap::world_map_pin_arrival_radius;
+    }
 };
 
 WorldMapRoute find_world_map_route(oCWorld& world, oCNpc& hero,

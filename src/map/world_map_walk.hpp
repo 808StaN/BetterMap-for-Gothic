@@ -8,14 +8,18 @@
 
 namespace minimap {
 
-inline bool world_map_walk_arrived(Vec3 position, Vec3 point, bool last) noexcept {
-    const float radius = last ? 40.f : 55.f;
+inline constexpr float world_map_pin_arrival_radius = 40.f;
+
+inline bool world_map_walk_arrived(Vec3 position, Vec3 point, bool last,
+        float final_radius = world_map_pin_arrival_radius) noexcept {
+    const float radius = last ? final_radius : 55.f;
     return std::abs(position.y - point.y) <= 90.f &&
         std::hypot(position.x - point.x, position.z - point.z) <= radius;
 }
 
-inline std::size_t world_map_walk_next(std::span<const Vec3> points, std::size_t next, Vec3 position) noexcept {
-    while (next < points.size() && world_map_walk_arrived(position, points[next], next + 1 == points.size()))
+inline std::size_t world_map_walk_next(std::span<const Vec3> points, std::size_t next, Vec3 position,
+        float final_radius = world_map_pin_arrival_radius) noexcept {
+    while (next < points.size() && world_map_walk_arrived(position, points[next], next + 1 == points.size(), final_radius))
         ++next;
     return next;
 }
@@ -54,9 +58,17 @@ inline Vec3 world_map_route_head(std::span<const Vec3> points, WorldMapRouteProg
     return world_map_segment_point(points[progress.next - 1], points[progress.next], progress.fraction);
 }
 
+inline double world_map_remaining_distance(std::span<const Vec3> points, WorldMapRouteProgress progress) noexcept {
+    if (progress.next >= points.size()) return 0;
+    double distance = world_map_route_distance(world_map_route_head(points, progress), points[progress.next]);
+    for (auto i = progress.next + 1; i < points.size(); ++i)
+        distance += world_map_route_distance(points[i - 1], points[i]);
+    return distance;
+}
+
 inline WorldMapRouteProgress advance_world_map_route(std::span<const Vec3> points,
-        WorldMapRouteProgress progress, Vec3 position) noexcept {
-    const auto next = world_map_walk_next(points, progress.next, position);
+        WorldMapRouteProgress progress, Vec3 position, float final_radius = world_map_pin_arrival_radius) noexcept {
+    const auto next = world_map_walk_next(points, progress.next, position, final_radius);
     if (next != progress.next) progress = {next, 0};
     if (progress.next >= points.size()) return progress;
 

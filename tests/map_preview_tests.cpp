@@ -52,14 +52,21 @@ int main() {
             npc_search_key("\xAF\xD3\xA3\xC6 \xA5\xCA\xD1\x8F") == "zolc aenz" &&
             npc_search_key(" \t ").empty(),
         "NPC search folds Polish Windows-1250 names, ignores case and collapses whitespace");
-    check(npc_routine_active(22 * 60, 6 * 60, 0) &&
-            !npc_routine_active(22 * 60, 6 * 60, 6 * 60) &&
-            npc_routine_active(8 * 60, 8 * 60, 18 * 60),
-        "overnight NPC routines wrap at midnight, and equal endpoints cover the day");
     check(!npc_route_target_moved({0, 0, 0}, {125, 10, 125}) &&
             npc_route_target_moved({0, 0, 0}, {150, 0, 150}) &&
             npc_route_target_moved({0, 0, 0}, {0, 180, 0}),
         "NPC rerouting ignores small movement and detects a change of floor at the same map point");
+    check(npc_marker_position({10, 0, 0}, {90, 0, 80}, 0.5).x == 50 &&
+            npc_marker_position({10, 0, 0}, {300, 0, 0}, 0).x == 300 &&
+            npc_marker_position({10, 0, 0}, {10, 200, 0}, 0).y == 200,
+        "NPC marker interpolates walking but snaps on teleports and floor changes");
+    check(world_map_walk_next(walk, 3, {100, 0, 100}, 120) == walk.size() &&
+            world_map_walk_next(walk, 3, {100, 200, 100}, 120) == 3 &&
+            world_map_walk_next(walk, 3, {100, 0, 100}) == 3,
+        "NPC autorun stops at conversation distance on the same floor; pin tolerance is unchanged");
+    check(std::abs(world_map_remaining_distance(walk, {2, 0.5f}) - 150) < 0.001 &&
+            world_map_remaining_distance(walk, {walk.size(), 0}) == 0,
+        "distance on the route counts only the remaining segments, including the unfinished segment");
 
     Preview map({0, 0, 10});
     const Rgb red{240, 2, 20}, blue{10, 4, 240};

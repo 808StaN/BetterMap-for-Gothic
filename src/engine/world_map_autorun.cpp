@@ -24,6 +24,8 @@ struct Run {
     std::vector<Vec3> points;
     std::size_t next{1}; // Point zero is the hero's position when the route was found.
     bool reaches_pin{}, ends_before_obstacle{};
+    bool npc_target{};
+    float arrival_radius{};
     int health{};
     float best_distance = std::numeric_limits<float>::infinity();
     ULONGLONG last_walk{}, last_progress{};
@@ -92,13 +94,13 @@ bool steer(oCAIHuman& controller) {
     const auto feet = feet_position(hero, controller);
     const auto now = GetTickCount64();
     const auto elapsed = now - std::exchange(run.last_walk, now);
-    const auto next = minimap::world_map_walk_next(run.points, run.next, feet);
+    const auto next = minimap::world_map_walk_next(run.points, run.next, feet, run.arrival_radius);
     if (next == run.points.size()) {
         if (run.ends_before_obstacle)
             stop_run("world-map: autorun stopped at a non-walking segment");
         else
-            stop_run(run.reaches_pin ? "world-map: autorun reached the pin" :
-                "world-map: autorun reached the end of the partial route");
+            stop_run(!run.reaches_pin ? "world-map: autorun reached the end of the partial route" :
+                run.npc_target ? "world-map: autorun reached the NPC destination" : "world-map: autorun reached the pin");
         return false;
     }
 
@@ -181,6 +183,22 @@ public:
 };
 
 std::optional<AutorunInput> input_callback;
+
+bool set_running_route(WorldMapRoute route, Vec3 feet) noexcept {
+    const auto arrival_radius = route.arrival_radius();
+    if (route.first_nonwalking_point) route.points.resize(*route.first_nonwalking_point);
+    const auto next = minimap::world_map_walk_next(route.points, 1, feet, arrival_radius);
+    if (next >= route.points.size()) return false;
+
+    run.next = next;
+    run.best_distance = std::hypot(route.points[next].x - feet.x, route.points[next].z - feet.z);
+    run.points = std::move(route.points);
+    run.reaches_pin = route.reaches_pin;
+    run.ends_before_obstacle = route.first_nonwalking_point.has_value();
+    run.npc_target = route.npc_target;
+    run.arrival_radius = arrival_radius;
+    return true;
+}
 }
 
 void install_world_map_autorun() noexcept {
@@ -201,19 +219,23 @@ void remove_world_map_autorun() noexcept {
 bool world_map_autorun_available() noexcept { return input_callback.has_value(); }
 
 void set_world_map_autorun_input_enabled(bool enabled) noexcept {
-    // The engine only dispatches input to registered callbacks. A pin is
-    // enough to register for Enter, even before the first run has started.
+    // Register for Enter as soon as a destination is available.
     if (!input_callback) return;
     if (enabled) input_callback->SetHandleEventTop();
     else input_callback->SetEnableHandleEvent(0);
 }
 
-bool queue_world_map_autorun(int key) noexcept {
-    if (!world_map_autorun_available() || !zinput || (key != KEY_RETURN && key != KEY_NUMPADENTER)) return false;
+bool hold_world_map_enter(int key) noexcept {
+    if (!zinput || (key != KEY_RETURN && key != KEY_NUMPADENTER)) return false;
     if (held_enter && zinput->KeyPressed(held_enter)) return false;
     held_enter = key;
-    requested = true;
     zinput->ResetRepeatKey(1);
+    return true;
+}
+
+bool queue_world_map_autorun(int key) noexcept {
+    if (!world_map_autorun_available() || !hold_world_map_enter(key)) return false;
+    requested = true;
     return true;
 }
 
@@ -226,20 +248,36 @@ bool start_world_map_autorun(WorldMapRoute route, oCNpc& hero) noexcept {
     auto* controller = hero.GetAnictrl();
     if (!input_callback || route.points.size() < 2 || !controller || !controller->model || controller->vob != &hero ||
             !can_run(hero)) return false;
-    if (route.first_nonwalking_point) route.points.resize(*route.first_nonwalking_point);
-
     const auto feet = feet_position(hero, *controller);
-    const auto next = minimap::world_map_walk_next(route.points, 1, feet);
-    if (next == route.points.size() || (route.reaches_pin && !route.first_nonwalking_point &&
-            minimap::world_map_walk_arrived(feet, route.points.back(), true))) return false;
+    if (!route.npc_target && route.reaches_pin && !route.first_nonwalking_point &&
+            minimap::world_map_walk_arrived(feet, route.points.back(), true, route.arrival_radius())) return false;
+    if (!set_running_route(std::move(route), feet)) return false;
 
     const auto now = GetTickCount64();
-    run = {std::move(route.points), next, route.reaches_pin, route.first_nonwalking_point.has_value(),
-        hero.GetAttribute(NPC_ATR_HITPOINTS), std::numeric_limits<float>::infinity(), now, now};
+    run.health = hero.GetAttribute(NPC_ATR_HITPOINTS);
+    run.last_walk = run.last_progress = now;
     running = true;
     input_callback->SetHandleEventTop();
-    log_line(run.reaches_pin ? "world-map: autorun started" : "world-map: autorun started on a partial route");
+    log_line(run.npc_target ? "world-map: autorun started toward an NPC" :
+        run.reaches_pin ? "world-map: autorun started" : "world-map: autorun started on a partial route");
     return true;
+}
+
+void retarget_world_map_autorun(const WorldMapRoute& route, oCNpc& hero) {
+    if (!running || !run.npc_target || !continue_running()) return;
+    if (manual_input()) {
+        stop_run("world-map: autorun interrupted by player input");
+        return;
+    }
+    auto* controller = hero.GetAnictrl();
+    if (!controller || !controller->model || controller->vob != &hero) {
+        stop_run("world-map: player movement is unavailable");
+        return;
+    }
+    const auto feet = feet_position(hero, *controller);
+    // Keep the health and no-progress watchdog when changing paths.
+    if (!set_running_route(route, feet))
+        stop_run("world-map: NPC route has no further walking segment");
 }
 
 void update_world_map_autorun() noexcept {

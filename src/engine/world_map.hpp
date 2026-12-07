@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/tile_disk_cache.hpp"
+#include "engine/world_map_npcs.hpp"
 #include "map/world_map.hpp"
 
 #include <optional>
@@ -21,6 +22,7 @@ struct WorldMapNavigation {
     minimap::Point route_head{};
     std::span<const minimap::Point> remaining;
     std::uint64_t route_revision{};
+    std::optional<MapNpcId> npc;
 };
 
 WorldMapNavigation world_map_navigation() noexcept;

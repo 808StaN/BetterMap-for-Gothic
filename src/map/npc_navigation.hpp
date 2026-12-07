@@ -2,6 +2,7 @@
 
 #include "map/preview.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <string_view>
@@ -37,13 +38,18 @@ inline std::string npc_search_key(std::string_view text) {
     return key;
 }
 
-inline bool npc_routine_active(int start, int end, int time) {
-    return start < end ? time >= start && time < end : time >= start || time < end;
-}
-
 inline bool npc_route_target_moved(Vec3 previous, Vec3 current) {
     return std::hypot(previous.x - current.x, previous.z - current.z) >= 200 ||
         std::abs(previous.y - current.y) >= 100;
+}
+
+inline Vec3 npc_marker_position(Vec3 previous, Vec3 current, double fraction) noexcept {
+    // Animate ordinary walking; teleports and floor changes should appear at the new location immediately.
+    if (std::hypot(previous.x - current.x, previous.z - current.z) > 160 ||
+            std::abs(previous.y - current.y) >= 100) return current;
+    const auto t = float(std::clamp(fraction, 0.0, 1.0));
+    return {std::lerp(previous.x, current.x, t), std::lerp(previous.y, current.y, t),
+        std::lerp(previous.z, current.z, t)};
 }
 
 }

@@ -71,6 +71,7 @@ ULONGLONG fade_until{};
 bool last_upload_fading{};
 bool animations_enabled = true;
 minimap::Vec3 last_position{};
+minimap::Vec3 live_position{};
 minimap::Point live_heading{};
 bool tiles_changed{};
 bool upload_failed{};
@@ -399,7 +400,7 @@ public:
             draw_hud_quad(renderer, front_texture, center, half, rotation);
 
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
-        const auto destination = world_map_navigation().destination;
+        const auto navigation = world_map_navigation();
         const auto dial = attached_dimensions.dial();
         const double edge = format == HudFormat::square ? half :
             2 * half * (dial.edge() - 7) / (minimap::bezel_size * dial.canvas_scale());
@@ -408,13 +409,20 @@ public:
             const auto offset = rotation.to_screen(route_layer.offset);
             draw_hud_quad(renderer, route_layer.texture, {center.x + offset.x, center.y + offset.y}, route_layer.half, rotation);
         }
+        // The terrain texture is composed asynchronously. Project NPCs from the actual
+        // hero position so motion between texture uploads does not step their markers.
+        const auto marker_fraction = animations_enabled ? map_npc_marker_fraction() : 1.0;
         if (navigation_ink) {
             constexpr float radius = 4;
             const auto reach = (std::max)(0.0, edge - radius - 2) / pixels_per_unit;
-            const auto origin = front_projection.position;
             for (const auto& npc : map_npcs()) {
-                if (!interior_tiles.empty() && std::abs(npc.position.y - origin.y) >= 210) continue;
-                const double dx = npc.position.x - origin.x, dy = origin.z - npc.position.z;
+                if (navigation.npc == npc.id ||
+                        (!interior_tiles.empty() && std::abs(npc.position.y - front_projection.position.y) >= 210))
+                    continue;
+                if (std::abs(npc.position.x - live_position.x) > reach + 160 ||
+                        std::abs(npc.position.z - live_position.z) > reach + 160) continue;
+                const auto point = npc.marker_position(marker_fraction);
+                const double dx = point.x - live_position.x, dy = live_position.z - point.z;
                 if (dx * dx + dy * dy > reach * reach) continue;
                 const auto offset = rotation.to_screen({dx * pixels_per_unit, dy * pixels_per_unit});
                 draw_map_npc(renderer, *navigation_ink, {center.x + offset.x, center.y + offset.y}, radius, npc.approximate);
@@ -422,10 +430,18 @@ public:
         }
         if (bezel_texture) draw_hud_quad(renderer, bezel_texture, center, half, rotation);
         draw_compass_labels(renderer, GetFont(), center, half, rotation);
-        if (destination) {
-            const auto pin = *destination;
-            draw_navigation_pin(renderer, rotation.to_screen({(pin.x - front_projection.position.x) * pixels_per_unit,
-                (pin.y + front_projection.position.z) * pixels_per_unit}), center, edge);
+        if (navigation.destination) {
+            auto origin = front_projection.position;
+            auto pin = *navigation.destination;
+            if (navigation.npc) {
+                if (const auto* npc = find_map_npc(*navigation.npc)) {
+                    const auto point = npc->marker_position(marker_fraction);
+                    origin = live_position;
+                    pin = {point.x, -point.z};
+                }
+            }
+            draw_navigation_pin(renderer, rotation.to_screen({(pin.x - origin.x) * pixels_per_unit,
+                (pin.y + origin.z) * pixels_per_unit}), center, edge);
         }
         if (follow_heading || has_heading) {
             const double arrow_half = arrow_screen_size(psizey, attached_dimensions.dial()) * 0.5;
@@ -802,7 +818,7 @@ std::uint16_t pack_argb4444(std::uint32_t pixel) {
 }
 
 void prepare_navigation_textures() {
-    if (navigation_textures_tried || !world_map_navigation().destination) return;
+    if (navigation_textures_tried || (!world_map_navigation().destination && map_npcs().empty())) return;
     navigation_textures_tried = true;
     navigation_ink = upload_surface(zRND_TEX_FORMAT_RGB_565, 16, nullptr,
         [](unsigned char* buffer, int pitch, int row_bytes) {
@@ -1376,6 +1392,7 @@ void update_union_hud_zoom_input(bool gameplay) noexcept {
 }
 
 static void redraw_terrain(minimap::Vec3 position, minimap::Vec3 direction, double capture_ms) noexcept {
+    live_position = position;
     const auto heading = minimap::heading_on_map(direction);
     if (!follow_heading || heading.x != 0 || heading.y != 0) live_heading = heading;
     if ((interior_tiles.empty() && tiles.empty()) || !screen || !zrenderer) return;
@@ -1532,6 +1549,7 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
 void __cdecl remove_union_hud_probe() noexcept {
     tiles.clear();
     interior_tiles.clear();
+    live_position = {};
     live_heading = {};
     attached_dimensions = {};
     terrain_zoom = requested_zoom;

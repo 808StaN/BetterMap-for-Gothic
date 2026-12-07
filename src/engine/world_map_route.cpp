@@ -175,6 +175,8 @@ WorldMapRoute find_world_map_route(oCWorld& world, oCNpc& hero, Vec3 position, m
 
 WorldMapRoute find_world_map_npc_route(oCWorld& world, oCNpc& hero, Vec3 position, Vec3 target,
         bool resume_walking) {
-    return find_route(world, hero, position, target, nearby_ground(world, target), true, resume_walking);
+    auto route = find_route(world, hero, position, target, nearby_ground(world, target), true, resume_walking);
+    route.npc_target = true;
+    return route;
 }
 }

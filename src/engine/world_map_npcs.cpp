@@ -15,12 +15,14 @@ using minimap::Vec3;
 
 std::vector<MapNpc> npcs;
 std::unordered_map<std::string, Vec3> waypoints;
-ULONGLONG next_refresh{};
+constexpr ULONGLONG refresh_ms = 200;
+ULONGLONG sampled_at{};
 bool roster_logged{};
 
 struct NpcLocation {
     const oCRtnEntry* routine{};
     std::optional<Vec3> spawn;
+    bool has_routine{};
 };
 
 Vec3 copy_position(const zVEC3& position) { return {position[0], position[1], position[2]}; }
@@ -49,8 +51,7 @@ std::optional<Vec3> routine_position(oCWorld& world, const oCRtnEntry* routine) 
 
 bool refresh_map_npcs(oCWorld& world, oCNpc& hero) {
     const auto now = GetTickCount64();
-    if (now < next_refresh) return false;
-    next_refresh = now + 200;
+    if (now - sampled_at < refresh_ms) return false;
 
     // Engine references stay in this scan. The HUD, search and route retain only copied data.
     std::unordered_map<oCNpc*, NpcLocation> roster;
@@ -58,16 +59,18 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero) {
         for (auto* entry = list->next; entry; entry = entry->next)
             if (entry->data) roster.try_emplace(entry->data);
 
-    if (rtnMan && rtnMan->world == &world && ogame->wldTimer) {
-        int day{}, hour{}, minute{};
-        ogame->GetTime(day, hour, minute);
-        const int time = hour * 60 + minute;
+    if (auto* clock = ogame->wldTimer; clock && rtnMan && rtnMan->world == &world) {
         for (auto* entry = rtnMan->rtnList.next; entry; entry = entry->next) {
             const auto* routine = entry->data;
             if (!routine || !routine->npc) continue;
-            auto& current = roster[routine->npc].routine;
-            if (minimap::npc_routine_active(routine->hour1 * 60 + routine->min1,
-                    routine->hour2 * 60 + routine->min2, time) && (!current || routine->overlay > current->overlay))
+            auto& location = roster[routine->npc];
+            location.has_routine = true;
+            auto& current = location.routine;
+            // Read only entries in the current world's schedule. rtnNow can still point to
+            // the prior task when this NPC is disabled or the game clock has advanced.
+            if (clock->IsTimeBetween(routine->hour1, routine->min1, routine->hour2, routine->min2) &&
+                    (!current || routine->overlay > current->overlay ||
+                        (routine->overlay == current->overlay && routine == routine->npc->state.rtnNow)))
                 current = routine;
         }
     }
@@ -91,9 +94,10 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero) {
         std::optional<Vec3> position;
         if (home) {
             position = copy_position(npc->GetPositionWorld());
+        } else if (location.has_routine || npc->state.hasRoutine) {
+            position = routine_position(world, location.routine);
         } else {
-            position = routine_position(world, npc->state.rtnNow ? npc->state.rtnNow : location.routine);
-            if (!position) position = location.spawn;
+            position = location.spawn;
         }
         if (!position || !valid_location(*position)) continue;
         const auto engine_name = npc->GetName(0);
@@ -101,11 +105,15 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero) {
         if (!text || !*text) continue;
         auto key = minimap::npc_search_key(text);
         if (key.empty()) continue;
-        next.push_back({{reinterpret_cast<std::uintptr_t>(npc), npc->GetInstance()}, text, std::move(key), *position, !home});
+        const MapNpcId id{reinterpret_cast<std::uintptr_t>(npc), npc->GetInstance()};
+        const auto* prior = home ? find_map_npc(id) : nullptr;
+        const auto previous = prior && !prior->approximate ? prior->position : *position;
+        next.push_back({id, text, std::move(key), *position, previous, !home});
         estimated += !home;
     }
     std::ranges::sort(next, {}, &MapNpc::id);
     npcs.swap(next);
+    sampled_at = now;
     if (!roster_logged && !npcs.empty()) {
         char message[128];
         std::snprintf(message, sizeof(message), "world-map: NPC positions ready (live=%zu, approximate=%zu)",
@@ -119,11 +127,19 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero) {
 void reset_map_npcs() noexcept {
     npcs.clear();
     waypoints.clear();
-    next_refresh = 0;
+    sampled_at = 0;
     roster_logged = false;
 }
 
 std::span<const MapNpc> map_npcs() noexcept { return npcs; }
+
+double map_npc_marker_fraction() noexcept {
+    return (std::min)(1.0, double(GetTickCount64() - sampled_at) / refresh_ms);
+}
+
+minimap::Vec3 MapNpc::marker_position(double fraction) const noexcept {
+    return minimap::npc_marker_position(previous_position, position, fraction);
+}
 
 const MapNpc* find_map_npc(MapNpcId id) noexcept {
     const auto it = std::ranges::lower_bound(npcs, id, {}, &MapNpc::id);
@@ -141,9 +157,9 @@ void draw_map_npc(zCRenderer& renderer, zCTexture& white, minimap::Point center,
         };
         renderer.DrawPolySimple(&white, vertices, int(std::size(vertices)));
     };
-    const zCOLOR outline(21, 33, 30, 255);
+    const zCOLOR outline(40, 31, 23, 255);
     diamond(radius, outline);
-    diamond(radius - 1.5f, approximate ? zCOLOR(182, 170, 116, 255) : zCOLOR(139, 212, 187, 255));
+    diamond(radius - 1.5f, approximate ? zCOLOR(195, 159, 100, 255) : zCOLOR(249, 203, 112, 255));
     if (approximate) diamond(radius - 3.0f, outline);
 }
 }
