@@ -425,7 +425,7 @@ public:
                 const double dx = point.x - live_position.x, dy = live_position.z - point.z;
                 if (dx * dx + dy * dy > reach * reach) continue;
                 const auto offset = rotation.to_screen({dx * pixels_per_unit, dy * pixels_per_unit});
-                draw_map_npc(renderer, *navigation_ink, {center.x + offset.x, center.y + offset.y}, radius, npc.approximate);
+                draw_map_npc(renderer, *navigation_ink, {center.x + offset.x, center.y + offset.y}, radius);
             }
         }
         if (bezel_texture) draw_hud_quad(renderer, bezel_texture, center, half, rotation);

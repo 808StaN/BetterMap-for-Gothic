@@ -146,7 +146,7 @@ const MapNpc* find_map_npc(MapNpcId id) noexcept {
     return it != npcs.end() && it->id == id ? &*it : nullptr;
 }
 
-void draw_map_npc(zCRenderer& renderer, zCTexture& white, minimap::Point center, float radius, bool approximate) {
+void draw_map_npc(zCRenderer& renderer, zCTexture& white, minimap::Point center, float radius) {
     const float x = float(center.x), y = float(center.y);
     const auto diamond = [&](float size, zCOLOR color) {
         zTRndSimpleVertex vertices[]{
@@ -159,7 +159,6 @@ void draw_map_npc(zCRenderer& renderer, zCTexture& white, minimap::Point center,
     };
     const zCOLOR outline(40, 31, 23, 255);
     diamond(radius, outline);
-    diamond(radius - 1.5f, approximate ? zCOLOR(195, 159, 100, 255) : zCOLOR(249, 203, 112, 255));
-    if (approximate) diamond(radius - 3.0f, outline);
+    diamond(radius - 1.5f, zCOLOR(249, 203, 112, 255));
 }
 }

@@ -299,12 +299,11 @@ void update_navigation(oCWorld& world, oCNpc& hero, Vec3 position) {
 }
 
 struct SearchLayout {
-    MapRect button, panel;
-    int rows;
-    static constexpr int row_height = 24, list_top = 54;
+    MapRect button, panel, field;
+    int rows, row_height, title_y, footer_y, results_gap;
 
     MapRect row(int index) const {
-        const auto top = panel.top + list_top + index * row_height;
+        const auto top = field.bottom + results_gap + index * row_height;
         return {panel.left + 8, top, panel.right - 8, top + row_height};
     }
 };
@@ -323,13 +322,23 @@ int text_width(zCFont* font, const char* text) {
 SearchLayout search_layout(zCFont* font) {
     const auto& port = camera.viewport;
     const auto width = (std::min)(336.0, port.width() - 12);
-    const auto top = port.height() < 116 ? 34 : port.top + 6;
-    const int rows = std::clamp(int((port.height() - 92) / SearchLayout::row_height), 1, 8);
+    const auto font_height = font ? font->GetFontY() : 16;
+    const auto row_height = (std::max)(24, font_height + 2);
+    const auto field_height = (std::max)(24, font_height + 4);
     const auto button_width = (std::min)(port.width(), double(text_width(font, search_label) + 22));
-    const auto button_height = (std::max)(24, font ? font->GetFontY() + 4 : 24);
-    return {{port.right - button_width, 8, port.right, double(8 + button_height)},
-        {port.right - width - 6, top, port.right - 6,
-            top + SearchLayout::list_top + SearchLayout::row_height * rows + 24}, rows};
+    const MapRect button{port.right - button_width, 8, port.right, double(8 + field_height)};
+    const bool compact = port.height() < 60 + 2 * font_height + field_height + row_height;
+    const auto top = compact ? button.bottom + 2 : port.top + 6;
+    const int title_y = int(top) + (compact ? 3 : 8);
+    const int field_y = title_y + font_height + (compact ? 3 : 8);
+    const double right = port.right - 6, left = right - width;
+    const MapRect field{left + 8, double(field_y), right - 8, double(field_y + field_height)};
+    const int results_gap = compact ? 3 : 10, footer_gap = compact ? 3 : 6, bottom_gap = compact ? 3 : 10;
+    const int fixed_bottom = int(field.bottom) + results_gap + footer_gap + font_height + bottom_gap;
+    const int rows = std::clamp(int((port.bottom - 6 - fixed_bottom) / row_height), 1, 8);
+    const int footer_y = int(field.bottom) + results_gap + rows * row_height + footer_gap;
+    return {button, {left, top, right, double(fixed_bottom + rows * row_height)}, field,
+        rows, row_height, title_y, footer_y, results_gap};
 }
 
 void toggle_npc_search() {
@@ -709,8 +718,8 @@ void draw_npc_search(zCFont* font, const SearchLayout& layout) {
     fill(panel, shadow);
     fill({panel.left, panel.top, panel.right, panel.top + 1}, brass);
     const int left = int(panel.left) + 12, right = int(panel.right) - 12;
-    draw_text(font, left, int(panel.top) + 6, search_label, ivory, right);
-    const MapRect field{panel.left + 8, panel.top + 26, panel.right - 8, panel.top + 50};
+    draw_text(font, left, layout.title_y, search_label, ivory, right);
+    const auto& field = layout.field;
     fill(field, ink);
     fill({field.left, field.bottom - 1, field.right, field.bottom}, brass);
     if (!npc_search.length) {
@@ -741,14 +750,14 @@ void draw_npc_search(zCFont* font, const SearchLayout& layout) {
         const auto* npc = find_map_npc(hit.id);
         if (!npc) continue;
         if (index == npc_search.selected || row.contains(cursor)) fill(row, search_highlight);
-        draw_map_npc(*zrenderer, *white, {row.left + 9, row.top + row.height() / 2}, 5, npc->approximate);
+        draw_map_npc(*zrenderer, *white, {row.left + 9, row.top + row.height() / 2}, 5);
         char distance[24];
-        std::snprintf(distance, sizeof(distance), "%s%.0f m", npc->approximate ? "~" : "", hit.meters);
+        std::snprintf(distance, sizeof(distance), "%.0f m", hit.meters);
         const int distance_left = (std::max)(left + 30, right - text_width(font, distance));
         draw_text(font, left + 14, text_y(row), npc->name.c_str(), ivory, distance_left - 7);
         draw_text(font, distance_left, text_y(row), distance, gold, right);
     }
-    const int bottom = int(panel.bottom) - 22;
+    const int bottom = layout.footer_y;
     if (count > layout.rows && panel.width() >= 220) {
         char scroll[32];
         std::snprintf(scroll, sizeof(scroll), "%d / %d", npc_search.selected + 1, count);
@@ -859,7 +868,7 @@ public:
             for (const auto& npc : map_npcs()) {
                 if (npc_destination && npc_destination->id == npc.id) continue;
                 const auto point = camera.project(npc.on_map());
-                if (port.contains(point)) draw_map_npc(renderer, *white, point, 5, npc.approximate);
+                if (port.contains(point)) draw_map_npc(renderer, *white, point, 5);
             }
         }
         if (destination) {
@@ -894,14 +903,12 @@ public:
             const auto* npc = selected_npc();
             const char* text = !destination ? "Position unavailable: %s" : route.points.empty() ? "No route to %s" :
                 route.reaches_pin ? "Route to %s" : "Route stops short of %s";
-            const auto written = std::snprintf(npc_status, sizeof(npc_status), text, npc_destination->name.c_str());
+            std::snprintf(npc_status, sizeof(npc_status), text, npc_destination->name.c_str());
             if (destination && npc) {
-                if (npc->approximate && written > 0 && written < int(sizeof(npc_status)))
-                    std::snprintf(npc_status + written, sizeof(npc_status) - written, " (approx.)");
                 const double units = route.points.empty() ? minimap::world_map_route_distance(hero_position, npc->position) :
                     minimap::world_map_remaining_distance(route.points, route_progress);
                 const char* measure = route.points.empty() ? "direct" : route.reaches_pin ? "on route" : "to route end";
-                std::snprintf(distance, sizeof(distance), "%s%.0f m %s", npc->approximate ? "~" : "", units / 100, measure);
+                std::snprintf(distance, sizeof(distance), "%.0f m %s", units / 100, measure);
             }
         }
         const char* status = autorun_start_failed ? "Autorun cannot start from here." :
