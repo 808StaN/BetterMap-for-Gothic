@@ -1,6 +1,7 @@
 #include <Windows.h>
 #include <ZenGin/zGothicAPI.h>
 
+#include "core/log.hpp"
 #include "engine/world_map.hpp"
 #include "engine/world_map_portrait.hpp"
 #include "engine/world_texture.hpp"
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <map>
@@ -27,13 +29,30 @@ constexpr int portrait_side = 64, render_side = 2 * portrait_side;
 constexpr ULONGLONG portrait_interval = 85;
 constexpr std::size_t portrait_limit = 8192; // At most 128 MiB of unique CPU pixels per world.
 using Pixels = std::vector<std::uint32_t>;
+struct CreatureAppearance {
+    int instance;
+    std::uint64_t details;
+    auto operator<=>(const CreatureAppearance&) const = default;
+};
+struct CreaturePortrait {
+    std::string model_asset;
+    std::weak_ptr<const Pixels> pixels;
+    bool ambiguous{};
+};
+struct PortraitAppearance {
+    std::uint64_t exact{};
+    std::optional<CreatureAppearance> creature;
+};
 struct CachedPortrait {
-    std::uint64_t appearance{};
+    PortraitAppearance appearance;
     bool has_model{};
     std::shared_ptr<const Pixels> pixels;
 };
 std::map<MapNpcId, CachedPortrait> portraits;
 std::map<std::uint64_t, std::weak_ptr<const Pixels>> shared_portraits;
+std::set<std::uint64_t> unavailable_detached;
+std::map<CreatureAppearance, CreaturePortrait> creature_portraits;
+std::set<std::pair<int, std::string_view>> logged_failures;
 std::set<MapNpcId> pending;
 ULONGLONG next_portrait{};
 std::shared_ptr<const Pixels> uploaded_pixels;
@@ -45,7 +64,13 @@ zCModel* npc_model(oCNpc& npc) {
     return visual && visual->_GetClassDef() == zCModel::classDef ? static_cast<zCModel*>(visual) : nullptr;
 }
 
-std::uint64_t appearance_signature(oCNpc& npc, const zCModel* model) {
+const zSTRING* model_asset(const zCModel* model) {
+    if (!model || model->modelProtoList.GetNum() <= 0 || !model->modelProtoList[0]) return nullptr;
+    const auto& asset = model->modelProtoList[0]->GetModelProtoFileName();
+    return asset.Length() > 0 ? &asset : nullptr;
+}
+
+PortraitAppearance inspect_appearance(oCNpc& npc, const zCModel* model, MapNpcId id) {
     std::uint64_t hash = 14695981039346656037ull;
     const auto add = [&](const void* data, std::size_t count) {
         const auto* bytes = static_cast<const unsigned char*>(data);
@@ -56,25 +81,44 @@ std::uint64_t appearance_signature(oCNpc& npc, const zCModel* model) {
         if (value.Length() > 0) add(value.ToChar(), value.Length());
         else add(nullptr, 0);
     };
-    name(npc.mds_name);
     name(npc.body_visualName);
     name(npc.head_visualName);
     const auto* armor = npc.GetEquippedArmor();
     if (armor) name(armor->visual_change);
+    const bool human = npc.IsHuman() != 0;
     const int variants[]{npc.body_TexVarNr, npc.body_TexColorNr, npc.head_TexVarNr, npc.teeth_TexVarNr,
-        armor ? armor->visual_skin : 0, npc.IsHuman()};
+        armor ? armor->visual_skin : 0, human};
     add(variants, sizeof(variants));
-    const float scale[]{npc.model_scale[0], npc.model_scale[1], npc.model_scale[2], npc.model_fatness};
+    const auto scale_factor = [](float value) { return std::isfinite(value) && value > 0 ? value : 1.f; };
+    const float scale[]{scale_factor(npc.model_scale[0]), scale_factor(npc.model_scale[1]),
+        scale_factor(npc.model_scale[2]), npc.model_fatness};
     add(scale, sizeof(scale));
-    if (npc.mds_name.Length() == 0 && model) {
-        // A custom visual may have no durable MDS descriptor on its NPC.
-        // Keep it independent of other NPCs and track its attached asset name.
-        const int instance = npc.GetInstance();
-        add(&instance, sizeof(instance));
-        if (model->modelProtoList.GetNum() > 0 && model->modelProtoList[0])
-            name(model->modelProtoList[0]->GetModelProtoFileName());
+    PortraitAppearance appearance;
+    if (!human && id.instance >= 0) appearance.creature = CreatureAppearance{id.instance, hash};
+    if (npc.mds_name.Length() > 0) {
+        name(npc.mds_name);
+    } else if (model) {
+        // A visual with no saved asset name must not alias an unrelated NPC.
+        add(&id.instance, sizeof(id.instance));
+        if (const auto* asset = model_asset(model)) name(*asset);
+        else add(&id.token, sizeof(id.token));
+    } else {
+        return appearance;
     }
-    return hash;
+    appearance.exact = hash;
+    return appearance;
+}
+
+void log_portrait_failure(MapNpcId id, oCNpc& source, const char* reason) {
+    if (logged_failures.size() >= 128 || !logged_failures.emplace(id.instance, reason).second) return;
+    const auto name = source.GetName(0);
+    const char* asset = source.mds_name.Length() > 0 ? source.mds_name.ToChar() : "-";
+    const char* body = source.body_visualName.Length() > 0 ? source.body_visualName.ToChar() : "-";
+    const char* head = source.head_visualName.Length() > 0 ? source.head_visualName.ToChar() : "-";
+    char message[300];
+    std::snprintf(message, sizeof(message), "world-map: portrait instance=%d name=%.48s model=%.40s body=%.40s head=%.40s: %s",
+        id.instance, name.Length() > 0 ? name.ToChar() : "-", asset, body, head, reason);
+    log_line(message);
 }
 
 struct ReleaseVisual {
@@ -99,23 +143,38 @@ bool has_compiled_visual(const zSTRING& source, std::string_view extension) {
     return exists(name.c_str(), virtual_files | physical_files) > 0;
 }
 
-DetachedVisual load_detached_npc_model(oCNpc& npc) {
+DetachedVisual load_detached_npc_model(oCNpc& npc, const char*& failure) {
     const auto* armor = npc.GetEquippedArmor();
     const auto& body = armor && armor->visual_change.Length() > 0 ? armor->visual_change : npc.body_visualName;
     // Only use compiled assets here: a normal game load can still supply a
     // custom visual later without asking the map to compile its source files.
-    if (!has_compiled_visual(npc.mds_name, ".MSB") ||
-            (body.Length() > 0 && !has_compiled_visual(body, ".MDM")) ||
-            (npc.head_visualName.Length() > 0 && !has_compiled_visual(npc.head_visualName, ".MMB"))) return {};
+    if (!has_compiled_visual(npc.mds_name, ".MSB")) {
+        failure = "compiled model script (.MSB) unavailable";
+        return {};
+    }
+    if (body.Length() > 0 && !has_compiled_visual(body, ".MDM")) {
+        failure = "compiled body or armor (.MDM) unavailable";
+        return {};
+    }
+    if (npc.head_visualName.Length() > 0 && !has_compiled_visual(npc.head_visualName, ".MMB")) {
+        failure = "compiled head (.MMB) unavailable";
+        return {};
+    }
     std::string model_name(npc.mds_name.ToChar());
     if (model_name.find('.') == std::string::npos) model_name += ".MDS";
     DetachedVisual visual(zCVisual::LoadVisual(zSTRING(model_name.c_str())));
-    if (!visual || visual->_GetClassDef() != zCModel::classDef) return {};
+    if (!visual || visual->_GetClassDef() != zCModel::classDef) {
+        failure = "could not load a detached skeletal model";
+        return {};
+    }
     auto& model = *static_cast<zCModel*>(visual.get());
 
     if (body.Length() > 0) {
         model.RemoveMeshLibAll();
-        if (!model.ApplyMeshLib(body)) return {};
+        if (!model.ApplyMeshLib(body)) {
+            failure = "could not apply body or armor";
+            return {};
+        }
         zSTRING body_channel("BODY"), armor_channel("ARMOR");
         model.SetMeshLibTexture(body, 0, npc.body_TexVarNr, &body_channel);
         model.SetMeshLibTexture(body, 1, npc.body_TexColorNr, &body_channel);
@@ -124,7 +183,10 @@ DetachedVisual load_detached_npc_model(oCNpc& npc) {
     if (npc.head_visualName.Length() > 0) {
         auto* node = model.SearchNode(zSTRING("BIP01 HEAD"));
         std::unique_ptr<zCMorphMesh, ReleaseVisual> head(node ? zCMorphMesh::Load(npc.head_visualName) : nullptr);
-        if (!head) return {};
+        if (!head) {
+            failure = "could not attach head";
+            return {};
+        }
         model.SetNodeVisual(node, head.get(), 0);
         zSTRING head_channel("HEAD"), teeth_channel("TEETH");
         head->SetTextureVar(0, npc.head_TexVarNr, &head_channel);
@@ -340,13 +402,16 @@ std::vector<zMAT4> standing_bones(const zCModel& model) {
     return bones;
 }
 
-Pixels render_portrait(oCNpc& npc) {
+Pixels render_portrait(oCNpc& npc, const char*& failure) {
     auto* loaded = npc_model(npc);
-    auto detached = loaded ? DetachedVisual{} : load_detached_npc_model(npc);
+    auto detached = loaded ? DetachedVisual{} : load_detached_npc_model(npc, failure);
     const auto* model = loaded ? loaded : static_cast<zCModel*>(detached.get());
     if (!model) return {};
     const auto bones = standing_bones(*model);
-    if (bones.empty()) return {};
+    if (bones.empty()) {
+        failure = "unsupported skeleton";
+        return {};
+    }
 
     const auto unit_scale = [](float scale) { return std::isfinite(scale) && scale > 0 ? scale : 1.f; };
     const Vec3 scale{unit_scale(npc.model_scale[0]), unit_scale(npc.model_scale[1]), unit_scale(npc.model_scale[2])};
@@ -384,10 +449,15 @@ Pixels render_portrait(oCNpc& npc) {
         const auto* skin = model->meshSoftSkinList[i];
         if (!skin) continue;
         const auto positions = skin_positions(*skin, bones);
-        if (positions.empty()) return {};
+        if (positions.empty()) {
+            failure = "unsupported skin weights";
+            return {};
+        }
         portrait.add_mesh(*skin, positions, nullptr, skin_texture_state(*model, *skin), scale);
     }
-    return portrait.rasterize(npc.IsHuman() != 0, head);
+    auto pixels = portrait.rasterize(npc.IsHuman() != 0, head);
+    if (pixels.empty()) failure = "no renderable portrait geometry";
+    return pixels;
 }
 
 oCNpc* find_portrait_npc(oCWorld& world, MapNpcId id) {
@@ -412,29 +482,61 @@ oCNpc* find_portrait_npc(oCWorld& world, MapNpcId id) {
     return nullptr;
 }
 
+std::shared_ptr<const Pixels> exact_portrait(std::uint64_t appearance) noexcept {
+    const auto found = shared_portraits.find(appearance);
+    return found == shared_portraits.end() ? nullptr : found->second.lock();
+}
+
+void remember_creature_portrait(const CachedPortrait& portrait, const zCModel* model, MapNpcId id, oCNpc& npc) {
+    const auto* asset = model_asset(model);
+    if (!asset || !portrait.appearance.creature || !portrait.pixels) return;
+    const auto key = *portrait.appearance.creature;
+    if (creature_portraits.size() >= portrait_limit && !creature_portraits.contains(key)) return;
+    auto [found, added] = creature_portraits.try_emplace(key, CreaturePortrait{asset->ToChar(), {}, false});
+    auto& candidate = found->second;
+    // Two models on the same script instance mean the saved data does not
+    // distinguish those variants. Only exact portraits are reliable then.
+    if (!added && _stricmp(candidate.model_asset.c_str(), asset->ToChar()) != 0) {
+        candidate.ambiguous = true;
+        candidate.pixels.reset();
+        log_portrait_failure(id, npc, "multiple models share this creature appearance; inferred portrait disabled");
+    }
+    if (!candidate.ambiguous) candidate.pixels = portrait.pixels;
+}
+
 std::shared_ptr<const Pixels> portrait_pixels(MapNpcId id) noexcept {
     const auto found = portraits.find(id);
-    return found == portraits.end() ? nullptr : found->second.pixels;
+    if (found == portraits.end()) return {};
+    const auto& portrait = found->second;
+    if (portrait.pixels) return portrait.pixels;
+    if (portrait.appearance.exact) return exact_portrait(portrait.appearance.exact);
+    if (!portrait.appearance.creature) return {};
+    const auto inferred = creature_portraits.find(*portrait.appearance.creature);
+    return inferred != creature_portraits.end() && !inferred->second.ambiguous ? inferred->second.pixels.lock() : nullptr;
 }
 }
 
 void observe_map_npc_portrait(oCNpc& npc, MapNpcId id) {
     const auto* model = npc_model(npc);
-    auto old = portraits.find(id);
+    const auto old = portraits.find(id);
     if (!model && old != portraits.end() && old->second.pixels) {
         // Deactivation can drop the visual and the equipped slot together.
         // Keep the last known appearance until the NPC can show a new one.
         return;
     }
-    if (!model && npc.mds_name.Length() <= 0) return;
     if (old == portraits.end() && portraits.size() >= portrait_limit) return;
-    const auto signature = appearance_signature(npc, model);
+    const auto appearance = inspect_appearance(npc, model, id);
     auto [entry, added] = portraits.try_emplace(id);
     auto& portrait = entry->second;
-    if (added || portrait.appearance != signature || (!portrait.pixels && !portrait.has_model && model)) {
-        portrait.appearance = signature;
+    const bool became_available = model && !portrait.has_model;
+    if (!appearance.exact) {
+        pending.erase(id);
+        if (added || portrait.appearance.exact) log_portrait_failure(id, npc, "no model asset before activation");
+    } else if (added || portrait.appearance.exact != appearance.exact ||
+            (became_available && (appearance.creature || !portrait.pixels))) {
         pending.insert(id);
     }
+    portrait.appearance = appearance;
     portrait.has_model = model != nullptr;
 }
 
@@ -446,31 +548,38 @@ void prepare_map_npc_portrait(oCWorld& world, std::optional<MapNpcId> preferred)
     const auto id = *job;
     pending.erase(job);
     if (!find_map_npc(id)) {
-        portraits.at(id).appearance = 0;
+        portraits.at(id).appearance.exact = 0;
         return;
     }
     if (auto* npc = find_portrait_npc(world, id)) {
         auto& portrait = portraits.at(id);
         const auto* model = npc_model(*npc);
-        portrait.appearance = appearance_signature(*npc, model);
+        portrait.appearance = inspect_appearance(*npc, model, id);
         portrait.has_model = model != nullptr;
-        if (const auto found = shared_portraits.find(portrait.appearance); found != shared_portraits.end()) {
-            if (auto pixels = found->second.lock()) {
-                portrait.pixels = std::move(pixels);
+        if (!portrait.appearance.exact) {
+            log_portrait_failure(id, *npc, "no model asset before activation");
+            return;
+        }
+        portrait.pixels = exact_portrait(portrait.appearance.exact);
+        if (!portrait.pixels) {
+            if (!model && unavailable_detached.contains(portrait.appearance.exact)) return;
+            const char* failure = "model unavailable";
+            auto pixels = render_portrait(*npc, failure);
+            next_portrait = GetTickCount64() + portrait_interval;
+            if (pixels.empty()) {
+                if (!model && unavailable_detached.size() < portrait_limit)
+                    unavailable_detached.insert(portrait.appearance.exact);
+                log_portrait_failure(id, *npc, failure);
                 return;
             }
-        }
-        auto pixels = render_portrait(*npc);
-        portrait.pixels.reset();
-        if (!pixels.empty()) {
             portrait.pixels = std::make_shared<const Pixels>(std::move(pixels));
             if (shared_portraits.size() >= portrait_limit)
                 std::erase_if(shared_portraits, [](const auto& entry) { return entry.second.expired(); });
-            shared_portraits[portrait.appearance] = portrait.pixels;
+            shared_portraits[portrait.appearance.exact] = portrait.pixels;
         }
-        next_portrait = GetTickCount64() + portrait_interval;
+        remember_creature_portrait(portrait, model, id, *npc);
     } else {
-        portraits.at(id).appearance = 0;
+        portraits.at(id).appearance.exact = 0;
     }
 }
 
@@ -505,6 +614,9 @@ void reset_map_npc_portraits() noexcept {
     pending.clear();
     portraits.clear();
     shared_portraits.clear();
+    unavailable_detached.clear();
+    creature_portraits.clear();
+    logged_failures.clear();
     next_portrait = 0;
 }
 }
