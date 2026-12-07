@@ -4,8 +4,10 @@
 #include "core/log.hpp"
 #include "engine/world_map.hpp"
 #include "engine/world_map_autorun.hpp"
+#include "engine/world_map_npcs.hpp"
 #include "engine/world_map_route.hpp"
 #include "map/hud_layout.hpp"
+#include "map/npc_navigation.hpp"
 #include "map/route_stroke.hpp"
 #include "map/world_map_walk.hpp"
 
@@ -19,6 +21,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <tuple>
 
 namespace Gothic_II_Addon {
 namespace {
@@ -37,6 +40,8 @@ constexpr ULONGLONG detail_fade_ms = 200;
 constexpr double marker_size = 27.0;
 constexpr Rgb ink{22, 24, 21}, shadow{40, 31, 23}, brass{168, 130, 77},
     gold{249, 203, 112}, ivory{255, 236, 194}, untinted{255, 255, 255};
+constexpr Rgb search_panel{27, 38, 34}, search_field{17, 26, 23},
+    search_highlight{49, 69, 58}, search_text_color{157, 215, 191};
 
 struct AtlasTile {
     HudTilePixels pixels;
@@ -76,6 +81,25 @@ int overview_level{}, bake_percent{-1};
 std::string world_map_title;
 WorldMapCamera camera;
 std::optional<Point> destination;
+struct NpcDestination {
+    MapNpcId id;
+    std::string name;
+    std::optional<Vec3> routed_position;
+    bool routed_approximate{};
+};
+std::optional<NpcDestination> npc_destination;
+struct NpcSearchHit {
+    MapNpcId id;
+    int rank;
+    double meters;
+};
+struct NpcSearch {
+    std::array<char, 65> text{};
+    std::size_t length{};
+    std::vector<NpcSearchHit> hits;
+    int selected{}, first{}, step{};
+    bool open{}, confirm{}, dirty{};
+} npc_search;
 WorldMapRoute route;
 std::vector<Point> route_line;
 std::vector<std::size_t> route_waypoint_samples;
@@ -154,14 +178,62 @@ Point cursor_position(int width, int height) {
     return {double(point.x) * width / client.right, double(point.y) * height / client.bottom};
 }
 
+void save_destination() {
+    pin_save_failed = !write_destination();
+    if (pin_save_failed) log_line("world-map: could not save destination");
+}
+
 void set_destination(std::optional<Point> point) {
+    const bool save = !npc_destination || point.has_value() || pin_save_failed;
     reset_world_map_autorun();
+    npc_destination.reset();
     destination = point;
     set_world_map_autorun_input_enabled(destination.has_value());
     route_dirty = true;
     autorun_start_failed = false;
-    pin_save_failed = !write_destination();
-    if (pin_save_failed) log_line("world-map: could not save destination");
+    if (save) save_destination();
+}
+
+void select_npc(const MapNpc& npc) {
+    const auto point = npc.on_map();
+    camera.zoom = (std::max)(camera.zoom, std::sqrt(camera.maximum_zoom(overview_level)));
+    camera.center = point;
+    camera.constrain();
+    npc_search.open = false;
+    if (npc_destination && npc_destination->id == npc.id) return;
+
+    NpcDestination selected{npc.id, npc.name};
+    reset_world_map_autorun();
+    set_world_map_autorun_input_enabled(false);
+    if (!npc_destination && (destination || pin_save_failed)) {
+        destination.reset();
+        save_destination();
+    }
+    npc_destination = std::move(selected);
+    destination = point;
+    route_dirty = true;
+    autorun_start_failed = false;
+}
+
+const MapNpc* selected_npc() {
+    return npc_destination ? find_map_npc(npc_destination->id) : nullptr;
+}
+
+void update_npc_destination() {
+    if (!npc_destination) return;
+    const auto* npc = selected_npc();
+    const bool available = npc && camera.bounds.contains(npc->on_map());
+    route_dirty |= available != destination.has_value();
+    destination = available ? std::optional<Point>{npc->on_map()} : std::nullopt;
+}
+
+WorldMapRoute route_to_destination(oCWorld& world, oCNpc& hero, Vec3 position, bool resume_walking = false) {
+    if (!destination) return {};
+    if (npc_destination) {
+        const auto* npc = selected_npc();
+        return npc ? find_world_map_npc_route(world, hero, position, npc->position, resume_walking) : WorldMapRoute{};
+    }
+    return find_world_map_route(world, hero, position, *destination, world_top, world_bottom, resume_walking);
 }
 
 void set_route(WorldMapRoute next, Vec3 position) {
@@ -176,9 +248,19 @@ void set_route(WorldMapRoute next, Vec3 position) {
     route_progress = {};
     last_route_search = position;
     next_route_search = GetTickCount64() + 1200;
+    route_dirty = false;
+    if (npc_destination) {
+        const auto* npc = selected_npc();
+        npc_destination->routed_position = npc && destination ? std::optional<Vec3>{npc->position} : std::nullopt;
+        npc_destination->routed_approximate = npc && npc->approximate;
+    }
 }
 
 void update_navigation(oCWorld& world, oCNpc& hero, Vec3 position) {
+    if (route_dirty) {
+        set_route(route_to_destination(world, hero, position, true), position);
+        return;
+    }
     if (!destination) return;
     auto feet = position;
     if (auto* controller = hero.GetAnictrl(); controller && controller->model && controller->vob == &hero) {
@@ -186,13 +268,113 @@ void update_navigation(oCWorld& world, oCNpc& hero, Vec3 position) {
         if (std::isfinite(floor) && std::abs(floor - position.y) <= 150) feet.y = floor;
     }
     route_progress = minimap::advance_world_map_route(route.points, route_progress, feet);
+    if (GetTickCount64() < next_route_search) return;
+
+    if (const auto* npc = selected_npc(); npc && (!npc_destination->routed_position ||
+            npc->approximate != npc_destination->routed_approximate ||
+            minimap::npc_route_target_moved(*npc_destination->routed_position, npc->position))) {
+        set_route(route_to_destination(world, hero, position, true), position);
+        return;
+    }
+
     constexpr float reroute_distance = 250;
-    if (GetTickCount64() < next_route_search ||
-            minimap::world_map_route_distance(last_route_search, position) < reroute_distance) return;
+    if (minimap::world_map_route_distance(last_route_search, position) < reroute_distance) return;
     if (!route.points.empty() &&
             minimap::world_map_route_distance(feet, minimap::world_map_route_head(route.points, route_progress)) <
                 reroute_distance) return;
-    set_route(find_world_map_route(world, hero, position, *destination, world_top, world_bottom, true), position);
+    set_route(route_to_destination(world, hero, position, true), position);
+}
+
+struct SearchLayout {
+    MapRect button, panel;
+    int rows;
+    static constexpr int row_height = 24, list_top = 54;
+
+    MapRect row(int index) const {
+        const auto top = panel.top + list_top + index * row_height;
+        return {panel.left + 8, top, panel.right - 8, top + row_height};
+    }
+};
+
+SearchLayout search_layout() {
+    const auto& port = camera.viewport;
+    const auto width = (std::min)(336.0, port.width() - 12);
+    const auto top = port.height() < 116 ? 34 : port.top + 6;
+    const int rows = std::clamp(int((port.height() - 92) / SearchLayout::row_height), 1, 8);
+    return {{port.right - 100, 8, port.right, 32},
+        {port.right - width - 6, top, port.right - 6,
+            top + SearchLayout::list_top + SearchLayout::row_height * rows + 24}, rows};
+}
+
+void toggle_npc_search() {
+    npc_search.open = !npc_search.open;
+    npc_search.dirty = true;
+    npc_search.confirm = false;
+    npc_search.step = 0;
+    first_click.reset();
+}
+
+void move_search_selection(int step, int rows) {
+    const int count = int(npc_search.hits.size());
+    npc_search.selected = std::clamp(npc_search.selected + step, 0, (std::max)(0, count - 1));
+    npc_search.first = std::clamp(npc_search.first, 0, (std::max)(0, count - rows));
+    if (npc_search.selected < npc_search.first) npc_search.first = npc_search.selected;
+    if (npc_search.selected >= npc_search.first + rows) npc_search.first = npc_search.selected - rows + 1;
+}
+
+void choose_search_result(int index) {
+    if (index >= 0 && index < int(npc_search.hits.size()))
+        if (const auto* npc = find_map_npc(npc_search.hits[index].id)) select_npc(*npc);
+}
+
+void update_npc_search(bool roster_changed, int rows) {
+    if (!npc_search.open) return;
+    if (roster_changed || npc_search.dirty) {
+        std::optional<MapNpcId> previous;
+        if (!npc_search.dirty && npc_search.selected < int(npc_search.hits.size()))
+            previous = npc_search.hits[npc_search.selected].id;
+        npc_search.hits.clear();
+        const auto query = minimap::npc_search_key({npc_search.text.data(), npc_search.length});
+        if (!query.empty()) {
+            for (const auto& npc : map_npcs()) {
+                const auto match = npc.search_key.find(query);
+                if (match == std::string::npos || !camera.bounds.contains(npc.on_map())) continue;
+                const auto meters = std::hypot(npc.position.x - hero_position.x, npc.position.z - hero_position.z) / 100;
+                const int rank = npc.search_key == query ? 0 : match == 0 ? 1 : 2;
+                npc_search.hits.push_back({npc.id, rank, meters});
+            }
+            std::ranges::sort(npc_search.hits, [](const auto& a, const auto& b) {
+                return std::tie(a.rank, a.meters, a.id) < std::tie(b.rank, b.meters, b.id);
+            });
+        }
+        const auto it = previous ? std::ranges::find(npc_search.hits, *previous, &NpcSearchHit::id) : npc_search.hits.end();
+        npc_search.selected = it == npc_search.hits.end() ? 0 : int(it - npc_search.hits.begin());
+        npc_search.dirty = false;
+    }
+    move_search_selection(std::exchange(npc_search.step, 0), rows);
+    if (std::exchange(npc_search.confirm, false)) choose_search_result(npc_search.selected);
+}
+
+void type_npc_search_key(int key) {
+    // HandleEvent receives a DirectInput scan code. Translate it without draining the game's key queue.
+    if (key <= 0 || key >= 256 || npc_search.length == npc_search.text.size() - 1) return;
+    BYTE state[256];
+    if (!GetKeyboardState(state)) return;
+    if ((state[VK_CONTROL] & 0x80) && !(state[VK_RMENU] & 0x80)) return;
+    const auto keyboard = GetKeyboardLayout(0);
+    const auto scan = UINT(key & 0x7f) | (key & 0x80 ? 0xe000u : 0u);
+    const auto virtual_key = MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK_EX, keyboard);
+    wchar_t characters[4]{};
+    const int count = ToUnicodeEx(virtual_key, scan & 0xff, state, characters, int(std::size(characters)), 0, keyboard);
+    for (int i = 0; i < count && npc_search.length < npc_search.text.size() - 1; ++i) {
+        if (characters[i] < L' ' || characters[i] == 127) continue;
+        char encoded{};
+        BOOL replaced{};
+        if (WideCharToMultiByte(1250, WC_NO_BEST_FIT_CHARS, characters + i, 1, &encoded, 1, nullptr, &replaced) && !replaced) {
+            npc_search.text[npc_search.length++] = encoded;
+            npc_search.dirty = true;
+        }
+    }
 }
 
 void click_map(Point pixel) {
@@ -217,13 +399,17 @@ void read_pointer(int width, int height) {
     const bool left = GetAsyncKeyState(VK_LBUTTON) < 0;
     const bool right = GetAsyncKeyState(VK_RBUTTON) < 0;
     const auto wheel = std::exchange(wheel_steps, 0);
-    if (wheel && camera.viewport.contains(cursor)) {
+    const auto search = search_layout();
+    const auto on_panel = [&](Point point) { return npc_search.open && search.panel.contains(point); };
+    if (wheel && on_panel(cursor)) {
+        move_search_selection(-wheel, search.rows);
+    } else if (wheel && camera.viewport.contains(cursor)) {
         first_click.reset();
         camera.zoom_at(cursor, std::pow(wheel_zoom, wheel), camera.maximum_zoom(overview_level));
     }
     if (left && !left_down) {
         press_origin = cursor;
-        drag_from_map = camera.viewport.contains(cursor);
+        drag_from_map = camera.viewport.contains(cursor) && !on_panel(cursor);
         dragging = false;
     } else if (left && drag_from_map) {
         if (!dragging && std::hypot(cursor.x - press_origin.x, cursor.y - press_origin.y) >= 5) {
@@ -233,13 +419,26 @@ void read_pointer(int width, int height) {
         } else if (dragging) {
             camera.pan({cursor.x - previous.x, cursor.y - previous.y});
         }
-    } else if (!left && left_down && drag_from_map && !dragging) {
-        if (std::hypot(cursor.x - press_origin.x, cursor.y - press_origin.y) < 5) click_map(cursor);
-        else first_click.reset();
+    } else if (!left && left_down && !dragging) {
+        if (search.button.contains(press_origin) && search.button.contains(cursor)) {
+            toggle_npc_search();
+        } else if (on_panel(press_origin) && on_panel(cursor)) {
+            for (int i = 0; i < search.rows; ++i) {
+                if (search.row(i).contains(press_origin) && search.row(i).contains(cursor)) {
+                    choose_search_result(npc_search.first + i);
+                    break;
+                }
+            }
+        } else if (drag_from_map && !on_panel(cursor) &&
+                std::hypot(cursor.x - press_origin.x, cursor.y - press_origin.y) < 5) {
+            click_map(cursor);
+        } else {
+            first_click.reset();
+        }
     }
-    if (right && !right_down && !left && camera.viewport.contains(cursor)) {
+    if (right && !right_down && !left && camera.viewport.contains(cursor) && !on_panel(cursor)) {
         first_click.reset();
-        if (destination) set_destination(std::nullopt);
+        if (destination || npc_destination) set_destination(std::nullopt);
     }
     left_down = left;
     right_down = right;
@@ -472,16 +671,101 @@ void draw_text(zCFont* font, int x, int y, const char* text, Rgb color, int righ
     }
 }
 
+void draw_npc_search(zCFont* font) {
+    const auto layout = search_layout();
+    const auto& button = layout.button;
+    const auto& panel = layout.panel;
+    const auto font_height = font ? font->GetFontY() : 0;
+    const auto text_y = [&](const MapRect& rect) { return int(rect.top + (rect.height() - font_height) / 2); };
+    fill(button, npc_search.open || button.contains(cursor) ? search_highlight : search_panel);
+    fill({button.left, button.bottom - 1, button.right, button.bottom}, brass);
+    draw_text(font, int(button.left) + 10, text_y(button), "Find NPC", search_text_color, int(button.right) - 5);
+    if (!npc_search.open) return;
+
+    fill(panel, search_panel);
+    fill({panel.left, panel.top, panel.right, panel.top + 1}, brass);
+    const int left = int(panel.left) + 12, right = int(panel.right) - 12;
+    draw_text(font, left, int(panel.top) + 6, "Find a character", ivory, right);
+    const MapRect field{panel.left + 8, panel.top + 26, panel.right - 8, panel.top + 50};
+    fill(field, search_field);
+    fill({field.left, field.bottom - 1, field.right, field.bottom}, search_text_color);
+    if (!npc_search.length) {
+        draw_text(font, left, text_y(field), "Type part of a name", search_text_color, right);
+    } else {
+        // Keep the most recent text in view on a narrow panel.
+        const char* input = npc_search.text.data() + npc_search.length;
+        int width = 8; // space for the caret
+        while (input != npc_search.text.data()) {
+            int glyph{};
+            zVEC2 uv1, uv2;
+            if (font) font->GetFontData(static_cast<unsigned char>(input[-1]), glyph, uv1, uv2);
+            if (left + width + glyph > right) break;
+            width += glyph;
+            --input;
+        }
+        draw_text(font, left, text_y(field), input, ivory, right);
+        fill({double(left + width - 8), field.top + 5, double(left + width - 7), field.bottom - 5}, search_text_color);
+    }
+
+    const int count = int(npc_search.hits.size());
+    if (!count && npc_search.length)
+        draw_text(font, left, text_y(layout.row(0)), "No matching NPCs here", ivory, right);
+    for (int i = 0; i < layout.rows && npc_search.first + i < count; ++i) {
+        const int index = npc_search.first + i;
+        const auto row = layout.row(i);
+        const auto& hit = npc_search.hits[index];
+        const auto* npc = find_map_npc(hit.id);
+        if (!npc) continue;
+        if (index == npc_search.selected || row.contains(cursor)) fill(row, search_highlight);
+        draw_map_npc(*zrenderer, *white, {row.left + 9, row.top + row.height() / 2}, 5, npc->approximate);
+        const int distance_left = (std::max)(left + 30, right - 60);
+        draw_text(font, left + 14, text_y(row), npc->name.c_str(), ivory, distance_left - 5);
+        char distance[24];
+        std::snprintf(distance, sizeof(distance), "%s%.0f m", npc->approximate ? "~" : "", hit.meters);
+        draw_text(font, distance_left, text_y(row), distance, search_text_color, right);
+    }
+    const int bottom = int(panel.bottom) - 22;
+    draw_text(font, left, bottom, "Enter / Click: Route", search_text_color, right);
+    if (count > layout.rows && panel.width() >= 220) {
+        char scroll[32];
+        std::snprintf(scroll, sizeof(scroll), "%d / %d", npc_search.selected + 1, count);
+        draw_text(font, right - 62, bottom, scroll, ivory, right);
+    }
+}
+
 class AtlasView final : public zCView {
 public:
     AtlasView() : zCView(0, 0, 8192, 8192) {}
 
     int HandleEvent(int key) override {
         if (this != view) return 0;
-        if (destination) queue_world_map_autorun(key);
-        if (key == KEY_ESCAPE) close_requested = true;
-        if (key == MOUSE_WHEELUP) wheel_steps = (std::min)(8, wheel_steps + 1);
-        if (key == MOUSE_WHEELDOWN) wheel_steps = (std::max)(-8, wheel_steps - 1);
+        if (key == MOUSE_WHEELUP || key == MOUSE_WHEELDOWN) {
+            wheel_steps = std::clamp(wheel_steps + (key == MOUSE_WHEELUP ? 1 : -1), -8, 8);
+        } else if (key == KEY_F && (GetAsyncKeyState(VK_CONTROL) < 0 && GetAsyncKeyState(VK_MENU) >= 0)) {
+            toggle_npc_search();
+            zinput->ResetRepeatKey(1);
+        } else if (npc_search.open) {
+            switch (key) {
+            case KEY_ESCAPE:
+                toggle_npc_search();
+                zinput->ResetRepeatKey(1);
+                break;
+            case KEY_BACKSPACE:
+                if (npc_search.length) {
+                    npc_search.text[--npc_search.length] = '\0';
+                    npc_search.dirty = true;
+                }
+                break;
+            case KEY_UP: npc_search.step = (std::max)(-8, npc_search.step - 1); break;
+            case KEY_DOWN: npc_search.step = (std::min)(8, npc_search.step + 1); break;
+            case KEY_RETURN: case KEY_NUMPADENTER: npc_search.confirm = true; break;
+            default: type_npc_search_key(key); break;
+            }
+        } else if (key == KEY_ESCAPE) {
+            close_requested = true;
+        } else if (destination && !npc_destination) {
+            queue_world_map_autorun(key);
+        }
         return 1;
     }
 
@@ -541,6 +825,13 @@ public:
         const auto& port = camera.viewport;
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
         draw_route();
+        if (camera.scale() >= 0.045) {
+            for (const auto& npc : map_npcs()) {
+                if (npc_destination && npc_destination->id == npc.id) continue;
+                const auto point = camera.project(npc.on_map());
+                if (port.contains(point)) draw_map_npc(renderer, *white, point, 5, npc.approximate);
+            }
+        }
         if (destination) {
             const auto point = camera.project(*destination);
             if (port.contains(point)) draw_destination_pin(point);
@@ -563,22 +854,33 @@ public:
 
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
         auto* font = GetFont();
-        draw_text(font, int(port.left), 12, world_map_title.c_str(), gold, int(port.right));
+        draw_text(font, int(port.left), 12, world_map_title.c_str(), gold, int(search_layout().button.left) - 8);
         char progress[96];
         std::snprintf(progress, sizeof(progress), "Preparing world map: %d%%  (first visit only)", bake_percent);
+        char npc_status[180]{};
+        if (npc_destination) {
+            const auto* npc = selected_npc();
+            const char* text = !destination ? "Position unavailable: %s" : route.points.empty() ? "No route to %s" :
+                route.reaches_pin ? "Route to %s" : "Route stops short of %s";
+            const auto written = std::snprintf(npc_status, sizeof(npc_status), text, npc_destination->name.c_str());
+            if (destination && npc && npc->approximate && written > 0 && written < int(sizeof(npc_status)))
+                std::snprintf(npc_status + written, sizeof(npc_status) - written, " (approx. location)");
+        }
         const char* status = autorun_start_failed ? "Autorun cannot start from here." :
             bake_percent == world_map_cache_failed ? "Could not read or write the world map cache." :
             bake_percent == world_map_generation_failed ? "Could not generate the world map." :
             bake_percent == -1 ? "Checking world map cache..." : bake_percent < 100 ? progress :
+            npc_destination ? npc_status :
             !have_terrain ? "Loading world map..." : pin_save_failed ? "Destination could not be saved." :
             !destination ? "Double-click the map to set a destination." : route.points.empty() ? "No route to this pin." :
             route.reaches_pin ? "Route to selected pin" : "The route stops short of the selected pin.";
         draw_text(font, int(port.left), int(port.bottom) + 3, status, gold, int(port.right));
         const int help_y = int(port.bottom) + 24;
-        const char* controls = route.points.size() > 1 && world_map_autorun_available() ?
+        const char* controls = !npc_destination && route.points.size() > 1 && world_map_autorun_available() ?
             "Enter = Autorun   2x LMB: Route   Drag: Move   Wheel: Zoom   RMB: Clear   Esc: Close" :
             "2x LMB: Route   Drag: Move   Wheel: Zoom   RMB: Clear   Esc: Close";
         draw_text(font, int(port.left), help_y, controls, ivory, int(port.right));
+        draw_npc_search(font);
         if (MapRect{0, 0, double(psizex - 1), double(psizey - 1)}.contains(cursor)) {
             constexpr Point heading{-0.5, -0.8660254037844386};
             constexpr double offset = marker_size * (0.5 - minimap::arrow_tip_uv);
@@ -823,6 +1125,7 @@ void close_world_map() noexcept {
     close_requested = false;
     wheel_steps = 0;
     first_click.reset();
+    npc_search = {};
     release_route_textures();
 }
 
@@ -836,6 +1139,8 @@ void reset_world_map() noexcept {
     bake_percent = -1;
     world_map_title.clear();
     destination.reset();
+    npc_destination.reset();
+    reset_map_npcs();
     set_world_map_autorun_input_enabled(false);
     route = {};
     route_line.clear();
@@ -857,12 +1162,14 @@ void clear_world_map_tiles() noexcept {
 }
 
 bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
-    const bool autorun = take_world_map_autorun_request();
+    const bool roster_changed = !ogame->IsOnPause() && refresh_map_npcs(world, *player);
+    if (roster_changed) update_npc_destination();
+    const bool autorun = take_world_map_autorun_request() && !npc_destination && !npc_search.open;
     const bool pressed = toggle_key && zinput && focused() && zinput->KeyPressed(toggle_key);
     const bool was_pressed = std::exchange(toggle_held, pressed);
     const bool toggle = pressed && !was_pressed;
     if (view && (close_requested || !can_open_map() || parent != screen || paused_game != ogame ||
-            !ogame->IsOnPause() || (toggle && !autorun) || !toggle_key)) {
+            !ogame->IsOnPause() || (toggle && !autorun && !npc_search.open) || !toggle_key)) {
         close_world_map();
         return false;
     }
@@ -871,12 +1178,11 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
             load_destination();
             destination_loaded = true;
             set_world_map_autorun_input_enabled(destination.has_value());
-            if (destination)
-                set_route(find_world_map_route(world, *player, position, *destination, world_top, world_bottom), position);
+            if (destination) set_route(route_to_destination(world, *player, position), position);
         }
         update_world_map_autorun();
         if (autorun && !toggle && destination && can_open_map() && !ogame->IsOnPause()) {
-            auto next_route = find_world_map_route(world, *player, position, *destination, world_top, world_bottom, true);
+            auto next_route = route_to_destination(world, *player, position, true);
             if (start_world_map_autorun(next_route, *player))
                 set_route(std::move(next_route), position);
             else
@@ -920,12 +1226,12 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
         camera.start_at({position.x, -position.z}, overview_level);
         camera_started = true;
     }
+    update_npc_search(roster_changed, search_layout().rows);
     read_pointer(width, height);
+    if (npc_search.dirty) update_npc_search(false, search_layout().rows);
     if (route_dirty) {
         release_route_textures();
-        set_route(destination ? find_world_map_route(world, *player, position, *destination, world_top, world_bottom) :
-            WorldMapRoute{}, position);
-        route_dirty = false;
+        set_route(route_to_destination(world, *player, position), position);
     }
     if (autorun && !route.points.empty()) {
         if (start_world_map_autorun(route, *player)) {

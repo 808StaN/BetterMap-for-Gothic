@@ -118,14 +118,15 @@ void rejoin_walking_route(oCWorld& world, oCNpc& hero, WorldMapRoute& route) {
         if (route.first_nonwalking_point) --*route.first_nonwalking_point;
     }
 }
-}
-
-WorldMapRoute find_world_map_route(oCWorld& world, oCNpc& hero, Vec3 position, minimap::Point pin,
-        float world_top, float world_bottom, bool resume_walking) {
+WorldMapRoute find_route(oCWorld& world, oCNpc& hero, Vec3 position, Vec3 target,
+        std::optional<Vec3> destination, bool target_has_height, bool resume_walking) {
     auto* net = world.wayNet;
-    if (!net) return {};
     const auto start_ground = nearby_ground(world, position);
     if (!start_ground) return {};
+    if (target_has_height && destination && minimap::world_map_route_distance(*start_ground, *destination) <= 300 &&
+            can_walk_connector(world, hero, *start_ground, *destination))
+        return {{*start_ground, *destination}, true, {}};
+    if (!net) return {};
 
     zCWaypoint* start{};
     for (const auto& candidate : closest_waypoints(*net, *start_ground, true)) {
@@ -138,9 +139,8 @@ WorldMapRoute find_world_map_route(oCWorld& world, oCNpc& hero, Vec3 position, m
     }
     if (!start) return {};
 
-    const auto destination = ground_at(world, float(pin.x), float(-pin.y), world_top, world_bottom);
-    const auto candidates = closest_waypoints(*net, destination.value_or(Vec3{float(pin.x), 0, float(-pin.y)}),
-        destination.has_value());
+    const auto candidates = closest_waypoints(*net, destination.value_or(target),
+        destination.has_value() || target_has_height);
     WorldMapRoute partial;
     for (const auto& candidate : candidates) {
         if (!candidate.waypoint) break;
@@ -162,5 +162,19 @@ WorldMapRoute find_world_map_route(oCWorld& world, oCNpc& hero, Vec3 position, m
     }
     if (resume_walking) rejoin_walking_route(world, hero, partial);
     return partial;
+}
+}
+
+WorldMapRoute find_world_map_route(oCWorld& world, oCNpc& hero, Vec3 position, minimap::Point pin,
+        float world_top, float world_bottom, bool resume_walking) {
+    if (!world.wayNet) return {};
+    const Vec3 target{float(pin.x), 0, float(-pin.y)};
+    return find_route(world, hero, position, target, ground_at(world, target.x, target.z, world_top, world_bottom),
+        false, resume_walking);
+}
+
+WorldMapRoute find_world_map_npc_route(oCWorld& world, oCNpc& hero, Vec3 position, Vec3 target,
+        bool resume_walking) {
+    return find_route(world, hero, position, target, nearby_ground(world, target), true, resume_walking);
 }
 }

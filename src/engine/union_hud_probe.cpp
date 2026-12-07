@@ -4,6 +4,7 @@
 #include "core/log.hpp"
 #include "engine/union_hud_probe.hpp"
 #include "engine/world_map.hpp"
+#include "engine/world_map_npcs.hpp"
 #include "engine/zoom_keys.hpp"
 #include "map/hud_layout.hpp"
 #include "map/route_stroke.hpp"
@@ -406,6 +407,18 @@ public:
         if (route_layer.texture && route_layer.half > 0) {
             const auto offset = rotation.to_screen(route_layer.offset);
             draw_hud_quad(renderer, route_layer.texture, {center.x + offset.x, center.y + offset.y}, route_layer.half, rotation);
+        }
+        if (navigation_ink) {
+            constexpr float radius = 4;
+            const auto reach = (std::max)(0.0, edge - radius - 2) / pixels_per_unit;
+            const auto origin = front_projection.position;
+            for (const auto& npc : map_npcs()) {
+                if (!interior_tiles.empty() && std::abs(npc.position.y - origin.y) >= 210) continue;
+                const double dx = npc.position.x - origin.x, dy = origin.z - npc.position.z;
+                if (dx * dx + dy * dy > reach * reach) continue;
+                const auto offset = rotation.to_screen({dx * pixels_per_unit, dy * pixels_per_unit});
+                draw_map_npc(renderer, *navigation_ink, {center.x + offset.x, center.y + offset.y}, radius, npc.approximate);
+            }
         }
         if (bezel_texture) draw_hud_quad(renderer, bezel_texture, center, half, rotation);
         draw_compass_labels(renderer, GetFont(), center, half, rotation);

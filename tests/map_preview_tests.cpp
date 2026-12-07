@@ -2,6 +2,7 @@
 #include "map/hud_layout.hpp"
 #include "map/hud_tile.hpp"
 #include "map/interior_plan.hpp"
+#include "map/npc_navigation.hpp"
 #include "map/route_stroke.hpp"
 #include "map/world_map.hpp"
 #include "map/world_map_walk.hpp"
@@ -46,6 +47,19 @@ int main() {
         "minimap accepts a rounded corner on the same floor without jumping to an overlapping floor");
     check(advance_world_map_route(partial_walk, {2, 0.5f}, {100, 0, 85}).next == partial_walk.size(),
         "minimap runs out of line at the last available point of a partial route");
+
+    check(npc_search_key("  \xA3" "ukasz  \x8C" "wi\xEA" "ty ") == "lukasz swiety" &&
+            npc_search_key("\xAF\xD3\xA3\xC6 \xA5\xCA\xD1\x8F") == "zolc aenz" &&
+            npc_search_key(" \t ").empty(),
+        "NPC search folds Polish Windows-1250 names, ignores case and collapses whitespace");
+    check(npc_routine_active(22 * 60, 6 * 60, 0) &&
+            !npc_routine_active(22 * 60, 6 * 60, 6 * 60) &&
+            npc_routine_active(8 * 60, 8 * 60, 18 * 60),
+        "overnight NPC routines wrap at midnight, and equal endpoints cover the day");
+    check(!npc_route_target_moved({0, 0, 0}, {125, 10, 125}) &&
+            npc_route_target_moved({0, 0, 0}, {150, 0, 150}) &&
+            npc_route_target_moved({0, 0, 0}, {0, 180, 0}),
+        "NPC rerouting ignores small movement and detects a change of floor at the same map point");
 
     Preview map({0, 0, 10});
     const Rgb red{240, 2, 20}, blue{10, 4, 240};
