@@ -18,10 +18,10 @@ using Attitude = MapNpcAttitude;
 
 constexpr int marker_side = 64, marker_radius = 28;
 constexpr std::array marker_colors{
-    minimap::Rgb{116, 218, 112}, // Friendly
+    minimap::Rgb{85, 201, 54},   // Friendly
     minimap::Rgb{249, 203, 112}, // Neutral
     minimap::Rgb{245, 139, 43},  // Angry
-    minimap::Rgb{229, 64, 74},   // Hostile
+    minimap::Rgb{229, 42, 34},   // Hostile
 };
 
 std::vector<MapNpc> npcs;

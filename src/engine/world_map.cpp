@@ -42,7 +42,7 @@ constexpr Rgb ink{22, 24, 21}, shadow{40, 31, 23}, brass{168, 130, 77},
     gold{249, 203, 112}, ivory{255, 236, 194}, untinted{255, 255, 255};
 constexpr Rgb search_highlight{79, 58, 34};
 constexpr char search_label[] = "Find a character";
-constexpr std::array npc_filter_labels{"Non-hostile", "Hostile"};
+constexpr std::array npc_filter_labels{"Non-enemies", "Enemies"};
 
 struct AtlasTile {
     HudTilePixels pixels;
@@ -589,14 +589,10 @@ void for_visible_tiles(const WorldMapCamera& viewpoint, int level, Visit visit) 
     }
 }
 
-int npc_legend_height(int width, int height) {
-    return width >= 320 && height >= 220 ? 21 : 0;
-}
-
 bool layout(WorldMapCamera& viewpoint, int width, int height) {
     if (width < 160 || height < 140) return false;
     const int margin = width < 800 ? 8 : 18;
-    viewpoint.viewport = {double(margin), 42, double(width - margin), double(height - 51 - npc_legend_height(width, height))};
+    viewpoint.viewport = {double(margin), 42, double(width - margin), double(height - 51)};
     viewpoint.constrain();
     return true;
 }
@@ -832,25 +828,6 @@ void draw_npc_search(zCFont* font, const SearchLayout& layout) {
     }
 }
 
-void draw_npc_legend(zCFont* font, int left, int top, int right) {
-    if (!font) return;
-    constexpr std::array entries{
-        std::pair{MapNpcAttitude::friendly, "Friendly"},
-        std::pair{MapNpcAttitude::neutral, "Neutral"},
-        std::pair{MapNpcAttitude::angry, "Angry"},
-        std::pair{MapNpcAttitude::hostile, "Hostile"},
-    };
-    const double center_y = top + font->GetFontY() * 0.5;
-    for (const auto& [attitude, label] : entries) {
-        const int label_left = left + 16;
-        const int label_right = label_left + text_width(font, label);
-        if (label_right > right) break;
-        draw_map_npc(*zrenderer, *white, npc_marker, {left + 6.0, center_y}, 5, attitude);
-        draw_text(font, label_left, top, label, ivory, right);
-        left = label_right + 14;
-    }
-}
-
 class AtlasView final : public zCView {
 public:
     AtlasView() : zCView(0, 0, 8192, 8192) {}
@@ -1008,10 +985,8 @@ public:
         draw_text(font, int(port.left), status_y, status, gold, status_right);
         if (distance_width)
             draw_text(font, int(port.right) - distance_width, status_y, distance, gold, int(port.right));
-        const int legend_height = npc_legend_height(psizex, psizey);
-        const int help_y = int(port.bottom) + 24 + legend_height;
+        const int help_y = int(port.bottom) + 24;
         const int help_left = int(port.left), help_right = int(port.right);
-        if (legend_height) draw_npc_legend(font, help_left, help_y - legend_height, help_right);
         const char* controls = route.points.size() > 1 && world_map_autorun_available() ?
             "Enter: Autorun   2x LMB: Route   Drag: Move   Wheel: Zoom   RMB: Clear   Esc: Close" :
             "2x LMB: Route   Drag: Move   Wheel: Zoom   RMB: Clear   Esc: Close";
