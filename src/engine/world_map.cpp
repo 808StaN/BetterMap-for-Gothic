@@ -782,7 +782,7 @@ void draw_npc_search(zCFont* font, const SearchLayout& layout) {
     const double icon_top = std::floor((button.top + button.bottom - search_icon_size) / 2);
     if (search_icon)
         quad(search_icon, {icon_left, icon_top, icon_left + search_icon_size, icon_top + search_icon_size},
-            {0, 0, 1, 1}, ivory);
+            {0, 0, 1, 1}, untinted);
     draw_text(font, int(icon_left) + search_icon_size + search_icon_gap, text_y(button), search_label,
         ivory, int(button.right) - search_button_padding);
     for (std::size_t i = 0; i < layout.filters.size(); ++i) {
@@ -1095,6 +1095,7 @@ void release_textures() {
 zCTexture* upload_search_icon() {
     constexpr int side = 64;
     constexpr double samples_per_pixel = double(side) / search_icon_size;
+    constexpr auto color = (std::uint32_t(ivory.r) << 16) | (std::uint32_t(ivory.g) << 8) | std::uint32_t(ivory.b);
     std::array<std::uint32_t, side * side> pixels;
     for (int y = 0; y < side; ++y) {
         for (int x = 0; x < side; ++x) {
@@ -1106,7 +1107,7 @@ zCTexture* upload_search_icon() {
             const double handle = std::hypot(px - handle_point, py - handle_point);
             const double distance = (std::min)(lens, handle);
             const double opacity = std::clamp(0.5 + (0.95 - distance) * samples_per_pixel, 0.0, 1.0);
-            pixels[y * side + x] = (std::uint32_t(opacity * 255 + 0.5) << 24) | 0x00ffffffu;
+            pixels[y * side + x] = (std::uint32_t(opacity * 255 + 0.5) << 24) | color;
         }
     }
     return upload_world_map_argb(pixels, side);
