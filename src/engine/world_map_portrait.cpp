@@ -25,9 +25,9 @@ using minimap::MapVertex;
 using minimap::Vec3;
 
 constexpr int vertex_limit = 16000, face_limit = 20000;
-constexpr int portrait_side = 64, render_side = 2 * portrait_side;
+constexpr int render_side = 2 * npc_portrait_size;
 constexpr ULONGLONG portrait_interval = 85;
-constexpr std::size_t portrait_limit = 8192; // At most 128 MiB of unique CPU pixels per world.
+constexpr std::size_t portrait_limit = 8192;
 using Pixels = std::vector<std::uint32_t>;
 struct CreatureAppearance {
     int instance;
@@ -328,23 +328,20 @@ struct Portrait {
         }
     }
 
-    Pixels rasterize(bool human, std::optional<Vec3> head) const {
+    Pixels rasterize() const {
         if (faces.empty()) return {};
         const double height = top - bottom, width = right - left;
         if (height <= 0 || width <= 0) return {};
-        // Frame humans around their head and shoulders, and fit creatures
-        // with a margin so their silhouette stays recognizable.
-        const minimap::Region region = human && head ?
-            minimap::Region{head->x, head->z - height * 0.1, height * 0.27} :
-            minimap::Region{(left + right) * 0.5, (bottom + top) * 0.5, (std::max)(height, width) * 0.55};
+        const minimap::Region region{
+            (left + right) * 0.5, (bottom + top) * 0.5, (std::max)(height, width) * 0.55};
         minimap::Preview preview(region, render_side);
         for (const auto& [points, color, texture] : faces)
             preview.add_surface(points[0], points[1], points[2], color, texture, texture && texture->has_transparency());
         if (!preview.coverage()) return {};
         const auto pixels = preview.overlay_pixels();
-        Pixels argb(portrait_side * portrait_side);
-        for (int y = 0; y < portrait_side; ++y) {
-            for (int x = 0; x < portrait_side; ++x) {
+        Pixels argb(npc_portrait_size * npc_portrait_size);
+        for (int y = 0; y < npc_portrait_size; ++y) {
+            for (int x = 0; x < npc_portrait_size; ++x) {
                 unsigned hits{}, red{}, green{}, blue{};
                 for (int dy = 0; dy < 2; ++dy) {
                     for (int dx = 0; dx < 2; ++dx) {
@@ -356,7 +353,7 @@ struct Portrait {
                         blue += color.b;
                     }
                 }
-                if (hits) argb[y * portrait_side + x] = ((hits * 255 / 4) << 24) |
+                if (hits) argb[y * npc_portrait_size + x] = ((hits * 255 / 4) << 24) |
                     ((red / hits) << 16) | ((green / hits) << 8) | (blue / hits);
             }
         }
@@ -432,15 +429,9 @@ Pixels render_portrait(oCNpc& npc, const char*& failure) {
     const auto unit_scale = [](float scale) { return std::isfinite(scale) && scale > 0 ? scale : 1.f; };
     const Vec3 scale{unit_scale(npc.model_scale[0]), unit_scale(npc.model_scale[1]), unit_scale(npc.model_scale[2])};
     Portrait portrait;
-    std::optional<Vec3> head;
     for (int i = 0; i < model->nodeList.GetNum(); ++i) {
         const auto* node = model->nodeList[i];
         const auto& transform = bones[i];
-        const auto* name = node->protoNode->nodeName.ToChar();
-        if (name && _stricmp(name, "BIP01 HEAD") == 0) {
-            const auto origin = transform * zVEC3(0, 0, 0);
-            head = Vec3{-origin[0] * scale.x, origin[2] * scale.z, origin[1] * scale.y};
-        }
         const auto* node_visual = node->nodeVisual;
         if (!node_visual) continue;
         const zCProgMeshProto* mesh{};
@@ -471,7 +462,7 @@ Pixels render_portrait(oCNpc& npc, const char*& failure) {
         }
         portrait.add_mesh(*skin, positions, nullptr, skin_texture_state(*model, *skin), scale);
     }
-    auto pixels = portrait.rasterize(npc.IsHuman() != 0, head);
+    auto pixels = portrait.rasterize();
     if (pixels.empty()) failure = "no renderable portrait geometry";
     return pixels;
 }
@@ -611,7 +602,7 @@ void upload_map_npc_portrait(MapNpcId id) {
     if (!pixels || pixels == uploaded_pixels || now < next_upload || zrenderer->GetSurfaceLost()) return;
     // The uploader consumes the reusable texture if locking or uploading fails.
     auto* reusable = std::exchange(uploaded_texture, nullptr);
-    if (auto* texture = upload_world_map_argb(*pixels, portrait_side, reusable)) {
+    if (auto* texture = upload_world_map_argb(*pixels, npc_portrait_size, reusable)) {
         uploaded_texture = texture;
         uploaded_pixels = pixels;
     } else {

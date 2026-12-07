@@ -22,6 +22,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <tuple>
 
 namespace Gothic_II_Addon {
@@ -41,7 +42,7 @@ constexpr ULONGLONG detail_fade_ms = 200;
 constexpr double marker_size = 27.0;
 constexpr float npc_marker_radius = 10;
 constexpr ULONGLONG npc_hover_delay_ms = 180;
-constexpr int npc_portrait_size = 64;
+constexpr int tooltip_padding = 8, tooltip_portrait_gap = 8;
 constexpr Rgb ink{22, 24, 21}, shadow{40, 31, 23}, brass{168, 130, 77},
     gold{249, 203, 112}, ivory{255, 236, 194}, untinted{255, 255, 255};
 constexpr Rgb search_highlight{79, 58, 34};
@@ -326,14 +327,16 @@ struct SearchLayout {
     }
 };
 
-int text_width(zCFont* font, const char* text) {
+int glyph_width(zCFont& font, unsigned char glyph) {
+    int width{};
+    zVEC2 uv1, uv2;
+    return font.GetFontData(glyph, width, uv1, uv2) ? width : 0;
+}
+
+int text_width(zCFont* font, std::string_view text) {
     int total{};
     if (!font) return total;
-    for (; *text; ++text) {
-        int width{};
-        zVEC2 uv1, uv2;
-        if (font->GetFontData(static_cast<unsigned char>(*text), width, uv1, uv2)) total += width;
-    }
+    for (unsigned char glyph : text) total += glyph_width(*font, glyph);
     return total;
 }
 
@@ -749,15 +752,15 @@ void draw_arrow(zCTexture* texture, Point center, Point heading, Rgb fallback) {
     zrenderer->DrawPolySimple(texture, shape.data(), int(shape.size()));
 }
 
-void draw_text(zCFont* font, int x, int y, const char* text, Rgb color, int right) {
+void draw_text(zCFont* font, int x, int y, std::string_view text, Rgb color, int right) {
     if (!font || !font->GetFontTexture()) return;
     const int height = font->GetFontY();
-    for (; *text; ++text) {
+    for (unsigned char glyph : text) {
         int width{};
         zVEC2 uv1, uv2;
-        if (!font->GetFontData(static_cast<unsigned char>(*text), width, uv1, uv2)) continue;
+        if (!font->GetFontData(glyph, width, uv1, uv2)) continue;
         if (x + width > right) break;
-        if (*text != ' ')
+        if (glyph != ' ')
             zrenderer->DrawTile(font->GetFontTexture(), zVEC2(float(x), float(y)),
                 zVEC2(float(x + width), float(y + height)), 1, uv1, uv2, native_color(color));
         x += width;
@@ -799,9 +802,34 @@ void update_npc_hover(ULONGLONG now) {
     }
 }
 
-bool npc_portrait_fits() {
+int npc_portrait_display_size() {
     const auto& port = camera.viewport;
-    return port.width() >= npc_portrait_size + 114 && port.height() >= npc_portrait_size + 18;
+    constexpr int min_portrait = 48, min_text = 90, inset = 2 * tooltip_padding + 2;
+    const int size = (std::min)({npc_portrait_size, int(port.height()) - inset,
+        int(port.width()) - inset - tooltip_portrait_gap - min_text});
+    return size >= min_portrait ? size : 0;
+}
+
+std::vector<std::string_view> wrap_npc_name(zCFont& font, std::string_view name, int max_width) {
+    std::vector<std::string_view> lines;
+    while (!name.empty()) {
+        std::size_t fit = 0, last_space = std::string_view::npos;
+        int width = 0;
+        for (; fit < name.size(); ++fit) {
+            if (name[fit] == ' ' && fit > 0) last_space = fit;
+            const int advance = glyph_width(font, static_cast<unsigned char>(name[fit]));
+            if (width + advance > max_width) break;
+            width += advance;
+        }
+        if (fit < name.size() && last_space != std::string_view::npos) fit = last_space;
+        fit = (std::max)(std::size_t{1}, fit);
+        lines.push_back(name.substr(0, fit));
+        name.remove_prefix(fit);
+        const auto next_word = name.find_first_not_of(' ');
+        if (next_word == std::string_view::npos) break;
+        name.remove_prefix(next_word);
+    }
+    return lines;
 }
 
 void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
@@ -809,19 +837,42 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     const auto* npc = find_map_npc(*hovered_npc);
     if (!npc) return;
 
-    constexpr int pad = 8, gap = 6;
+    constexpr int pad = tooltip_padding, distance_gap = 3;
     char details[32];
     std::snprintf(details, sizeof(details), "%.0f m", npc_distance(*npc));
-    auto* portrait = npc_portrait_fits() ? map_npc_portrait_texture(npc->id) : nullptr;
+    auto* portrait = map_npc_portrait_texture(npc->id);
+    int portrait_size = portrait ? npc_portrait_display_size() : 0;
     const auto& port = camera.viewport;
     const int font_height = font->GetFontY();
-    const int text_height = 2 * font_height + 3;
-    if (port.width() < 2 * pad + 1 || port.height() < text_height + 2 * pad + 2) return;
-    const int portrait_width = portrait ? npc_portrait_size + gap : 0;
-    const int width = (std::min)({int(port.width()) - 2, 300, 2 * pad + portrait_width +
-        (std::max)(text_width(font, details), text_width(font, npc->name.c_str()))});
-    const int height = 2 * pad + (std::max)(text_height, portrait ? npc_portrait_size : 0);
-    if (int(port.height()) < height + 2) return;
+    const int available_width = int(port.width()) - 2 - 2 * pad;
+    const int available_height = int(port.height()) - 2 - 2 * pad;
+    const int distance_width = text_width(font, details);
+    if (font_height <= 0 || available_width < distance_width || available_height < 2 * font_height + distance_gap) return;
+
+    int portrait_width = portrait_size ? portrait_size + tooltip_portrait_gap : 0;
+    int text_limit = available_width - portrait_width;
+    auto lines = wrap_npc_name(*font, npc->name, text_limit);
+    const auto max_name_lines = std::size_t((available_height - font_height - distance_gap) / font_height);
+    if (portrait_width && (text_limit < distance_width || lines.size() > max_name_lines)) {
+        portrait_size = portrait_width = 0;
+        text_limit = available_width;
+        lines = wrap_npc_name(*font, npc->name, text_limit);
+    }
+    std::string overflow_line;
+    if (lines.size() > max_name_lines) {
+        lines.resize(max_name_lines);
+        auto last = lines.back();
+        const int ellipsis = text_width(font, "...");
+        while (!last.empty() && text_width(font, last) + ellipsis > text_limit) last.remove_suffix(1);
+        overflow_line = last;
+        overflow_line += "...";
+        lines.back() = overflow_line;
+    }
+    int content_width = distance_width;
+    for (const auto line : lines) content_width = (std::max)(content_width, text_width(font, line));
+    const int width = 2 * pad + portrait_width + (std::min)(content_width, text_limit);
+    const int text_height = (int(lines.size()) + 1) * font_height + distance_gap;
+    const int height = 2 * pad + (std::max)(text_height, portrait_size);
     constexpr int cursor_gap = 15;
     const int left = std::clamp(int(cursor.x) + cursor_gap + width < port.right ?
         int(cursor.x) + cursor_gap : int(cursor.x) - cursor_gap - width, int(port.left) + 1, int(port.right) - width - 1);
@@ -831,18 +882,19 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
     fill(card, brass);
     fill({card.left + 1, card.top + 1, card.right - 1, card.bottom - 1}, shadow);
-    if (portrait) {
-        const double x = card.left + pad, y = std::floor(card.top + (height - npc_portrait_size) / 2.0);
-        const MapRect image{x, y, x + npc_portrait_size, y + npc_portrait_size};
-        fill({x - 1, y - 1, image.right + 1, image.bottom + 1}, brass);
-        fill(image, ink);
-        zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
+    zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
+    if (portrait_size) {
+        const double x = card.left + pad, y = std::floor(card.top + (height - portrait_size) / 2.0);
+        const MapRect image{x, y, x + portrait_size, y + portrait_size};
         quad(portrait, image, {0, 0, 1, 1}, untinted);
     }
-    zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
-    const int x = left + pad + portrait_width, y = top + (height - text_height) / 2;
-    draw_text(font, x, y, npc->name.c_str(), gold, left + width - pad);
-    draw_text(font, x, y + font_height + 3, details, ivory, left + width - pad);
+    const int x = left + pad + portrait_width, right = left + width - pad;
+    int y = top + (height - text_height) / 2;
+    for (const auto line : lines) {
+        draw_text(font, x, y, line, gold, right);
+        y += font_height;
+    }
+    draw_text(font, x, y + distance_gap, details, ivory, right);
 }
 
 void draw_npc_search(zCFont* font, const SearchLayout& layout) {
@@ -1518,7 +1570,7 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     const auto now = GetTickCount64();
     update_npc_hover(now);
     prepare_map_npc_portrait(world, hovered_npc);
-    if (hovered_npc && now - npc_hover_since >= npc_hover_delay_ms && npc_portrait_fits())
+    if (hovered_npc && now - npc_hover_since >= npc_hover_delay_ms && npc_portrait_display_size())
         upload_map_npc_portrait(*hovered_npc);
     return true;
 }
