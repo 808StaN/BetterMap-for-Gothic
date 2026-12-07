@@ -63,6 +63,7 @@ zCTexture* white{};
 zCTexture* hero_arrow{};
 zCTexture* mouse_arrow{};
 zCTexture* destination_pin{};
+zCTexture* npc_marker{};
 constexpr int route_tile_side = 128;
 std::map<TileKey, zCTexture*> route_textures;
 std::optional<std::array<double, 7>> route_projection;
@@ -73,6 +74,7 @@ std::uint64_t frame{};
 std::uint64_t world_identity{};
 bool world_ready{}, camera_started{}, destination_loaded{}, close_requested{}, pin_save_failed{};
 bool animations_enabled = true;
+bool show_npc_markers{};
 int toggle_key = KEY_F7;
 bool toggle_held = true;
 int wheel_steps{};
@@ -708,20 +710,31 @@ void draw_text(zCFont* font, int x, int y, const char* text, Rgb color, int righ
 void draw_npc_search(zCFont* font, const SearchLayout& layout) {
     const auto& button = layout.button;
     const auto& panel = layout.panel;
+    const auto& field = layout.field;
     const auto font_height = font ? font->GetFontY() : 0;
     const auto text_y = [&](const MapRect& rect) { return int(rect.top + (rect.height() - font_height) / 2); };
+    const int count = int(npc_search.hits.size());
+
+    zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
     fill(button, npc_search.open || button.contains(cursor) ? search_highlight : shadow);
     fill({button.left, button.bottom - 1, button.right, button.bottom}, brass);
+    if (npc_search.open) {
+        fill(panel, shadow);
+        fill({panel.left, panel.top, panel.right, panel.top + 1}, brass);
+        fill(field, ink);
+        fill({field.left, field.bottom - 1, field.right, field.bottom}, brass);
+        for (int i = 0; i < layout.rows && npc_search.first + i < count; ++i) {
+            const auto row = layout.row(i);
+            if (npc_search.first + i == npc_search.selected || row.contains(cursor)) fill(row, search_highlight);
+        }
+    }
+
+    zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
     draw_text(font, int(button.left) + 11, text_y(button), search_label, gold, int(button.right));
     if (!npc_search.open) return;
 
-    fill(panel, shadow);
-    fill({panel.left, panel.top, panel.right, panel.top + 1}, brass);
     const int left = int(panel.left) + 12, right = int(panel.right) - 12;
     draw_text(font, left, layout.title_y, search_label, ivory, right);
-    const auto& field = layout.field;
-    fill(field, ink);
-    fill({field.left, field.bottom - 1, field.right, field.bottom}, brass);
     if (!npc_search.length) {
         draw_text(font, left, text_y(field), "Type part of a name", gold, right);
     } else {
@@ -740,7 +753,6 @@ void draw_npc_search(zCFont* font, const SearchLayout& layout) {
         fill({double(left + width - 8), field.top + 5, double(left + width - 7), field.bottom - 5}, gold);
     }
 
-    const int count = int(npc_search.hits.size());
     if (!count && npc_search.length)
         draw_text(font, left, text_y(layout.row(0)), "No matching NPCs here", ivory, right);
     for (int i = 0; i < layout.rows && npc_search.first + i < count; ++i) {
@@ -749,8 +761,7 @@ void draw_npc_search(zCFont* font, const SearchLayout& layout) {
         const auto& hit = npc_search.hits[index];
         const auto* npc = find_map_npc(hit.id);
         if (!npc) continue;
-        if (index == npc_search.selected || row.contains(cursor)) fill(row, search_highlight);
-        draw_map_npc(*zrenderer, *white, {row.left + 9, row.top + row.height() / 2}, 5);
+        draw_map_npc(*zrenderer, *white, npc_marker, {row.left + 9, row.top + row.height() / 2}, 5);
         char distance[24];
         std::snprintf(distance, sizeof(distance), "%.0f m", hit.meters);
         const int distance_left = (std::max)(left + 30, right - text_width(font, distance));
@@ -859,16 +870,17 @@ public:
             }
             have_terrain = true;
         }
-        renderer.SetAlphaBlendFactor(factor);
+        renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
+        renderer.SetAlphaBlendFactor(1.0f);
 
         const auto& port = camera.viewport;
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
         draw_route();
-        if (camera.scale() >= 0.045) {
+        if (show_npc_markers) {
             for (const auto& npc : map_npcs()) {
                 if (npc_destination && npc_destination->id == npc.id) continue;
                 const auto point = camera.project(npc.on_map());
-                if (port.contains(point)) draw_map_npc(renderer, *white, point, 5);
+                if (port.contains(point)) draw_map_npc(renderer, *white, npc_marker, point, 5);
             }
         }
         if (destination) {
@@ -941,6 +953,7 @@ public:
             draw_arrow(mouse_arrow, {cursor.x - heading.x * offset, cursor.y - heading.y * offset}, heading, untinted);
         }
 
+        renderer.SetAlphaBlendFactor(factor);
         renderer.SetAlphaBlendSource(alpha_source);
         renderer.SetAlphaBlendFunc(alpha);
         renderer.SetBilerpFilterEnabled(bilinear);
@@ -1006,6 +1019,7 @@ void prepare_route_textures(ULONGLONG now) {
 
 void release_textures() {
     release_texture(white);
+    release_texture(npc_marker);
     release_texture(hero_arrow);
     release_texture(mouse_arrow);
     release_texture(destination_pin);
@@ -1020,6 +1034,7 @@ void release_textures() {
 }
 
 void upload_map_art() {
+    npc_marker = upload_map_npc_marker();
     constexpr int arrow_side = minimap::arrow_texture_size;
     std::array<std::uint32_t, arrow_side * arrow_side> arrow;
     const auto upload_arrow = [&](bool white_faces) {
@@ -1204,6 +1219,7 @@ void reset_world_map() noexcept {
     route_progress = {};
     next_route_search = 0;
     world_ready = camera_started = destination_loaded = pin_save_failed = false;
+    show_npc_markers = false;
 }
 
 const minimap::WorldMapPyramid& world_map_pyramid() noexcept { return *pyramid; }
@@ -1285,6 +1301,8 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     update_npc_search(roster_changed, search.rows);
     read_pointer(width, height, search);
     if (npc_search.dirty) update_npc_search(false, search.rows);
+    // Keep markers stable around the visibility threshold when zoom or screen size changes slightly.
+    show_npc_markers = camera.scale() >= (show_npc_markers ? 0.040 : 0.045);
     if (route_dirty) {
         release_route_textures();
         set_route(route_to_destination(world, *player, position), position);

@@ -2,10 +2,12 @@
 #include <ZenGin/zGothicAPI.h>
 
 #include "core/log.hpp"
+#include "engine/world_map.hpp"
 #include "engine/world_map_npcs.hpp"
 #include "map/npc_navigation.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <unordered_map>
 
@@ -146,8 +148,36 @@ const MapNpc* find_map_npc(MapNpcId id) noexcept {
     return it != npcs.end() && it->id == id ? &*it : nullptr;
 }
 
-void draw_map_npc(zCRenderer& renderer, zCTexture& white, minimap::Point center, float radius) {
+zCTexture* upload_map_npc_marker() {
+    constexpr int side = 32;
+    constexpr int radius = 14; // Transparent padding keeps the filtered edge inside the sprite.
+    constexpr std::uint32_t outline = 0x281f17, gold = 0xf9cb70;
+    std::array<std::uint32_t, side * side> pixels;
+    for (int y = 0; y < side; ++y) {
+        for (int x = 0; x < side; ++x) {
+            const auto across = std::abs(x + 0.5 - side / 2) + std::abs(y + 0.5 - side / 2);
+            const auto opacity = std::clamp(0.5 + (radius - across) / 3.0, 0.0, 1.0);
+            pixels[y * side + x] = (std::uint32_t(opacity * 255 + 0.5) << 24) |
+                (across <= radius * 0.68 ? gold : outline);
+        }
+    }
+    return upload_world_map_argb(pixels, side);
+}
+
+void draw_map_npc(zCRenderer& renderer, zCTexture& white, zCTexture* marker, minimap::Point center, float radius) {
     const float x = float(center.x), y = float(center.y);
+    if (marker) {
+        const auto half = radius * (16.f / 14.f);
+        const zCOLOR color(255, 255, 255, 255);
+        zTRndSimpleVertex vertices[]{
+            {zVEC2(x - half, y - half), 1.0f, zVEC2(0, 0), color},
+            {zVEC2(x + half, y - half), 1.0f, zVEC2(1, 0), color},
+            {zVEC2(x + half, y + half), 1.0f, zVEC2(1, 1), color},
+            {zVEC2(x - half, y + half), 1.0f, zVEC2(0, 1), color},
+        };
+        renderer.DrawPolySimple(marker, vertices, int(std::size(vertices)));
+        return;
+    }
     const auto diamond = [&](float size, zCOLOR color) {
         zTRndSimpleVertex vertices[]{
             {zVEC2(x, y - size), 1.0f, zVEC2(0.5f, 0.5f), color},
@@ -157,8 +187,10 @@ void draw_map_npc(zCRenderer& renderer, zCTexture& white, minimap::Point center,
         };
         renderer.DrawPolySimple(&white, vertices, int(std::size(vertices)));
     };
-    const zCOLOR outline(40, 31, 23, 255);
-    diamond(radius, outline);
+    const auto alpha = renderer.GetAlphaBlendFunc();
+    renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
+    diamond(radius, zCOLOR(40, 31, 23, 255));
     diamond(radius - 1.5f, zCOLOR(249, 203, 112, 255));
+    renderer.SetAlphaBlendFunc(alpha);
 }
 }

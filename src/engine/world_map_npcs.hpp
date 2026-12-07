@@ -34,5 +34,6 @@ void reset_map_npcs() noexcept;
 std::span<const MapNpc> map_npcs() noexcept;
 double map_npc_marker_fraction() noexcept;
 const MapNpc* find_map_npc(MapNpcId id) noexcept;
-void draw_map_npc(zCRenderer& renderer, zCTexture& white, minimap::Point center, float radius);
+zCTexture* upload_map_npc_marker();
+void draw_map_npc(zCRenderer& renderer, zCTexture& white, zCTexture* marker, minimap::Point center, float radius);
 }

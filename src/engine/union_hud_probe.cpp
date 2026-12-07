@@ -38,6 +38,7 @@ zCTexture* bezel_texture{};
 zCTexture* arrow_texture{};
 zCTexture* navigation_pin{};
 zCTexture* navigation_ink{};
+zCTexture* npc_marker{};
 bool navigation_textures_tried{};
 bool solid_arrow{};
 zCRenderer* texture_renderer{};
@@ -67,6 +68,7 @@ struct FloorTile {
 };
 std::map<minimap::TileKey, TerrainTile> tiles;
 std::map<minimap::TileKey, FloorTile> interior_tiles;
+bool showing_floor{};
 ULONGLONG fade_until{};
 bool last_upload_fading{};
 bool animations_enabled = true;
@@ -384,6 +386,7 @@ public:
         auto& renderer = *zrenderer;
         const auto alpha = renderer.GetAlphaBlendFunc();
         const auto alpha_source = renderer.GetAlphaBlendSource();
+        const auto alpha_factor = renderer.GetAlphaBlendFactor();
         const auto depth_compare = renderer.GetZBufferCompare();
         const auto depth_write = renderer.GetZBufferWriteEnabled();
         const auto fog = renderer.GetFog();
@@ -393,6 +396,7 @@ public:
         renderer.SetFog(false);
         renderer.SetBilerpFilterEnabled(true);
         renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
+        renderer.SetAlphaBlendFactor(1.0f);
         renderer.SetAlphaBlendFunc(format == HudFormat::square ? zRND_ALPHA_FUNC_NONE : zRND_ALPHA_FUNC_BLEND);
         if (format == HudFormat::square && follow_heading)
             draw_square_fallback(renderer, front_texture, center, half, rotation);
@@ -417,7 +421,7 @@ public:
             const auto reach = (std::max)(0.0, edge - radius - 2) / pixels_per_unit;
             for (const auto& npc : map_npcs()) {
                 if (navigation.npc == npc.id ||
-                        (!interior_tiles.empty() && std::abs(npc.position.y - front_projection.position.y) >= 210))
+                        (showing_floor && std::abs(npc.position.y - live_position.y) >= 210))
                     continue;
                 if (std::abs(npc.position.x - live_position.x) > reach + 160 ||
                         std::abs(npc.position.z - live_position.z) > reach + 160) continue;
@@ -425,7 +429,7 @@ public:
                 const double dx = point.x - live_position.x, dy = live_position.z - point.z;
                 if (dx * dx + dy * dy > reach * reach) continue;
                 const auto offset = rotation.to_screen({dx * pixels_per_unit, dy * pixels_per_unit});
-                draw_map_npc(renderer, *navigation_ink, {center.x + offset.x, center.y + offset.y}, radius);
+                draw_map_npc(renderer, *navigation_ink, npc_marker, {center.x + offset.x, center.y + offset.y}, radius);
             }
         }
         if (bezel_texture) draw_hud_quad(renderer, bezel_texture, center, half, rotation);
@@ -451,6 +455,7 @@ public:
             if (solid_arrow) renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
         }
 
+        renderer.SetAlphaBlendFactor(alpha_factor);
         renderer.SetAlphaBlendSource(alpha_source);
         renderer.SetAlphaBlendFunc(alpha);
         renderer.SetBilerpFilterEnabled(bilinear);
@@ -820,6 +825,7 @@ std::uint16_t pack_argb4444(std::uint32_t pixel) {
 void prepare_navigation_textures() {
     if (navigation_textures_tried || (!world_map_navigation().destination && map_npcs().empty())) return;
     navigation_textures_tried = true;
+    npc_marker = upload_map_npc_marker();
     navigation_ink = upload_surface(zRND_TEX_FORMAT_RGB_565, 16, nullptr,
         [](unsigned char* buffer, int pitch, int row_bytes) {
             for (int y = 0; y < 16; ++y) std::memset(buffer + y * pitch, 255, row_bytes);
@@ -962,6 +968,7 @@ void release_panel() noexcept {
     if (auto* texture = std::exchange(arrow_texture, nullptr)) texture->Release();
     if (auto* texture = std::exchange(navigation_pin, nullptr)) texture->Release();
     if (auto* texture = std::exchange(navigation_ink, nullptr)) texture->Release();
+    if (auto* texture = std::exchange(npc_marker, nullptr)) texture->Release();
     if (route_layer.texture) route_layer.texture->Release();
     route_layer = {};
     navigation_textures_tried = false;
@@ -1188,6 +1195,7 @@ static InteriorTilePixels floor_at_time(const FloorTile& tile, ULONGLONG now) {
 }
 
 void set_union_hud_interior(std::optional<InteriorTileSet> next, bool switch_floor) {
+    showing_floor = next.has_value();
     const auto now = animations_enabled ? terrain_time_ms() : 0;
     bool changed{};
     const auto transition = [&](FloorTile& tile, const InteriorTilePixels& target) {
@@ -1549,6 +1557,7 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
 void __cdecl remove_union_hud_probe() noexcept {
     tiles.clear();
     interior_tiles.clear();
+    showing_floor = false;
     live_position = {};
     live_heading = {};
     attached_dimensions = {};
