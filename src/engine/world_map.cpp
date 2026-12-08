@@ -113,6 +113,7 @@ int overview_level{}, bake_percent{-1};
 std::string world_map_title;
 WorldMapCamera camera;
 WorldMapCamera surface_camera;
+std::optional<WorldMapCamera> interior_camera;
 MapRect world_bounds{};
 bool enclosed_world{}, interior_view{};
 std::uint64_t interior_epoch{};
@@ -182,21 +183,30 @@ void update_interior_bounds(bool reset) {
     const double old_scale = camera.scale();
     camera.bounds = bounds;
     if (reset) {
-        camera.zoom = 1;
-        camera.center = {x, -z};
-    } else {
-        camera.zoom = 1;
-        if (old_scale > 0 && camera.scale() > 0)
-            camera.zoom = std::clamp(old_scale / camera.scale(), 1.0, camera.maximum_zoom(overview_level));
+        camera.start_at({hero_position.x, -hero_position.z}, overview_level);
+        return;
     }
+    camera.zoom = 1;
+    if (old_scale > 0 && camera.scale() > 0)
+        camera.zoom = std::clamp(old_scale / camera.scale(), 1.0, camera.maximum_zoom(overview_level));
     camera.constrain();
 }
 
 void show_interior(bool enabled) {
-    if (enabled && !interior_view) surface_camera = camera;
-    if (!enabled && interior_view) camera = surface_camera;
+    if (enabled && !interior_view) {
+        surface_camera = camera;
+        if (interior_camera) {
+            camera = *interior_camera;
+            camera.viewport = surface_camera.viewport;
+            camera.constrain();
+        }
+    }
+    if (!enabled && interior_view) {
+        if (world_map_interior_plan()) interior_camera = camera;
+        camera = surface_camera;
+    }
     interior_view = enabled;
-    if (enabled) update_interior_bounds(true);
+    if (enabled) update_interior_bounds(!interior_camera);
     first_click.reset();
     hovered_npc.reset();
     route_projection.reset();
@@ -1763,6 +1773,7 @@ void reset_world_map() noexcept {
     world_map_title.clear();
     destination.reset();
     destination_floor.reset();
+    interior_camera.reset();
     interior_epoch = 0;
     npc_destination.reset();
     reset_map_npcs();
@@ -1793,6 +1804,7 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     const bool interior_changed = interior_epoch != epoch;
     if (interior_changed) {
         interior_epoch = epoch;
+        interior_camera.reset();
         clear_interior_tiles();
         if (interior_view && !enclosed_world && !world_map_interior_plan()) show_interior(false);
     }
