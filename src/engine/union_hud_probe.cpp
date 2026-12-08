@@ -79,6 +79,7 @@ minimap::Point live_heading{};
 bool tiles_changed{};
 bool upload_failed{};
 enum class HudFormat { full_color, layered, dithered, square };
+constexpr bool minimap_argb8888_only = true; // Temporary texture diagnostic.
 HudFormat format{};
 struct TerrainProjection {
     minimap::Vec3 position;
@@ -760,7 +761,8 @@ TerrainFrame terrain_frame;
 bool worker_start_failed{};
 
 template<class Write>
-zCTexture* upload_surface(zTRnd_TextureFormat pixel_format, int size, zCTexture* reusable, Write write) {
+zCTexture* upload_surface(zTRnd_TextureFormat pixel_format, int size, zCTexture* reusable, Write write,
+        int* accepted_pitch = nullptr) {
     auto* texture = reusable ? reusable : zrenderer->CreateTexture();
     if (!texture) return nullptr;
     const bool alpha = pixel_format != zRND_TEX_FORMAT_RGB_565;
@@ -784,12 +786,16 @@ zCTexture* upload_surface(zTRnd_TextureFormat pixel_format, int size, zCTexture*
         actual.texFormat == pixel_format && actual.sizeX == size && actual.sizeY == size;
     if (ready) write(static_cast<unsigned char*>(buffer), pitch, row_bytes);
     const bool unlocked = texture->Unlock() != 0;
-    if (unlocked && ready && texture->cacheState == zRES_CACHED_IN) return texture;
+    if (unlocked && ready && texture->cacheState == zRES_CACHED_IN) {
+        if (accepted_pitch) *accepted_pitch = pitch;
+        return texture;
+    }
     if (alpha) {
         char message[192];
-        std::snprintf(message, sizeof(message), "union-hud: dial upload failed (size=%d format=%d actual=%d configured=%d buffer=%d pitch=%d unlock=%d cache=%u)",
+        std::snprintf(message, sizeof(message),
+            "union-hud: texture upload failed (size=%d format=%d actual=%d configured=%d buffer=%d pitch=%d need=%d unlock=%d cache=%u)",
             size, int(pixel_format), configured ? int(actual.texFormat) : -1, int(configured), int(allocated && buffer),
-            pitch, int(unlocked), unsigned(texture->cacheState));
+            pitch, row_bytes, int(unlocked), unsigned(texture->cacheState));
         log_line(message);
     }
     texture->Release();
@@ -797,7 +803,8 @@ zCTexture* upload_surface(zTRnd_TextureFormat pixel_format, int size, zCTexture*
 }
 
 zCTexture* upload_preview(minimap::Vec3 position, HudFormat mode, int size, minimap::HudDial geometry,
-        zCTexture* reusable = nullptr, const TerrainFrame* frame = nullptr, double* compose_ms = nullptr) {
+        zCTexture* reusable = nullptr, const TerrainFrame* frame = nullptr, double* compose_ms = nullptr,
+        int* accepted_pitch = nullptr) {
     const auto pixel_format = mode == HudFormat::full_color ? zRND_TEX_FORMAT_ARGB_8888 :
         mode == HudFormat::layered ? zRND_TEX_FORMAT_ARGB_1555 :
         mode == HudFormat::dithered ? zRND_TEX_FORMAT_ARGB_4444 : zRND_TEX_FORMAT_RGB_565;
@@ -810,7 +817,7 @@ zCTexture* upload_preview(minimap::Vec3 position, HudFormat mode, int size, mini
             compose_terrain(buffer, pitch, terrain_request(position, mode, geometry, size));
             if (compose_ms) *compose_ms += elapsed_ms(start, Clock::now());
         }
-    });
+    }, accepted_pitch);
 }
 
 zCTexture* upload_bezel(int size, minimap::HudDial geometry) {
@@ -1030,7 +1037,8 @@ bool attach_panel(HudDimensions dimensions, HudFormat mode, zCTexture* texture, 
 bool rebuild_panel(HudDimensions dimensions, minimap::Vec3 position) {
     const auto geometry = dimensions.dial();
     const auto try_upload = [&](HudFormat mode, int size) {
-        auto* texture = upload_preview(position, mode, size, geometry);
+        int pitch{};
+        auto* texture = upload_preview(position, mode, size, geometry, nullptr, nullptr, nullptr, &pitch);
         if (!texture) return false;
         zCTexture* rim{};
         int rim_size = 0;
@@ -1043,21 +1051,29 @@ bool rebuild_panel(HudDimensions dimensions, minimap::Vec3 position) {
         }
         const bool attached = (mode != HudFormat::layered || rim) && attach_panel(dimensions, mode, texture, rim);
         if (rim) rim->Release();
-        texture->Release(); // The panel keeps its own reference.
         if (attached) {
             terrain_size = size;
             char message[192];
-            std::snprintf(message, sizeof(message), "union-hud: live screen view attached (size=%d%%, side=%dpx, terrain=%d, format=%d, bezel=%d, tick=%llu)",
-                hud_size_percent, screen->nay(dimensions.height), size, int(mode), rim_size, GetTickCount64());
+            std::snprintf(message, sizeof(message),
+                "union-hud: live screen view attached (size=%d%%, side=%dpx, terrain=%d, format=%d, textureFormat=%d, pitch=%d, bezel=%d)",
+                hud_size_percent, screen->nay(dimensions.height), size, int(mode),
+                int(texture->GetTextureInfo().texFormat), pitch, rim_size);
             log_line(message);
         }
+        texture->Release(); // The panel keeps its own reference.
         return attached;
     };
 
     for (int size = dimensions.texture_size; size >= 128; size /= 2) {
-        for (auto mode : {HudFormat::full_color, HudFormat::layered, HudFormat::dithered}) {
-            if (try_upload(mode, size)) return true;
-        }
+        if (try_upload(HudFormat::full_color, size)) return true;
+        if (!minimap_argb8888_only && (try_upload(HudFormat::layered, size) || try_upload(HudFormat::dithered, size)))
+            return true;
+    }
+    if (minimap_argb8888_only) {
+        log_line(zrenderer->SupportsTextureFormatHardware(zRND_TEX_FORMAT_ARGB_8888)
+            ? "union-hud: minimap hidden: ARGB8888 upload did not succeed despite reported hardware support"
+            : "union-hud: minimap hidden: ARGB8888 upload did not succeed; hardware support not reported");
+        return false;
     }
     return try_upload(HudFormat::square, 128);
 }
@@ -1480,7 +1496,7 @@ static void redraw_terrain(minimap::Vec3 position, minimap::Vec3 direction, doub
         if (!upload_failed) log_line("union-hud: live texture update failed");
         upload_failed = true;
         tiles_changed = true;
-        next_upload = now + 750;
+        next_upload = now + (minimap_argb8888_only && rebuild ? 5000 : 750);
         if (terrain_worker) terrain_worker->discard();
     };
 

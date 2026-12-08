@@ -1646,6 +1646,11 @@ bool prepare_textures() {
         pixels.fill(untinted);
         white = upload_world_map_rgb(pixels.data(), 32);
         if (!white) return false;
+        // Surface tiles use the same validated format as the white texture.
+        const auto surface_format = white->GetTextureInfo().texFormat;
+        log_line(surface_format == zRND_TEX_FORMAT_ARGB_8888
+            ? "world-map: surface tile format ARGB8888 (32-bit)"
+            : "world-map: surface tile format RGB565 (16-bit)");
         upload_map_art();
     }
     ++frame;
