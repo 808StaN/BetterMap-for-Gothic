@@ -72,7 +72,18 @@ struct FloorTile {
 std::map<minimap::TileKey, TerrainTile> tiles;
 std::map<minimap::TileKey, FloorTile> interior_tiles;
 bool showing_floor{};
-unsigned minimap_dimming{}, active_surface_dimming{};
+bool floor_available{};
+unsigned minimap_dimming{};
+struct SurfaceDimming {
+    unsigned from{}, target{};
+    ULONGLONG started{};
+
+    unsigned at(ULONGLONG now) const noexcept {
+        if (!started) return target;
+        const auto weight = minimap::hud_fade_weight(now - started, floor_fade_ms);
+        return (from * (255 - weight) + target * weight + 127) / 255;
+    }
+} surface_dimming;
 ULONGLONG fade_until{};
 bool last_upload_fading{};
 bool animations_enabled = true;
@@ -408,7 +419,7 @@ public:
             draw_hud_quad(renderer, front_texture, center, half, rotation);
 
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
-        if (dimming_texture && active_surface_dimming) {
+        if (dimming_texture && surface_dimming.at(terrain_time_ms())) {
             if (format == HudFormat::square && follow_heading)
                 draw_square_fallback(renderer, dimming_texture, center, half, rotation);
             else
@@ -529,6 +540,7 @@ TerrainRequest terrain_request(minimap::Vec3 position, HudFormat mode, minimap::
     });
     const auto [first, last] = minimap::hud_tile_bounds(position, terrain_reach(radius, size));
     TerrainRequest request{position, mode, dial, size, radius, first, {}};
+    request.surface_dimming = surface_dimming.at(now);
     const double detail_blend = std::clamp((terrain_zoom - minimap::hud_detail_zoom_percent) /
         (minimap::hud_full_detail_zoom_percent - minimap::hud_detail_zoom_percent), 0.0, 1.0);
     const auto detail_weight = [&](ULONGLONG arrived) {
@@ -566,7 +578,6 @@ TerrainRequest terrain_request(minimap::Vec3 position, HudFormat mode, minimap::
                 }
                 layers.detailed_floor = floor->second.detail;
                 if (layers.detailed_floor) layers.floor_detail_weight = detail_weight(floor->second.detail_arrived);
-                if (layers.floor) request.surface_dimming = active_surface_dimming;
             }
             request.detailed |= layers.detail_weight || layers.floor_detail_weight || layers.previous_floor_detail_weight;
         }
@@ -1276,6 +1287,7 @@ static InteriorTilePixels floor_at_time(const FloorTile& tile, ULONGLONG now) {
 
 void set_union_hud_interior(std::optional<InteriorTileSet> next, bool switch_floor) {
     showing_floor = next.has_value();
+    floor_available = next && !next->empty();
     const auto now = animations_enabled ? terrain_time_ms() : 0;
     bool changed{};
     const auto transition = [&](FloorTile& tile, const InteriorTilePixels& target) {
@@ -1389,6 +1401,7 @@ static void set_map_animations(bool enabled) {
             entry.second.previous.reset();
             entry.second.started = 0;
         }
+        surface_dimming.started = 0;
         fade_until = 0;
         last_upload_fading = false;
         if (terrain_worker) terrain_worker->discard();
@@ -1529,7 +1542,7 @@ static void redraw_terrain(minimap::Vec3 position, minimap::Vec3 direction, doub
     if (!timing.since) timing.since = now;
     timing.capture.add(capture_ms);
     const bool fading = now < fade_until;
-    const bool retry_dimming = active_surface_dimming && dimming_retry && now >= dimming_retry;
+    const bool retry_dimming = dimming_retry && now >= dimming_retry && surface_dimming.at(now);
     const bool changed = tiles_changed || fading || last_upload_fading || retry_dimming || std::abs(position.x - last_position.x) >= 8 ||
         std::abs(position.z - last_position.z) >= 8;
 
@@ -1556,7 +1569,7 @@ static void redraw_terrain(minimap::Vec3 position, minimap::Vec3 direction, doub
             front_projection = {position, hud_terrain_radius(format, dimensions.dial())};
             upload_failed = false;
             schedule_next();
-            tiles_changed = active_surface_dimming != 0;
+            tiles_changed = surface_dimming.target != 0 || surface_dimming.at(now) != 0;
         } else retry_later();
         return;
     }
@@ -1651,8 +1664,13 @@ static void redraw_terrain(minimap::Vec3 position, minimap::Vec3 direction, doub
 }
 
 void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double capture_ms, bool enclosed_world) noexcept {
-    const auto dimming = showing_floor && !enclosed_world ? minimap_dimming : 0u;
-    if (std::exchange(active_surface_dimming, dimming) != dimming) {
+    const auto now = terrain_time_ms();
+    const auto dimming = floor_available && !enclosed_world ? minimap_dimming : 0u;
+    if (surface_dimming.target != dimming || (enclosed_world && surface_dimming.at(now))) {
+        const auto current = surface_dimming.at(now);
+        const bool animate = animations_enabled && !enclosed_world && current != dimming;
+        surface_dimming = {current, dimming, animate ? now : 0};
+        if (animate) fade_until = (std::max)(fade_until, now + floor_fade_ms);
         if (terrain_worker) terrain_worker->discard();
         dimming_retry = 0;
         tiles_changed = true;
@@ -1663,7 +1681,6 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
     prepare_navigation_textures();
     int width{}, height{};
     view->GetPixelSize(width, height);
-    const auto now = terrain_time_ms();
     try {
         prepare_navigation_route(world_map_navigation(), height, now);
     } catch (...) {
@@ -1678,7 +1695,8 @@ void __cdecl remove_union_hud_probe() noexcept {
     tiles.clear();
     interior_tiles.clear();
     showing_floor = false;
-    active_surface_dimming = 0;
+    floor_available = false;
+    surface_dimming = {};
     live_position = {};
     live_heading = {};
     attached_dimensions = {};
