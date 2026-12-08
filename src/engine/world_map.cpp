@@ -48,7 +48,6 @@ constexpr ULONGLONG npc_hover_delay_ms = 180;
 constexpr int tooltip_horizontal_padding = 16, tooltip_vertical_padding = 8, tooltip_portrait_gap = 8;
 constexpr Rgb ink{22, 24, 21}, shadow{40, 31, 23}, brass{168, 130, 77},
     gold{249, 203, 112}, ivory{255, 236, 194}, untinted{255, 255, 255};
-constexpr Rgb dimmed_surface{64, 64, 64}; // 25% brightness
 constexpr Rgb search_highlight{79, 58, 34};
 constexpr Rgb search_icon_color{232, 198, 139}; // Match the visible ink of the font atlas.
 constexpr char search_label[] = "Find a character";
@@ -109,6 +108,7 @@ std::uint64_t frame{};
 std::uint64_t world_identity{};
 bool world_ready{}, camera_started{}, destination_loaded{}, close_requested{}, pin_save_failed{};
 bool animations_enabled = true;
+unsigned surface_dimming = 191; // 75% of 255
 bool show_npc_markers{};
 int toggle_key = KEY_F7;
 bool toggle_held = true;
@@ -1347,8 +1347,9 @@ public:
         fill({0, 0, double(psizex), double(psizey)}, ink);
         const auto now = GetTickCount64();
         const auto factor = renderer.GetAlphaBlendFactor();
-        bool have_terrain = !enclosed_world &&
-            draw_surface_atlas(renderer, now, interior_overlay_available() ? dimmed_surface : untinted);
+        const auto surface_color = !enclosed_world && surface_dimming && interior_overlay_available()
+            ? minimap::hud_mix_rgb(untinted, {}, surface_dimming) : untinted;
+        bool have_terrain = !enclosed_world && draw_surface_atlas(renderer, now, surface_color);
         renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
         renderer.SetAlphaBlendFactor(1.0f);
         if (interior_view) have_terrain |= draw_interior_atlas(renderer);
@@ -1755,6 +1756,8 @@ bool init_world(oCWorld& world) {
 
 void set_world_map_key(int key) noexcept { toggle_key = key; }
 void set_world_map_animations(bool enabled) noexcept { animations_enabled = enabled; }
+
+void set_world_map_surface_dimming(unsigned weight) noexcept { surface_dimming = weight; }
 
 bool world_map_is_open() noexcept { return view != nullptr; }
 bool world_map_shows_interior() noexcept { return interior_view; }

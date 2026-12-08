@@ -69,6 +69,7 @@ struct FloorTile {
 std::map<minimap::TileKey, TerrainTile> tiles;
 std::map<minimap::TileKey, FloorTile> interior_tiles;
 bool showing_floor{};
+unsigned minimap_dimming{}, active_surface_dimming{};
 ULONGLONG fade_until{};
 bool last_upload_fading{};
 bool animations_enabled = true;
@@ -505,7 +506,8 @@ struct TerrainRequest {
         unsigned previous_floor_detail_weight{};
     };
     TileLayers visible[terrain_tile_span][terrain_tile_span];
-    bool detailed;
+    bool detailed{};
+    unsigned surface_dimming{};
 };
 
 TerrainRequest terrain_request(minimap::Vec3 position, HudFormat mode, minimap::HudDial dial, int size) {
@@ -517,7 +519,7 @@ TerrainRequest terrain_request(minimap::Vec3 position, HudFormat mode, minimap::
         return !tile.current && (!tile.started || now - tile.started >= floor_fade_ms);
     });
     const auto [first, last] = minimap::hud_tile_bounds(position, terrain_reach(radius, size));
-    TerrainRequest request{position, mode, dial, size, radius, first, {}, false};
+    TerrainRequest request{position, mode, dial, size, radius, first, {}};
     const double detail_blend = std::clamp((terrain_zoom - minimap::hud_detail_zoom_percent) /
         (minimap::hud_full_detail_zoom_percent - minimap::hud_detail_zoom_percent), 0.0, 1.0);
     const auto detail_weight = [&](ULONGLONG arrived) {
@@ -555,6 +557,7 @@ TerrainRequest terrain_request(minimap::Vec3 position, HudFormat mode, minimap::
                 }
                 layers.detailed_floor = floor->second.detail;
                 if (layers.detailed_floor) layers.floor_detail_weight = detail_weight(floor->second.detail_arrived);
+                if (layers.floor) request.surface_dimming = active_surface_dimming;
             }
             request.detailed |= layers.detail_weight || layers.floor_detail_weight || layers.previous_floor_detail_weight;
         }
@@ -567,13 +570,14 @@ void write_terrain(void* buffer, int pitch, const TerrainRequest& request) {
     constexpr bool detailed = TileSize == minimap::Preview::detail_size;
     constexpr int FilterRadius = int(minimap::hud_filter_radius(
         2 * (detailed ? max_detail_radius : max_terrain_radius) / Size, TileSize) + 1);
-    const auto& [position, mode, dial, size, radius, first, visible, use_detail] = request;
+    const auto& [position, mode, dial, size, radius, first, visible, use_detail, surface_dimming] = request;
     const double step = 2 * radius / Size;
     const double filter_radius = minimap::hud_filter_radius(step, TileSize);
+    constexpr minimap::Rgb background{22, 23, 24};
+    const auto dimmed_background = minimap::hud_mix_rgb(background, {}, surface_dimming);
     const auto fetch = [&](minimap::TileKey key, int x, int y) {
         const int tx = key.x - first.x, tz = key.z - first.z;
-        constexpr minimap::Rgb background{22, 23, 24};
-        if (tx < 0 || tx >= terrain_tile_span || tz < 0 || tz >= terrain_tile_span) return background;
+        if (tx < 0 || tx >= terrain_tile_span || tz < 0 || tz >= terrain_tile_span) return dimmed_background;
         const auto& layer = visible[tz][tx];
         const auto& [terrain, decorations, previous, floor, terrain_weight, decoration_weight, floor_weight,
             detailed_terrain, detailed_decorations, detailed_floor, detail_weight, floor_detail_weight,
@@ -603,6 +607,7 @@ void write_terrain(void* buffer, int pitch, const TerrainRequest& request) {
             }
         }
         if (terrain) base = minimap::hud_mix_rgb(background, base, terrain_weight);
+        if (surface_dimming) base = minimap::hud_mix_rgb(base, {}, surface_dimming);
         const auto next = minimap::hud_mix_rgb(base, current_floor.color, current_floor.alpha);
         if (floor_weight == 255) return next;
         const auto prior = floor_sample(previous, detailed_previous_floor, previous_floor_detail_weight);
@@ -1343,6 +1348,11 @@ void read_union_hud_options(bool menu_preview) {
     const int size_index = zoptions->ReadInt(section, "MinimapSize", 2);
     const int compass_index = zoptions->ReadInt(section, "CompassLabels", 0);
     follow_heading = zoptions->ReadInt(section, "Orientation", 0) != 1;
+    const int dimming_mode = zoptions->ReadInt(section, "InteriorDimmingMode", 0);
+    const float dimming = zoptions->ReadReal(section, "InteriorDimming", 0.75f);
+    const auto dimming_weight = unsigned(std::lround((std::isfinite(dimming) ? std::clamp(dimming, 0.0f, 1.0f) : 0.75f) * 255));
+    minimap_dimming = dimming_mode == 1 || dimming_mode == 2 ? dimming_weight : 0;
+    set_world_map_surface_dimming(dimming_mode != 1 && dimming_mode != 3 ? dimming_weight : 0);
     if (!menu_preview) {
         set_map_animations(zoptions->ReadInt(section, "MapAnimations", 1) != 0);
         set_world_map_animations(animations_enabled);
@@ -1550,7 +1560,13 @@ static void redraw_terrain(minimap::Vec3 position, minimap::Vec3 direction, doub
     }
 }
 
-void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double capture_ms) noexcept {
+void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double capture_ms, bool enclosed_world) noexcept {
+    const auto dimming = showing_floor && !enclosed_world ? minimap_dimming : 0u;
+    if (std::exchange(active_surface_dimming, dimming) != dimming) {
+        if (terrain_worker) terrain_worker->discard();
+        tiles_changed = true;
+        next_upload = 0;
+    }
     redraw_terrain(position, direction, capture_ms);
     if (!hud_visible || !union_hud_surface_ready() || zrenderer->GetSurfaceLost()) return;
     prepare_navigation_textures();

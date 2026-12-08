@@ -1599,8 +1599,9 @@ void update_union_hud_probe() noexcept {
         log_line("union-hud: C++ error while building tile");
     }
     const double capture_ms = std::chrono::duration<double, std::milli>(Clock::now() - capture_start).count();
-    redraw_union_hud(origin, heading, capture_ms);
-    if (tree.bspTreeMode != zBSP_MODE_INDOOR && union_hud_surface_ready() && has_union_hud_tile(center)) {
+    const bool enclosed_world = tree.bspTreeMode == zBSP_MODE_INDOOR;
+    redraw_union_hud(origin, heading, capture_ms, enclosed_world);
+    if (!enclosed_world && union_hud_surface_ready() && has_union_hud_tile(center)) {
         // The small map gets its normal budget first. Disk work may still be
         // queued when there's no frame time left for engine geometry.
         const auto background_deadline = (std::min)(deadline, Clock::now() + std::chrono::microseconds(650));

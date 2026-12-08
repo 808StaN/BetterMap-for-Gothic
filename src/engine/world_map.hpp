@@ -48,6 +48,7 @@ void set_world_map_interior_tile(WorldMapInteriorTileRequest request, std::vecto
 void set_world_map_interior_overview(WorldMapInteriorTileRequest request, std::span<const minimap::Texel> pixels);
 void set_world_map_key(int key) noexcept;
 void set_world_map_animations(bool enabled) noexcept;
+void set_world_map_surface_dimming(unsigned weight) noexcept;
 void close_world_map() noexcept;
 void reset_world_map() noexcept;
 std::optional<WorldMapTileRequest> world_map_tile_request(minimap::Vec3 hero_position);

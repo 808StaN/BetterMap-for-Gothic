@@ -23,7 +23,7 @@ void set_union_hud_detail(minimap::TileKey key, HudTilePixels terrain, Decoratio
 void set_union_hud_floor_detail(minimap::TileKey key, InteriorTilePixels floor, InteriorTilePixels detail);
 void trim_union_hud_tiles(minimap::TileKey center, double reach) noexcept;
 double union_hud_capture_radius() noexcept;
-void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double capture_ms) noexcept;
+void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double capture_ms, bool enclosed_world) noexcept;
 bool refresh_union_hud_presentation() noexcept;
 void read_union_hud_options(bool menu_preview);
 void update_union_hud_zoom_input(bool gameplay) noexcept;
