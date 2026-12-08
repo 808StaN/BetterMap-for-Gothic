@@ -41,7 +41,6 @@ constexpr int atlas_tile_pixels = minimap::Preview::detail_size;
 constexpr std::size_t tile_limit = 128; // At 512px, RGB pixels plus GPU surfaces are up to 224 MiB.
 constexpr std::size_t interior_tile_limit = 96;
 constexpr double wheel_zoom = 1.25;
-constexpr float interior_surface_dimming = 0.75f;
 constexpr ULONGLONG detail_fade_ms = 200;
 constexpr double marker_size = 27.0;
 constexpr float npc_marker_radius = 10;
@@ -49,6 +48,7 @@ constexpr ULONGLONG npc_hover_delay_ms = 180;
 constexpr int tooltip_horizontal_padding = 16, tooltip_vertical_padding = 8, tooltip_portrait_gap = 8;
 constexpr Rgb ink{22, 24, 21}, shadow{40, 31, 23}, brass{168, 130, 77},
     gold{249, 203, 112}, ivory{255, 236, 194}, untinted{255, 255, 255};
+constexpr Rgb dimmed_surface{64, 64, 64}; // 25% brightness
 constexpr Rgb search_highlight{79, 58, 34};
 constexpr Rgb search_icon_color{232, 198, 139}; // Match the visible ink of the font atlas.
 constexpr char search_label[] = "Find a character";
@@ -1196,7 +1196,7 @@ void draw_interior_button(zCFont* font, MapRect rect) {
     draw_text(font, x, y, interior_view ? "Surface" : "Interior", ivory, int(rect.right - 6));
 }
 
-bool draw_terrain_tile(zCTexture* texture, minimap::Region region) {
+bool draw_terrain_tile(zCTexture* texture, minimap::Region region, Rgb color = untinted) {
     const auto top_left = camera.project({region.x - region.radius, -region.z - region.radius});
     const auto bottom_right = camera.project({region.x + region.radius, -region.z + region.radius});
     const auto& viewport = camera.viewport;
@@ -1206,11 +1206,11 @@ bool draw_terrain_tile(zCTexture* texture, minimap::Region region) {
     const auto side = bottom_right.x - top_left.x;
     const MapRect uv{(clipped.left - top_left.x) / side, (clipped.top - top_left.y) / side,
         (clipped.right - top_left.x) / side, (clipped.bottom - top_left.y) / side};
-    quad(texture, clipped, uv, untinted);
+    quad(texture, clipped, uv, color);
     return true;
 }
 
-bool draw_surface_atlas(zCRenderer& renderer, ULONGLONG now) {
+bool draw_surface_atlas(zCRenderer& renderer, ULONGLONG now, Rgb color) {
     bool have_terrain = false;
     const auto visible = camera.visible_world();
     // Draw resident tiles from coarsest to sharpest. Zoom controls what to
@@ -1224,7 +1224,7 @@ bool draw_surface_atlas(zCRenderer& renderer, ULONGLONG now) {
             renderer.SetAlphaBlendFactor(float(now - tile.fade_start) / detail_fade_ms);
             renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
         }
-        have_terrain |= draw_terrain_tile(tile.texture, minimap::world_map_tile_region(id.key, id.level));
+        have_terrain |= draw_terrain_tile(tile.texture, minimap::world_map_tile_region(id.key, id.level), color);
         if (blend) {
             renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
             renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
@@ -1347,14 +1347,8 @@ public:
         fill({0, 0, double(psizex), double(psizey)}, ink);
         const auto now = GetTickCount64();
         const auto factor = renderer.GetAlphaBlendFactor();
-        bool have_terrain = !enclosed_world && draw_surface_atlas(renderer, now);
-        if (have_terrain && interior_overlay_available()) {
-            renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_CONSTANT);
-            renderer.SetAlphaBlendFactor(interior_surface_dimming);
-            renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
-            fill(camera.viewport, {0, 0, 0});
-            renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
-        }
+        bool have_terrain = !enclosed_world &&
+            draw_surface_atlas(renderer, now, interior_overlay_available() ? dimmed_surface : untinted);
         renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
         renderer.SetAlphaBlendFactor(1.0f);
         if (interior_view) have_terrain |= draw_interior_atlas(renderer);
@@ -1604,7 +1598,7 @@ bool upload_interior_overview(InteriorOverview& overview, ULONGLONG now, MapRect
         }
     }
     if (!next) return false;
-    auto* texture = upload_world_map_argb(next->pixels, minimap::interior_overview_page_pixels);
+    auto* texture = upload_world_map_argb(next->pixels, minimap::interior_overview_page_pixels, nullptr, true);
     if (texture) {
         release_texture(next->texture);
         next->texture = texture;
@@ -1637,7 +1631,7 @@ bool prepare_interior_textures(ULONGLONG now, MapRect visible) {
             next = &tile;
     }
     if (!next) return false;
-    next->texture = upload_world_map_argb(next->pixels, atlas_tile_pixels);
+    next->texture = upload_world_map_argb(next->pixels, atlas_tile_pixels, nullptr, true);
     if (!next->texture) next->retry_upload = now + 1000;
     return true;
 }

@@ -1087,13 +1087,21 @@ zCTexture* upload_world_map_rgb(const minimap::Rgb* pixels, int side, zCTexture*
     return upload(zRND_TEX_FORMAT_RGB_565);
 }
 
-zCTexture* upload_world_map_argb(std::span<const std::uint32_t> pixels, int side, zCTexture* reusable) {
+zCTexture* upload_world_map_argb(std::span<const std::uint32_t> pixels, int side,
+        zCTexture* reusable, bool binary_alpha) {
     const auto upload = [&](zTRnd_TextureFormat format) {
         return upload_surface(format, side, reusable, [&](unsigned char* buffer, int pitch, int row_bytes) {
             for (int y = 0; y < side; ++y) {
                 const auto* source = pixels.data() + y * side;
                 if (format == zRND_TEX_FORMAT_ARGB_8888) {
                     std::memcpy(buffer + y * pitch, source, row_bytes);
+                } else if (format == zRND_TEX_FORMAT_ARGB_1555) {
+                    auto* row = reinterpret_cast<std::uint16_t*>(buffer + y * pitch);
+                    for (int x = 0; x < side; ++x) {
+                        const auto pixel = source[x];
+                        row[x] = static_cast<std::uint16_t>(((pixel >> 16) & 0x8000u) |
+                            ((pixel >> 9) & 0x7c00u) | ((pixel >> 6) & 0x03e0u) | ((pixel >> 3) & 0x001fu));
+                    }
                 } else {
                     auto* row = reinterpret_cast<std::uint16_t*>(buffer + y * pitch);
                     for (int x = 0; x < side; ++x) row[x] = pack_argb4444(source[x]);
@@ -1104,6 +1112,10 @@ zCTexture* upload_world_map_argb(std::span<const std::uint32_t> pixels, int side
     if (reusable) return upload(reusable->GetTextureInfo().texFormat);
     if (zrenderer->SupportsTextureFormatHardware(zRND_TEX_FORMAT_ARGB_8888)) {
         if (auto* texture = upload(zRND_TEX_FORMAT_ARGB_8888)) return texture;
+    }
+    // Interior texels are either opaque or transparent. Use the extra bits for RGB.
+    if (binary_alpha && zrenderer->SupportsTextureFormatHardware(zRND_TEX_FORMAT_ARGB_1555)) {
+        if (auto* texture = upload(zRND_TEX_FORMAT_ARGB_1555)) return texture;
     }
     return upload(zRND_TEX_FORMAT_ARGB_4444);
 }

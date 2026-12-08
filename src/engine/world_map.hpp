@@ -56,5 +56,6 @@ void skip_world_map_detail(minimap::WorldMapTileId id);
 
 zCTexture* upload_world_map_rgb(const minimap::Rgb* pixels, int side, zCTexture* format_source = nullptr);
 // A reusable texture's reference transfers to the upload, including on failure.
-zCTexture* upload_world_map_argb(std::span<const std::uint32_t> pixels, int side, zCTexture* reusable = nullptr);
+zCTexture* upload_world_map_argb(std::span<const std::uint32_t> pixels, int side,
+    zCTexture* reusable = nullptr, bool binary_alpha = false);
 }
