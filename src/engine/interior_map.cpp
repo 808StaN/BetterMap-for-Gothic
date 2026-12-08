@@ -27,6 +27,15 @@ constexpr float ceiling_reach = 2400;
 constexpr float layer_change = 145;
 constexpr int look_ahead = minimap::hud_tile_side;
 
+bool different_floor(std::optional<float> mapped, Vec3 feet) {
+    return mapped && std::abs(*mapped - feet.y) > layer_change;
+}
+
+bool confirm_floor_change(std::optional<Clock::time_point>& since, Clock::time_point now) {
+    if (!since) since = now;
+    return now - *since >= 75ms;
+}
+
 // TraceRayNearestHit overwrites the world's report. Copy only heights and
 // booleans into the map; leave the game's report as it was before our probes.
 class InteriorTrace {
@@ -97,6 +106,9 @@ struct WorldInteriorSurvey {
     std::optional<Vec3> feet;
     Clock::time_point next_detection;
     std::optional<Clock::time_point> unroofed_since;
+    std::optional<Clock::time_point> floor_change, unmapped_since;
+    std::optional<Vec3> last_mapped_feet;
+    std::optional<InteriorPlanBuilder> focused_floor;
     std::uint64_t epoch{};
     std::vector<Vec3> waypoint_seeds;
     std::size_t next_seed{};
@@ -107,33 +119,90 @@ struct WorldInteriorSurvey {
 WorldInteriorSurvey world_interiors;
 constexpr float world_roof_reach = 6000;
 
-void locate_world_interior(InteriorTrace& trace, const oCNpc& hero, Vec3 position, Clock::time_point now) {
+void start_world_interior(Vec3 feet) {
     auto& survey = world_interiors;
-    const auto floor = trace.floor(position, 30, 180);
-    if (!floor) return;
-    position.y = *floor;
-    if (!has_roof(trace, hero, position, world_roof_reach)) {
+    survey.plan.emplace(feet);
+    survey.focused_floor.reset();
+    survey.floor_change.reset();
+    survey.unmapped_since.reset();
+    survey.last_mapped_feet = feet;
+    ++survey.epoch;
+    log_line("world-map: surveying new interior in outdoor world");
+}
+
+void focus_world_interior(Vec3 feet) {
+    auto& survey = world_interiors;
+    // Trace only the passage connected to the confirmed floor. Its samples
+    // replace overlapping floors locally; the rest of the atlas stays put.
+    survey.focused_floor.emplace(feet, 2 * look_ahead);
+    survey.plan->select_floor(feet);
+    survey.last_mapped_feet = feet;
+    survey.floor_change.reset();
+    survey.unmapped_since.reset();
+    log_line("world-map: following current interior floor");
+}
+
+void update_world_interior_floor(InteriorTrace& trace, Vec3 feet, bool enclosed, Clock::time_point now) {
+    auto& survey = world_interiors;
+    auto& plan = *survey.plan;
+    const auto mapped = plan.floor_at(feet.x, feet.z);
+    if (mapped) {
+        survey.unmapped_since.reset();
+        if (different_floor(mapped, feet)) {
+            if (confirm_floor_change(survey.floor_change, now)) focus_world_interior(feet);
+        } else {
+            survey.floor_change.reset();
+            survey.last_mapped_feet = feet;
+        }
+        return;
+    }
+
+    survey.floor_change.reset();
+    // A one-cell hole or a door that opened after the survey is not a new
+    // interior if we can confirm a short walk from the last known floor.
+    if (!enclosed && !plan.limited() && survey.last_mapped_feet) {
+        const auto from = *survey.last_mapped_feet;
+        if (std::hypot(from.x - feet.x, from.z - feet.z) <= 3 * InteriorPlan::spacing &&
+                std::abs(from.y - feet.y) <= layer_change) {
+            const auto joined = trace.connected_floor(from, feet, false, world_roof_reach);
+            if (joined && std::abs(*joined - feet.y) <= InteriorPlan::max_step) {
+                plan.resume(feet);
+                survey.unmapped_since.reset();
+                return;
+            }
+        }
+    }
+
+    if (!survey.unmapped_since) survey.unmapped_since = now;
+    if (now - *survey.unmapped_since >= 150ms) {
+        if (enclosed) focus_world_interior(feet);
+        else start_world_interior(feet);
+    }
+}
+
+void locate_world_interior(InteriorTrace& trace, const oCNpc& hero, Vec3 feet, bool enclosed, Clock::time_point now) {
+    auto& survey = world_interiors;
+    if (!enclosed && !has_roof(trace, hero, feet, world_roof_reach)) {
         if (!survey.plan) return;
         if (!survey.unroofed_since) survey.unroofed_since = now;
+        survey.floor_change.reset();
+        survey.unmapped_since.reset();
         if (now - *survey.unroofed_since >= 150ms) {
             survey.plan.reset();
+            survey.focused_floor.reset();
             survey.feet.reset();
+            survey.last_mapped_feet.reset();
             ++survey.epoch;
         }
         return;
     }
 
     survey.unroofed_since.reset();
-    const auto previous = survey.feet.value_or(position);
-    survey.feet = position;
-    if (survey.plan && std::hypot(previous.x - position.x, previous.y - position.y, previous.z - position.z) < 1800) {
-        // A door or ladder may lead to another part of the same interior.
-        if (survey.plan->complete()) survey.plan->resume(position);
-        return;
-    }
-    survey.plan.emplace(position);
-    ++survey.epoch;
-    log_line("world-map: surveying new interior in outdoor world");
+    const auto previous = survey.feet.value_or(feet);
+    survey.feet = feet;
+    const auto moved = std::hypot(previous.x - feet.x, previous.y - feet.y, previous.z - feet.z);
+    if (!enclosed && (!survey.plan || moved >= 1800)) start_world_interior(feet);
+    else if (survey.plan) update_world_interior_floor(trace, feet, enclosed, now);
 }
 
 void collect_interior_waypoints(const oCWorld& world) {
@@ -274,10 +343,8 @@ const InteriorMapSnapshot& update_interior_map(oCWorld& world, oCNpc& hero, Vec3
                     const float distance = (std::max)(std::abs(floor.x - seed.x), std::abs(floor.z - seed.z));
                     // When a route slopes continuously, compare against the
                     // mapped floor at the current position rather than the seed.
-                    const bool different_floor = mapped && std::abs(*mapped - floor.y) > layer_change;
-                    if (different_floor) {
-                        if (!floor_change) floor_change = now;
-                        if (now - *floor_change >= 75ms) begin_plan(floor, reach, true);
+                    if (different_floor(mapped, floor)) {
+                        if (confirm_floor_change(floor_change, now)) begin_plan(floor, reach, true);
                     } else {
                         floor_change.reset();
                         const bool moved_ahead = distance >= look_ahead / 2 &&
@@ -340,19 +407,28 @@ void update_world_map_interiors(oCWorld& world, oCNpc& hero, Vec3 position, Cloc
     const bool enclosed = world.bspTree.bspTreeMode == zBSP_MODE_INDOOR;
     InteriorTrace trace(world);
     if (now >= survey.next_detection) {
-        survey.next_detection = now + 100ms;
-        if (enclosed) {
-            if (const auto y = trace.floor(position, 30, 180)) survey.feet = Vec3{position.x, *y, position.z};
+        survey.next_detection = now + 75ms;
+        if (const auto y = trace.floor(position, 30, 180)) {
+            locate_world_interior(trace, hero, {position.x, *y, position.z}, enclosed, now);
         } else {
-            locate_world_interior(trace, hero, position, now);
+            survey.floor_change.reset();
+            survey.unmapped_since.reset();
         }
     }
-    if (enclosed) {
+    if (enclosed && !survey.plan) {
         survey_enclosed_world(world, trace, position, deadline);
         return;
     }
-    if (!survey.plan) return;
-    for (int probes = 0; probes < 144 && Clock::now() < deadline && !survey.plan->complete(); ++probes)
-        survey.plan->advance([&](Vec3 from, Vec3 to) { return trace.connected_floor(from, to, false, world_roof_reach); });
+    if (!survey.plan || survey.unroofed_since) return;
+    const auto probe = [&](Vec3 from, Vec3 to) { return trace.connected_floor(from, to, enclosed, world_roof_reach); };
+    for (int probes = 0; probes < 144 && Clock::now() < deadline; ++probes) {
+        if (survey.focused_floor && !survey.focused_floor->complete()) {
+            if (const auto floor = survey.focused_floor->advance(probe)) survey.plan->select_floor(*floor);
+        } else if (!survey.plan->complete()) {
+            survey.plan->advance(probe);
+        } else {
+            break;
+        }
+    }
 }
 } // namespace Gothic_II_Addon

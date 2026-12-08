@@ -68,7 +68,7 @@ public:
     // A failed edge does not mark its destination: a different approach may
     // reach that floor around a corner or from the other side of a step.
     template<class Probe>
-    void advance(Probe&& probe) {
+    std::optional<Vec3> advance(Probe&& probe) {
         const auto source = pending_[next_];
         const int x = source % plan_.side_;
         const int z = source / plan_.side_;
@@ -80,15 +80,16 @@ public:
             ++next_;
         }
         if (nx < 0 || nx >= plan_.side_ || nz < 0 || nz >= plan_.side_ ||
-            std::isfinite(plan_.height(nx, nz))) return;
+            std::isfinite(plan_.height(nx, nz))) return {};
         const float y = plan_.floors_[source];
         const auto from = source == plan_.center_ ? plan_.seed() : plan_.position(x, z, y);
         const auto to = plan_.position(nx, nz, y);
         const auto floor = probe(from, to);
-        if (!floor || !std::isfinite(*floor) || std::abs(y - *floor) > InteriorPlan::max_step) return;
+        if (!floor || !std::isfinite(*floor) || std::abs(y - *floor) > InteriorPlan::max_step) return {};
         const int target = nz * plan_.side_ + nx;
         pending_.push_back(target);
         plan_.set_floor(nx, nz, *floor);
+        return plan_.position(nx, nz, *floor);
     }
 
 private:

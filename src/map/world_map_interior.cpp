@@ -4,6 +4,10 @@
 #include <algorithm>
 
 namespace minimap {
+namespace {
+constexpr float same_surface = 55;
+}
+
 TileKey interior_overview_page(TileKey key, int level) {
     for (int i = 0; i < level; ++i) key = world_map_parent(key);
     return key;
@@ -79,10 +83,31 @@ void WorldMapInterior::resume(Vec3 position) {
     if (!limited_) add_sample(column(position.x, position.z), position);
 }
 
+void WorldMapInterior::select_floor(Vec3 position) {
+    const auto key = column(position.x, position.z);
+    auto found = columns_.find(key);
+    if (found == columns_.end()) {
+        expand(key, position.y);
+        return;
+    }
+
+    auto& floors = found->second;
+    const auto distance = [&](float floor) { return std::abs(floor - position.y); };
+    const auto nearest = std::ranges::min_element(floors, {}, distance);
+    if (distance(*nearest) > same_surface) {
+        floors.push_back(position.y);
+        std::swap(floors.front(), floors.back());
+    } else {
+        if (nearest == floors.begin()) return;
+        std::iter_swap(floors.begin(), nearest);
+    }
+    invalidate_tiles(key);
+}
+
 void WorldMapInterior::add_sample(TileKey key, Vec3 point) {
     if (const auto found = columns_.find(key); found != columns_.end()) {
         for (float height : found->second)
-            if (std::abs(height - point.y) <= 55) return;
+            if (std::abs(height - point.y) <= same_surface) return;
     }
     if (pending_.size() >= 160'000) {
         limited_ = true;
@@ -100,11 +125,17 @@ void WorldMapInterior::expand(TileKey key, float height) {
     if (columns_.size() == 1) mins_ = maxs_ = center;
     mins_ = {(std::min)(mins_.x, center.x), (std::min)(mins_.y, height), (std::min)(mins_.z, center.z)};
     maxs_ = {(std::max)(maxs_.x, center.x), (std::max)(maxs_.y, height), (std::max)(maxs_.z, center.z)};
+    invalidate_tiles(key);
+}
+
+void WorldMapInterior::invalidate_tiles(TileKey key) {
+    const auto center = grid_position(key, 0);
+    ++revision_;
     constexpr float half = InteriorPlan::spacing * 0.5f;
     const auto first = hud_tile_at(center.x - half, center.z - half);
     const auto last = hud_tile_at(center.x + half, center.z + half);
     for (int z = first.z; z <= last.z; ++z)
-        for (int x = first.x; x <= last.x; ++x) tiles_[{x, z}] = columns_.size();
+        for (int x = first.x; x <= last.x; ++x) tiles_[{x, z}] = revision_;
 }
 
 void EnclosedFloorSurvey::begin_triangle(Vec3 a, Vec3 b, Vec3 c) {

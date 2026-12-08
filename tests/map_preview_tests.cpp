@@ -125,6 +125,33 @@ int main() {
     check(!mine.complete() && mine.floor_at(6900, 0) == 0 && mine.floor_at(6300, 60) == 360,
         "entering a room beyond a closed passage extends the current projection");
 
+    const auto overlap_tile = hud_tile_at(6300, 0);
+    const auto distant_tile = hud_tile_at(180, 0);
+    const auto previous_overlap = mine.tiles().at(overlap_tile);
+    const auto previous_distant = mine.tiles().at(distant_tile);
+    const auto focus_mine_floor = [&](float height) {
+        const Vec3 entrance{6300, height, 0};
+        InteriorPlanBuilder focus(entrance, 120);
+        mine.select_floor(entrance);
+        while (!focus.complete()) {
+            if (const auto point = focus.advance([&](Vec3, Vec3 to) -> std::optional<float> {
+                if (to.z != 0) return {}; // Separate passage, no connection on this floor.
+                return height;
+            })) mine.select_floor(*point);
+        }
+    };
+    focus_mine_floor(360);
+    check(mine.floor_at(6240, 0) == 360 && !mine.shows({6300, 0, 0}, 40) &&
+            mine.tiles().at(overlap_tile) > previous_overlap && mine.tiles().at(distant_tile) == previous_distant,
+        "selecting the floor under the hero refreshes the connected overlap without invalidating the rest of the map");
+    const auto selected_revision = mine.revision();
+    focus_mine_floor(360);
+    check(mine.revision() == selected_revision, "reconfirming a floor does not invalidate already rendered tiles");
+    focus_mine_floor(0);
+    check(mine.floor_at(6240, 0) == 0 && mine.floor_at(6300, 60) == 360 &&
+            mine.tiles().at(distant_tile) == previous_distant,
+        "returning downstairs restores the lower corridor while retaining the non-overlapping upper branch");
+
     EnclosedFloorSurvey temple;
     const auto floor_quad = [&](float left, float right, float south, float north, float low, float high) {
         const Vec3 a{left, low, south}, b{right, high, south}, c{right, high, north}, d{left, low, north};

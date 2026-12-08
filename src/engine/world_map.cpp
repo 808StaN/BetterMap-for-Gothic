@@ -812,7 +812,7 @@ std::array<double, 7> route_projection_key() {
 void refresh_interior_route(ULONGLONG now) {
     const auto* area = shown_interior();
     if (!area) return;
-    const auto revision = std::pair{route_revision, area->sample_count()};
+    const auto revision = std::pair{route_revision, area->revision()};
     if (interior_route_revision && (interior_route_revision == revision ||
             (interior_route_revision->first == route_revision && now < interior_route_refresh))) return;
     interior_route_revision = revision;
@@ -1236,7 +1236,15 @@ bool draw_surface_atlas(zCRenderer& renderer, ULONGLONG now) {
     return have_terrain;
 }
 
+std::optional<std::size_t> interior_tile_revision(const minimap::WorldMapInterior& plan, minimap::Region region) {
+    const auto base = plan.tiles().find(minimap::hud_tile_at(region.x, region.z));
+    if (base == plan.tiles().end()) return {};
+    return base->second;
+}
+
 bool draw_interior_atlas(zCRenderer& renderer) {
+    const auto* plan = shown_interior();
+    if (!plan) return false;
     bool have_terrain = false;
     const auto& overview = previous_interior_overview ? *previous_interior_overview : interior_overview;
     renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
@@ -1247,8 +1255,11 @@ bool draw_interior_atlas(zCRenderer& renderer) {
     renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
     for (auto it = interior_tiles.rbegin(); it != interior_tiles.rend(); ++it) {
         const auto& [id, tile] = *it;
-        if (tile.image.texture)
-            have_terrain |= draw_terrain_tile(tile.image.texture, minimap::world_map_tile_region(id.key, id.level));
+        if (!tile.image.texture) continue;
+        const auto region = minimap::world_map_tile_region(id.key, id.level);
+        // The overview can already show a different floor in this column.
+        if (interior_tile_revision(*plan, region) == tile.revision)
+            have_terrain |= draw_terrain_tile(tile.image.texture, region);
     }
     return have_terrain;
 }
@@ -1258,6 +1269,9 @@ bool interior_overview_ready(const minimap::WorldMapInterior& plan) {
     return interior_overview.level && interior_overview.revisions.size() == plan.tiles().size() &&
         std::ranges::all_of(interior_overview.pages, [](const auto& entry) {
             return entry.second.texture && !entry.second.dirty;
+        }) && std::ranges::all_of(plan.tiles(), [](const auto& entry) {
+            const auto found = interior_overview.revisions.find(entry.first);
+            return found != interior_overview.revisions.end() && found->second == entry.second;
         });
 }
 
@@ -1599,7 +1613,9 @@ void prepare_interior_textures(ULONGLONG now, MapRect visible) {
         if (!minimap::world_map_tile_overlaps(id, visible)) continue;
         auto& tile = entry.image;
         tile.last_seen = frame;
-        if (tile.pixels && !tile.texture && now >= tile.retry_upload && !next) next = &tile;
+        if (!next && tile.pixels && !tile.texture && now >= tile.retry_upload &&
+                interior_tile_revision(*plan, minimap::world_map_tile_region(id.key, id.level)) == entry.revision)
+            next = &tile;
     }
     if (!next) return;
     next->texture = upload_world_map_rgb(next->pixels->data(), atlas_tile_pixels, white);
@@ -1934,16 +1950,17 @@ std::optional<WorldMapInteriorTileRequest> next_interior_overview_patch(const mi
 
     std::optional<WorldMapInteriorTileRequest> best;
     double best_distance = std::numeric_limits<double>::infinity();
-    bool best_missing = false;
+    bool best_visible = false;
+    const auto visible = camera.visible_world();
     for (const auto& [key, revision] : plan.tiles()) {
         const auto found = interior_overview.revisions.find(key);
-        const bool missing = found == interior_overview.revisions.end();
-        if (!missing && found->second == revision) continue;
+        if (found != interior_overview.revisions.end() && found->second == revision) continue;
+        const bool in_view = minimap::world_map_tile_overlaps({0, key}, visible);
         const auto distance = minimap::hud_distance_to_tile(center, key);
-        if (!best || (missing && !best_missing) || (missing == best_missing && distance < best_distance)) {
+        if (!best || (in_view && !best_visible) || (in_view == best_visible && distance < best_distance)) {
             best = WorldMapInteriorTileRequest{key, revision, interior_overview.level};
             best_distance = distance;
-            best_missing = missing;
+            best_visible = in_view;
         }
     }
     return best;
@@ -1970,18 +1987,18 @@ std::optional<WorldMapInteriorTileRequest> world_map_interior_tile_request() {
     bool best_missing = false;
     for_visible_tiles(camera, level, [&](AtlasKey id) {
         const auto region = minimap::world_map_tile_region(id.key, id.level);
-        const auto base = plan->tiles().find(minimap::hud_tile_at(region.x, region.z));
-        if (base == plan->tiles().end()) return;
+        const auto revision = interior_tile_revision(*plan, region);
+        if (!revision) return;
         const auto found = interior_tiles.find(id);
         const bool missing = found == interior_tiles.end();
-        if (missing ? !has_space : found->second.revision == base->second) return;
+        if (missing ? !has_space : found->second.revision == *revision) return;
         if (minimap::world_map_has_sharper_coverage(id, visible, finest, [&](AtlasKey child) {
                 const auto sharp = interior_tiles.find(child);
-                return sharp != interior_tiles.end() && sharp->second.revision == base->second;
+                return sharp != interior_tiles.end() && sharp->second.revision == *revision;
             })) return;
         const auto distance = std::hypot(region.x - center.x, region.z - center.z);
         if (!best || (missing && !best_missing) || (missing == best_missing && distance < best_distance)) {
-            best = WorldMapInteriorTileRequest{id.key, base->second, 0, level};
+            best = WorldMapInteriorTileRequest{id.key, *revision, 0, level};
             best_distance = distance;
             best_missing = missing;
         }

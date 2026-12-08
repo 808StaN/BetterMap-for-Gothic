@@ -19,9 +19,8 @@ int interior_overview_level(HudTileBounds bounds);
 TileKey interior_overview_page(TileKey key, int level);
 void write_interior_overview_patch(std::span<const Texel> pixels, std::span<std::uint32_t> page, TileKey key, int level);
 
-// A single projection of an interior. At an overlap the first walking
-// surface reached from the entry floor wins, but discovery continues along
-// both passages to show their non-overlapping sections.
+// One projection of the whole interior. At overlaps use the floor reached
+// from the entry until a local scan selects the hero's current floor.
 class WorldMapInterior {
 public:
     explicit WorldMapInterior() = default;
@@ -31,11 +30,13 @@ public:
     Vec3 mins() const noexcept { return mins_; }
     Vec3 maxs() const noexcept { return maxs_; }
     std::size_t sample_count() const noexcept { return columns_.size(); }
+    std::size_t revision() const noexcept { return revision_; }
     bool complete() const noexcept { return next_ == pending_.size() || limited_; }
     bool limited() const noexcept { return limited_; }
     std::optional<float> floor_at(float x, float z) const;
     bool shows(Vec3 position, float tolerance = 105) const;
     void resume(Vec3 position);
+    void select_floor(Vec3 position);
 
     template<class Probe>
     void advance(Probe&& probe) {
@@ -61,12 +62,14 @@ private:
     static Vec3 grid_position(TileKey key, float y);
     void add_sample(TileKey key, Vec3 point);
     void expand(TileKey key, float height);
+    void invalidate_tiles(TileKey key);
 
     std::map<TileKey, std::vector<float>> columns_;
     std::map<TileKey, std::size_t> tiles_;
     Vec3 mins_{}, maxs_{};
     std::vector<Sample> pending_;
     std::size_t next_{};
+    std::size_t revision_{};
     int direction_{};
     bool limited_{};
 };
