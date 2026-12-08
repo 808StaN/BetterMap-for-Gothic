@@ -127,6 +127,36 @@ int main() {
     check(mine.layers().size() == 2 && mine.floor_at(0, 6900, 0) == 0,
         "a waypoint beyond a closed passage can reveal a detached room on the existing storey");
 
+    EnclosedFloorSurvey temple;
+    const auto floor_quad = [&](float left, float right, float south, float north, float low, float high) {
+        const Vec3 a{left, low, south}, b{right, high, south}, c{right, high, north}, d{left, low, north};
+        for (auto corner : {b, d}) {
+            temple.begin_triangle(a, corner, c);
+            while (!temple.rasterize_batch()) {}
+        }
+    };
+    floor_quad(-90, 9290, -180, 180, 0, 0);
+    // More isolated overlap fragments than the old 32-layer cap. They
+    // must not become floors or interrupt the survey before the last room.
+    for (int i = 0; i < 40; ++i) {
+        const auto x = float(1200 + i * 180);
+        floor_quad(x - 20, x + 20, -20, 20, 540, 540);
+    }
+    floor_quad(120, 840, -120, 120, 360, 360);
+    floor_quad(840, 1200, 60, 180, 360, 0);
+    floor_quad(12000, 12720, -180, 180, 40, 40); // detached room, no waypoint
+    temple.finish_geometry();
+    bool classified = false;
+    for (int i = 0; i < 1000 && !classified; ++i) classified = temple.classify_batch();
+    const auto temple_map = std::move(temple).take_plan();
+    check(classified && !temple_map.limited() && temple_map.layers().size() == 2,
+        "closed-world scan publishes the two actual overlapping passages rather than isolated fragments");
+    check(temple_map.floor_at(0, 12360, 0) == 40 && !temple_map.floor_at(0, 10020, 0),
+        "closed-world scan includes a detached room beyond all overlap fragments without filling the gap");
+    check(temple_map.floor_at(0, 360, 0) == 0 && temple_map.floor_at(1, 360, 0) == 360 &&
+            temple_map.layer_at({960, 240, 120}, 40) == 1 && !temple_map.layer_at({3600, 540, 0}, 40),
+        "the upper ramp stays with its passage and stepped specks do not move onto it");
+
     const auto stacked_corridors = [](Vec3 from, Vec3 to) -> std::optional<float> {
         if (to.x < -60 || to.x > 240 || to.z < -60 || to.z > 60) return {};
         if (from.z == 0 && to.z == 0 && from.x == 0 && to.x == 60) return {}; // wall

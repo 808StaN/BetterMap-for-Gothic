@@ -1430,7 +1430,7 @@ public:
             else other_level_status = "Destination is on another level.";
         }
         const char* status = autorun_start_failed ? "Autorun cannot start from here." :
-            interior_view && !area ? "Looking for walkable floor..." :
+            interior_view && !area ? "Surveying enclosed world..." :
             area && world_map_interior_scanning(interior_area) ? "Surveying interior..." :
             interior_view && !have_terrain ? "No surveyed floor in view." :
             area && !destination && world_map_interior_limited(interior_area) ? "Showing surveyed part of this interior." :
@@ -1878,7 +1878,9 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
         camera.start_at({position.x, -position.z}, overview_level);
         camera_started = true;
     }
-    if (opening && (enclosed_world || current_world_map_interior())) {
+    const bool enclosed_plan_ready = enclosed_world && interior_view && !last_interior_area &&
+        !world_map_interiors().empty();
+    if (enclosed_plan_ready || (opening && (enclosed_world || current_world_map_interior()))) {
         const auto area = current_world_map_interior().value_or(0);
         const auto areas = world_map_interiors();
         const auto feet = world_map_interior_feet();

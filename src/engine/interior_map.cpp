@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <memory>
 #include <optional>
 
@@ -98,19 +99,22 @@ struct WorldInteriorSurvey {
     Clock::time_point next_detection;
     std::vector<Vec3> waypoint_seeds;
     std::size_t next_seed{};
-    bool collected_waypoints{}, sample_budget_reached{};
+    bool sample_budget_reached{};
+    std::optional<minimap::EnclosedFloorSurvey> enclosed;
+    int polygon{}, triangle = 1;
+    bool enclosed_geometry_done{};
 };
 WorldInteriorSurvey world_interiors;
 constexpr std::size_t interior_area_limit = 16;
 constexpr std::size_t interior_sample_budget = 250'000;
 constexpr float world_roof_reach = 6000;
 
-void locate_world_interior(InteriorTrace& trace, const oCNpc& hero, Vec3 position, bool enclosed) {
+void locate_world_interior(InteriorTrace& trace, const oCNpc& hero, Vec3 position) {
     auto& survey = world_interiors;
     const auto floor = trace.floor(position, 30, 180);
     if (!floor) return;
     position.y = *floor;
-    if (!enclosed && !has_roof(trace, hero, position, world_roof_reach)) {
+    if (!has_roof(trace, hero, position, world_roof_reach)) {
         survey.active.reset();
         survey.feet.reset();
         return;
@@ -123,29 +127,21 @@ void locate_world_interior(InteriorTrace& trace, const oCNpc& hero, Vec3 positio
             return;
         }
     }
-    if (enclosed && !survey.areas.empty()) survey.active = 0;
     if (survey.sample_budget_reached) return;
     if (survey.active) {
         auto& area = survey.areas[*survey.active];
         if (!area.complete()) return;
-        // A ladder, teleporter or a passage missing from the ray flood can be
-        // seeded from the hero after the current connected floor is complete.
-        if (enclosed) {
-            area.seed(position);
-            return;
-        }
     }
     survey.active.reset();
     if (survey.areas.size() >= interior_area_limit) return;
     survey.areas.emplace_back();
     survey.areas.back().seed(position);
     survey.active = survey.areas.size() - 1;
-    log_line(enclosed ? "world-map: surveying enclosed world" : "world-map: surveying new interior in outdoor world");
+    log_line("world-map: surveying new interior in outdoor world");
 }
 
 void collect_interior_waypoints(const oCWorld& world) {
     auto& survey = world_interiors;
-    survey.collected_waypoints = true;
     if (!world.wayNet) return;
     std::size_t checked{};
     for (auto* entry = world.wayNet->wplist.next; entry && checked++ < 8192; entry = entry->next) {
@@ -154,6 +150,71 @@ void collect_interior_waypoints(const oCWorld& world) {
         if (std::isfinite(position[0]) && std::isfinite(position[1]) && std::isfinite(position[2]) &&
                 std::abs(position[0]) < 1e8f && std::abs(position[2]) < 1e8f)
             survey.waypoint_seeds.push_back({position[0], position[1], position[2]});
+    }
+}
+
+void advance_enclosed_geometry(const zCBspTree& tree, WorldInteriorSurvey& survey) {
+    const auto* poly = tree.treePolyList[survey.polygon];
+    if (!poly || poly->flags.portalPoly || poly->flags.ghostOccluder || !poly->vertex ||
+            !(poly->polyPlane.normal[1] >= 0.42f) || poly->polyNumVert > zMAX_POLY_VERTS ||
+            survey.triangle + 1 >= poly->polyNumVert ||
+            (poly->material && (poly->material->noCollDet || poly->material->matGroup == zMAT_GROUP_WATER))) {
+        ++survey.polygon;
+        survey.triangle = 1;
+        return;
+    }
+
+    const auto corner = survey.triangle++;
+    const auto* a = poly->vertex[0];
+    const auto* b = poly->vertex[corner];
+    const auto* c = poly->vertex[corner + 1];
+    if (!a || !b || !c) return;
+    const auto copy = [](const zVEC3& point) { return Vec3{point[0], point[1], point[2]}; };
+    survey.enclosed->begin_triangle(copy(a->position), copy(b->position), copy(c->position));
+}
+
+void survey_enclosed_world(oCWorld& world, InteriorTrace& trace, Clock::time_point deadline) {
+    auto& survey = world_interiors;
+    if (!survey.areas.empty()) return;
+    if (!survey.enclosed) {
+        survey.enclosed.emplace();
+        collect_interior_waypoints(world);
+        log_line("world-map: surveying enclosed world geometry");
+    }
+    auto& scan = *survey.enclosed;
+    const auto& tree = world.bspTree;
+    while (Clock::now() < deadline) {
+        if (survey.enclosed_geometry_done) {
+            if (!scan.classify_batch()) continue;
+            survey.areas.push_back(std::move(scan).take_plan());
+            survey.active = 0;
+            const auto& plan = survey.areas.front();
+            char message[160];
+            std::snprintf(message, sizeof(message), "world-map: enclosed survey complete, floors=%zu levels=%zu%s",
+                plan.sample_count(), plan.layers().size(), plan.limited() ? " (sample budget reached)" : "");
+            log_line(message);
+            survey.enclosed.reset();
+            survey.waypoint_seeds.clear();
+            return;
+        }
+        if (!scan.rasterize_batch()) continue;
+        if (!scan.limited() && tree.treePolyList && survey.polygon < tree.numPolys) {
+            advance_enclosed_geometry(tree, survey);
+        } else if (!scan.limited() && survey.next_seed < survey.waypoint_seeds.size()) {
+            // Waypoints can confirm a floor supported by a separate static
+            // model (for example a bridge that isn't part of the BSP mesh).
+            auto seed = survey.waypoint_seeds[survey.next_seed++];
+            constexpr float spacing = InteriorPlan::spacing;
+            seed.x = std::floor(seed.x / spacing + 0.5f) * spacing;
+            seed.z = std::floor(seed.z / spacing + 0.5f) * spacing;
+            if (const auto y = trace.floor(seed, 25, 115)) {
+                seed.y = *y;
+                scan.sample(seed);
+            }
+        } else {
+            scan.finish_geometry();
+            survey.enclosed_geometry_done = true;
+        }
     }
 }
 
@@ -277,8 +338,7 @@ std::optional<Vec3> world_map_interior_feet() noexcept { return world_interiors.
 
 bool world_map_interior_scanning(std::size_t area) noexcept {
     const auto& survey = world_interiors;
-    return !survey.sample_budget_reached && (!survey.areas[area].complete() ||
-        (area == 0 && !survey.areas[area].limited() && survey.next_seed < survey.waypoint_seeds.size()));
+    return !survey.sample_budget_reached && !survey.areas[area].complete();
 }
 
 bool world_map_interior_limited(std::size_t area) noexcept {
@@ -293,32 +353,26 @@ void update_world_map_interiors(oCWorld& world, oCNpc& hero, Vec3 position, Cloc
     InteriorTrace trace(world);
     if (now >= survey.next_detection) {
         survey.next_detection = now + 100ms;
-        locate_world_interior(trace, hero, position, enclosed);
+        if (enclosed) {
+            if (const auto y = trace.floor(position, 30, 180)) survey.feet = Vec3{position.x, *y, position.z};
+        } else {
+            locate_world_interior(trace, hero, position);
+        }
+    }
+    if (enclosed) {
+        survey_enclosed_world(world, trace, deadline);
+        return;
     }
     if (survey.areas.empty() || survey.sample_budget_reached) return;
     const auto unfinished = std::ranges::find_if(survey.areas, [](const auto& area) { return !area.complete(); });
     auto& area = survey.active && !survey.areas[*survey.active].complete() ? survey.areas[*survey.active] :
         unfinished != survey.areas.end() ? *unfinished : survey.areas.front();
-    if (enclosed && area.complete() && !area.limited() && !survey.collected_waypoints)
-        collect_interior_waypoints(world);
     std::size_t other_samples{};
     for (const auto& candidate : survey.areas)
         if (&candidate != &area) other_samples += candidate.sample_count();
-    for (int probes = 0; probes < 144 && Clock::now() < deadline; ++probes) {
-        if (other_samples + area.sample_count() >= interior_sample_budget) {
-            survey.sample_budget_reached = true;
-            break;
-        } else if (!area.complete()) {
-            area.advance([&](Vec3 from, Vec3 to) { return trace.connected_floor(from, to, enclosed, world_roof_reach); });
-        } else if (enclosed && !area.limited() && survey.next_seed < survey.waypoint_seeds.size()) {
-            auto seed = survey.waypoint_seeds[survey.next_seed++];
-            if (const auto y = trace.floor(seed, 25, 115)) {
-                seed.y = *y;
-                area.seed(seed);
-            }
-        } else {
-            break;
-        }
-    }
+    for (int probes = 0; probes < 144 && Clock::now() < deadline && !area.complete() &&
+            other_samples + area.sample_count() < interior_sample_budget; ++probes)
+        area.advance([&](Vec3 from, Vec3 to) { return trace.connected_floor(from, to, false, world_roof_reach); });
+    survey.sample_budget_reached = other_samples + area.sample_count() >= interior_sample_budget;
 }
 } // namespace Gothic_II_Addon
