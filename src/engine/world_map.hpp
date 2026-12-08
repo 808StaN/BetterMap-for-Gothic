@@ -18,7 +18,6 @@ struct WorldMapTileRequest {
 };
 
 struct WorldMapInteriorTileRequest {
-    std::size_t area, layer;
     minimap::TileKey key;
     std::size_t revision;
 };

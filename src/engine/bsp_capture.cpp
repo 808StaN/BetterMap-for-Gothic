@@ -837,9 +837,9 @@ struct WorldInteriorCapture {
 
     static Capture make_capture(WorldMapInteriorTileRequest tile) {
         const auto region = minimap::hud_tile_region(tile.key);
-        const auto& area = world_map_interiors()[tile.area];
+        const auto& plan = *world_map_interior_plan();
         const auto floor = minimap::InteriorPlan::sample_region(region,
-            [&](float x, float z) { return area.render_floor_at(tile.layer, x, z); });
+            [&](float x, float z) { return plan.floor_at(x, z); });
         return Capture(region, floor, true);
     }
 
@@ -1458,7 +1458,9 @@ void update_union_hud_probe() noexcept {
     try {
         const auto survey_budget = world_map_is_open() ? std::chrono::microseconds(1900) : std::chrono::microseconds(350);
         try {
+            const auto interior_epoch = world_map_interior_epoch();
             update_world_map_interiors(*world, *player, origin, Clock::now() + survey_budget);
+            if (world_map_interior_epoch() != interior_epoch) world_interior_job.reset();
         } catch (...) {
             reset_tile_capture();
             log_line("world-map: C++ error while surveying interior");

@@ -4,7 +4,7 @@
 
 #include <chrono>
 #include <memory>
-#include <span>
+#include <cstdint>
 
 namespace minimap { class InteriorPlan; class WorldMapInterior; }
 
@@ -26,9 +26,7 @@ const InteriorMapSnapshot& update_interior_map(oCWorld& world, oCNpc& hero, mini
 void reset_world_map_interiors() noexcept;
 void update_world_map_interiors(oCWorld& world, oCNpc& hero, minimap::Vec3 position,
     std::chrono::steady_clock::time_point deadline);
-std::span<const minimap::WorldMapInterior> world_map_interiors() noexcept;
-std::optional<std::size_t> current_world_map_interior() noexcept;
+const minimap::WorldMapInterior* world_map_interior_plan() noexcept;
+std::uint64_t world_map_interior_epoch() noexcept;
 std::optional<minimap::Vec3> world_map_interior_feet() noexcept;
-bool world_map_interior_scanning(std::size_t area) noexcept;
-bool world_map_interior_limited(std::size_t area) noexcept;
 }

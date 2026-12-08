@@ -94,38 +94,36 @@ int main() {
     check(detailed_map.pixel(300, 100) == red && detailed_map.pixel(405, 405) != red &&
         detailed_map.overlay_pixels().size() == 512 * 512, "detailed tiles rasterize on a 512-pixel grid over the same region");
 
-    WorldMapInterior mine;
-    mine.seed({0, 0, 0});
+    WorldMapInterior mine({0, 0, 0});
     const auto mine_floor = [](Vec3 from, Vec3 to) -> std::optional<float> {
         if (to.x < 0 || to.x > 6600 || to.z < 0 || to.z > 360) return {};
         if (to.x == 6600) return to.z;
+        if (to.z == 60 && from.y >= 300) return 360.f;
         if (to.z != 0 && to.x != 6540) return {};
         if (to.z == 0 && from.y < 180) return 0.f;
         return 360.f;
     };
     for (int edges = 0; edges < 2000 && !mine.complete(); ++edges) mine.advance(mine_floor);
-    check(mine.complete() && mine.layers().size() == 2, "overlapping mine passages get two separate layers");
-    check(mine.floor_at(0, 6600, 180) == 180 && mine.floor_at(0, 6300, 0) == 0 &&
-            mine.floor_at(1, 6300, 0) == 360 && !mine.floor_at(0, 6300, 60),
-        "interior flood follows a ramp beyond minimap range without filling solid rock or hiding either passage");
-    check(mine.render_floor_at(1, 6540, 60) == 360 && mine.layer_at({6540, 360, 60}, 40) == 0 &&
-            mine.layer_at({6300, 355, 0}, 80) == 1,
-        "sheets share the visible transition without changing floor identity for pins and markers");
+    check(mine.complete() && mine.floor_at(6600, 180) == 180 && mine.floor_at(6300, 0) == 0 &&
+            mine.floor_at(6300, 60) == 360 && !mine.floor_at(6300, 120),
+        "interior flood keeps the ramp and upper branches on one projection without filling solid rock");
+    check(mine.shows({6300, 350, 60}, 40) && !mine.shows({6300, 350, 0}, 40),
+        "projected floor height distinguishes pins and markers in overlapping passages");
     const auto mine_tile = InteriorPlan::sample_region(hud_tile_region(hud_tile_at(6300, 0)),
-        [&](float x, float z) { return mine.render_floor_at(1, x, z); });
+        [&](float x, float z) { return mine.floor_at(x, z); });
     Preview mine_slice({6300, 0, 27}, &mine_tile);
     const auto add_mine_face = [&](float y, Rgb color) {
         mine_slice.add({6273, y, 27}, {6327, y, 27}, {6327, y, -27}, color);
         mine_slice.add({6273, y, 27}, {6327, y, -27}, {6273, y, -27}, color);
     };
-    add_mine_face(0, blue);
-    add_mine_face(360, red);
+    add_mine_face(0, red);
+    add_mine_face(360, blue);
     add_mine_face(580, blue);
     check(mine_slice.pixel(128, 128) == red && mine_slice.coverage() > 0,
         "interior tile draws the chosen floor and cuts away both the ceiling and the overlapping floor");
-    mine.seed({6900, 0, 0});
-    check(mine.layers().size() == 2 && mine.floor_at(0, 6900, 0) == 0,
-        "a waypoint beyond a closed passage can reveal a detached room on the existing storey");
+    mine.resume({6900, 0, 0});
+    check(!mine.complete() && mine.floor_at(6900, 0) == 0 && mine.floor_at(6300, 60) == 360,
+        "entering a room beyond a closed passage extends the current projection");
 
     EnclosedFloorSurvey temple;
     const auto floor_quad = [&](float left, float right, float south, float north, float low, float high) {
@@ -136,26 +134,38 @@ int main() {
         }
     };
     floor_quad(-90, 9290, -180, 180, 0, 0);
-    // More isolated overlap fragments than the old 32-layer cap. They
-    // must not become floors or interrupt the survey before the last room.
+    // Isolated overlap fragments must not hide the connected floor or
+    // interrupt the survey before the last room.
     for (int i = 0; i < 40; ++i) {
         const auto x = float(1200 + i * 180);
         floor_quad(x - 20, x + 20, -20, 20, 540, 540);
     }
-    floor_quad(120, 840, -120, 120, 360, 360);
-    floor_quad(840, 1200, 60, 180, 360, 0);
+    floor_quad(120, 840, -120, 240, 360, 360);
+    floor_quad(840, 1200, 60, 240, 360, 0);
     floor_quad(12000, 12720, -180, 180, 40, 40); // detached room, no waypoint
-    temple.finish_geometry();
-    bool classified = false;
-    for (int i = 0; i < 1000 && !classified; ++i) classified = temple.classify_batch();
+    temple.finish_geometry({0, 0, 0});
+    bool projected = false;
+    for (int i = 0; i < 1000 && !projected; ++i) projected = temple.project_batch();
     const auto temple_map = std::move(temple).take_plan();
-    check(classified && !temple_map.limited() && temple_map.layers().size() == 2,
-        "closed-world scan publishes the two actual overlapping passages rather than isolated fragments");
-    check(temple_map.floor_at(0, 12360, 0) == 40 && !temple_map.floor_at(0, 10020, 0),
+    check(projected && !temple_map.limited() && temple_map.floor_at(360, 240) == 360 &&
+            temple_map.floor_at(360, 0) == 0 && temple_map.floor_at(960, 240) == 240,
+        "closed-world projection includes the upper branch and ramp, but prefers the connected floor at overlaps");
+    check(temple_map.floor_at(12360, 0) == 40 && !temple_map.floor_at(10020, 0),
         "closed-world scan includes a detached room beyond all overlap fragments without filling the gap");
-    check(temple_map.floor_at(0, 360, 0) == 0 && temple_map.floor_at(1, 360, 0) == 360 &&
-            temple_map.layer_at({960, 240, 120}, 40) == 1 && !temple_map.layer_at({3600, 540, 0}, 40),
-        "the upper ramp stays with its passage and stepped specks do not move onto it");
+    check(temple_map.shows({3600, 0, 0}, 40) && !temple_map.shows({3600, 540, 0}, 40),
+        "isolated overlaps do not replace the walking floor");
+
+    EnclosedFloorSurvey from_upper_passage;
+    for (float x : {0.f, 60.f, 120.f}) {
+        from_upper_passage.sample({x, 0, 0});
+        from_upper_passage.sample({x, 360, 0});
+    }
+    from_upper_passage.sample({180, 0, 0});
+    from_upper_passage.finish_geometry({60, 360, 0});
+    while (!from_upper_passage.project_batch()) {}
+    const auto upper_plan = std::move(from_upper_passage).take_plan();
+    check(upper_plan.floor_at(0, 0) == 360 && upper_plan.floor_at(180, 0) == 0,
+        "starting upstairs prefers its floor at overlaps and retains non-overlapping rooms downstairs");
 
     const auto stacked_corridors = [](Vec3 from, Vec3 to) -> std::optional<float> {
         if (to.x < -60 || to.x > 240 || to.z < -60 || to.z > 60) return {};

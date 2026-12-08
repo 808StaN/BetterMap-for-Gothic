@@ -3,36 +3,29 @@
 #include "map/hud_tile.hpp"
 #include "map/interior_plan.hpp"
 
+#include <limits>
 #include <map>
 #include <vector>
 
 namespace minimap {
 
-// Each north-up sheet contains at most one walking surface per X/Z cell.
-// Outdoor interiors grow from ray probes. Closed worlds publish sheets from
-// the whole BSP survey once the geometry has been classified.
+// A single projection of an interior. At an overlap the first walking
+// surface reached from the entry floor wins, but discovery continues along
+// both passages to show their non-overlapping sections.
 class WorldMapInterior {
 public:
-    static constexpr float same_floor = 55;
-    static constexpr std::size_t sample_limit = 160'000;
-    static constexpr std::size_t layer_limit = 32;
+    explicit WorldMapInterior() = default;
+    explicit WorldMapInterior(Vec3 entrance);
 
-    struct Layer {
-        std::map<TileKey, std::size_t> tiles;
-        std::map<TileKey, float> shared_steps;
-        Vec3 mins{}, maxs{};
-        std::size_t revision{};
-    };
-
-    const std::vector<Layer>& layers() const noexcept { return layers_; }
-    std::size_t sample_count() const noexcept { return sample_count_; }
+    const auto& tiles() const noexcept { return tiles_; }
+    Vec3 mins() const noexcept { return mins_; }
+    Vec3 maxs() const noexcept { return maxs_; }
+    std::size_t sample_count() const noexcept { return columns_.size(); }
     bool complete() const noexcept { return next_ == pending_.size() || limited_; }
     bool limited() const noexcept { return limited_; }
-
-    std::optional<float> floor_at(std::size_t layer, float x, float z) const;
-    std::optional<float> render_floor_at(std::size_t layer, float x, float z) const;
-    std::optional<std::size_t> layer_at(Vec3 position, float tolerance) const;
-    void seed(Vec3 position);
+    std::optional<float> floor_at(float x, float z) const;
+    bool shows(Vec3 position, float tolerance = 105) const;
+    void resume(Vec3 position);
 
     template<class Probe>
     void advance(Probe&& probe) {
@@ -44,66 +37,43 @@ public:
             direction_ = 0;
             ++next_;
         }
-        const auto from = source.position;
-        auto to = grid_position(key, from.y);
-        const auto floor = probe(from, to);
-        if (!floor || !std::isfinite(*floor) || std::abs(from.y - *floor) > InteriorPlan::max_step) return;
+        auto to = grid_position(key, source.position.y);
+        const auto floor = probe(source.position, to);
+        if (!floor || !std::isfinite(*floor) || std::abs(source.position.y - *floor) > InteriorPlan::max_step) return;
         to.y = *floor;
-        if (const auto known = layer_at(to, same_floor)) {
-            if (*known != source.layer) share_steps(source, {key, to, *known});
-            return;
-        }
-
-        auto layer = source.layer;
-        if (floor_at(layer, to.x, to.z)) {
-            // Reuse a neighboring sheet when a second approach reaches the
-            // same overlapping passage. Otherwise this is a new passage.
-            const auto neighboring = adjacent_layer(key, to.y, layer);
-            layer = neighboring.value_or(layers_.size());
-        }
-        add(key, to, layer);
-        if (!limited_ && layer != source.layer) share_steps(source, {key, to, layer});
+        add_sample(key, to);
     }
 
 private:
     friend class EnclosedFloorSurvey;
-
-    struct Sample { TileKey key; Vec3 position; std::size_t layer; };
-    struct Floor { float y; std::size_t layer; };
+    struct Sample { TileKey key; Vec3 position; };
     static TileKey column(float x, float z);
     static Vec3 grid_position(TileKey key, float y);
-    std::optional<std::size_t> adjacent_layer(TileKey key, float y, std::size_t exclude) const;
-    void add(TileKey key, Vec3 point, std::size_t layer);
-    void add_floor(TileKey key, Vec3 point, std::size_t layer);
-    static void invalidate_tiles(Layer& layer, Vec3 center);
-    void share_steps(Sample from, Sample to);
+    void add_sample(TileKey key, Vec3 point);
+    void expand(TileKey key, float height);
 
-    std::map<TileKey, std::vector<Floor>> columns_;
-    std::vector<Layer> layers_;
+    std::map<TileKey, std::vector<float>> columns_;
+    std::map<TileKey, std::size_t> tiles_;
+    Vec3 mins_{}, maxs_{};
     std::vector<Sample> pending_;
     std::size_t next_{};
-    std::size_t sample_count_{};
     int direction_{};
     bool limited_{};
 };
 
 class EnclosedFloorSurvey {
 public:
-    // Supply one upward-facing triangle at a time. Rasterize and classify in
-    // small batches so even a large floor polygon can yield to the game.
+    // Rasterize the entire closed ZEN before projecting it. Work in batches
+    // so large surfaces don't block the game thread.
     void begin_triangle(Vec3 a, Vec3 b, Vec3 c);
     bool rasterize_batch();
     void sample(Vec3 floor);
-    void finish_geometry();
-    bool classify_batch();
+    void finish_geometry(Vec3 origin);
+    bool project_batch();
     bool limited() const noexcept { return limited_; }
     WorldMapInterior take_plan() &&;
 
 private:
-    static constexpr std::size_t none = static_cast<std::size_t>(-1);
-    static constexpr std::size_t sample_limit = 320'000;
-    static constexpr int max_rise = int(InteriorPlan::max_step);
-
     struct Column { std::vector<float> floors; std::size_t first{}; };
     using Columns = std::map<TileKey, Column>;
     struct Triangle {
@@ -113,38 +83,24 @@ private:
     struct Sample {
         TileKey key;
         float y;
-        std::size_t column_first, column_size;
-        std::size_t parent, count = 1;
-        // Only columns with more than one height can prevent two components
-        // from being joined. Keep a linked list of these members per root.
-        std::size_t first_overlap = none, last_overlap = none, next_overlap = none, overlap_count{};
-        std::size_t first_member, last_member, next_member = none;
-        std::size_t layer = none;
+        bool queued{};
     };
-    struct Edge { std::size_t a, b; };
-    enum class Phase { index, link, join, collect, measure, publish, transitions, done };
 
+    static constexpr std::size_t sample_limit = 320'000;
     void sample(TileKey key, float y);
-    void index_column();
-    void link_sample(std::size_t index);
-    std::size_t root(std::size_t index);
-    void join(Edge edge);
-    std::optional<Edge> next_edge();
-    void classify_step();
-    void measure_sample(const Sample& point);
-    void choose_layer();
+    void enqueue(std::size_t i);
+    void project_sample(std::size_t index);
 
     Columns columns_;
     std::optional<Triangle> triangle_;
     std::size_t floor_count_{};
     Columns::iterator next_column_;
     std::vector<Sample> samples_;
-    std::array<std::vector<Edge>, max_rise + 1> edges_;
-    std::vector<std::size_t> components_;
-    Phase phase_ = Phase::index;
-    std::size_t cursor_{}, bucket_{}, edge_{}, component_{}, member_ = none;
-    std::vector<std::size_t> conflicts_, neighbors_;
-    std::size_t layer_ = none;
+    std::vector<std::size_t> pending_;
+    std::size_t next_{}, unvisited_{};
+    Vec3 origin_{};
+    std::optional<std::size_t> start_;
+    float start_distance_ = std::numeric_limits<float>::infinity();
     WorldMapInterior plan_;
     bool limited_{};
 };
