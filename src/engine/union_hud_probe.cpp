@@ -34,6 +34,9 @@ ULONGLONG zoom_notice_until{};
 int zoom_notice_percent{};
 zCTexture* front_texture{};
 zCTexture* spare_texture{};
+zCTexture* dimming_texture{};
+zCTexture* spare_dimming_texture{};
+ULONGLONG dimming_retry{};
 zCTexture* bezel_texture{};
 zCTexture* arrow_texture{};
 zCTexture* navigation_pin{};
@@ -79,7 +82,6 @@ minimap::Point live_heading{};
 bool tiles_changed{};
 bool upload_failed{};
 enum class HudFormat { full_color, layered, dithered, square };
-constexpr bool minimap_argb8888_only = true; // Temporary texture diagnostic.
 HudFormat format{};
 struct TerrainProjection {
     minimap::Vec3 position;
@@ -406,6 +408,12 @@ public:
             draw_hud_quad(renderer, front_texture, center, half, rotation);
 
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
+        if (dimming_texture && active_surface_dimming) {
+            if (format == HudFormat::square && follow_heading)
+                draw_square_fallback(renderer, dimming_texture, center, half, rotation);
+            else
+                draw_hud_quad(renderer, dimming_texture, center, half, rotation);
+        }
         const auto navigation = world_map_navigation();
         const auto dial = attached_dimensions.dial();
         const double edge = format == HudFormat::square ? half :
@@ -567,7 +575,7 @@ TerrainRequest terrain_request(minimap::Vec3 position, HudFormat mode, minimap::
 }
 
 template<int Size, int TileSize>
-void write_terrain(void* buffer, int pitch, const TerrainRequest& request) {
+void write_terrain(void* buffer, int pitch, const TerrainRequest& request, std::uint16_t* dimming_pixels) {
     constexpr bool detailed = TileSize == minimap::Preview::detail_size;
     constexpr int FilterRadius = int(minimap::hud_filter_radius(
         2 * (detailed ? max_detail_radius : max_terrain_radius) / Size, TileSize) + 1);
@@ -575,44 +583,53 @@ void write_terrain(void* buffer, int pitch, const TerrainRequest& request) {
     const double step = 2 * radius / Size;
     const double filter_radius = minimap::hud_filter_radius(step, TileSize);
     constexpr minimap::Rgb background{22, 23, 24};
-    const auto dimmed_background = minimap::hud_mix_rgb(background, {}, surface_dimming);
-    const auto fetch = [&](minimap::TileKey key, int x, int y) {
+    const auto tile_at = [&](minimap::TileKey key) -> const TerrainRequest::TileLayers* {
         const int tx = key.x - first.x, tz = key.z - first.z;
-        if (tx < 0 || tx >= terrain_tile_span || tz < 0 || tz >= terrain_tile_span) return dimmed_background;
-        const auto& layer = visible[tz][tx];
-        const auto& [terrain, decorations, previous, floor, terrain_weight, decoration_weight, floor_weight,
-            detailed_terrain, detailed_decorations, detailed_floor, detail_weight, floor_detail_weight,
-            detailed_previous_floor, previous_floor_detail_weight] = layer;
+        if (tx < 0 || tx >= terrain_tile_span || tz < 0 || tz >= terrain_tile_span) return nullptr;
+        return &visible[tz][tx];
+    };
+    const auto floor_sample = [&](const TerrainRequest::TileLayers& layer, int x, int y) {
         constexpr int ratio = TileSize / minimap::Preview::size;
         const int index = (y / ratio) * minimap::Preview::size + x / ratio;
         const int detail_index = y * TileSize + x;
-        const auto floor_sample = [&](const InteriorTilePixels& normal, const InteriorTilePixels& high, unsigned weight) {
+        const auto sample = [&](const InteriorTilePixels& normal, const InteriorTilePixels& high, unsigned weight) {
             const auto texel = normal ? (*normal)[index] : minimap::Texel{};
             if constexpr (detailed) {
                 if (weight) return minimap::hud_mix_overlay(texel, (*high)[detail_index], weight);
             }
             return texel;
         };
-        const auto current_floor = floor_sample(floor, detailed_floor, floor_detail_weight);
+        const auto current = sample(layer.floor, layer.detailed_floor, layer.floor_detail_weight);
+        if (layer.floor_weight == 255) return current;
+        const auto previous = sample(layer.previous_floor, layer.detailed_previous_floor, layer.previous_floor_detail_weight);
+        return minimap::hud_mix_overlay(previous, current, layer.floor_weight);
+    };
+    const auto fetch = [&](minimap::TileKey key, int x, int y) {
+        const auto* layer = tile_at(key);
+        if (!layer) return background;
+        const auto floor = floor_sample(*layer, x, y);
         // Composite at source resolution so the same filter smooths the seam.
-        if (floor_weight == 255 && current_floor.alpha == 255) return current_floor.color;
-        const auto outdoor = [decoration_weight](minimap::Rgb base, const DecorationTilePixels& overlay, int i) {
+        if (floor.alpha == 255) return floor.color;
+        constexpr int ratio = TileSize / minimap::Preview::size;
+        const int index = (y / ratio) * minimap::Preview::size + x / ratio;
+        const int detail_index = y * TileSize + x;
+        const auto outdoor = [&](minimap::Rgb base, const DecorationTilePixels& overlay, int i) {
             return overlay && (*overlay)[i].alpha ?
-                minimap::hud_mix_rgb(base, (*overlay)[i].color, decoration_weight) : base;
+                minimap::hud_mix_rgb(base, (*overlay)[i].color, layer->decoration_weight) : base;
         };
-        auto base = outdoor(terrain ? (*terrain)[index] : background, decorations, index);
+        auto base = outdoor(layer->terrain ? (*layer->terrain)[index] : background, layer->decorations, index);
         if constexpr (detailed) {
-            if (detail_weight) {
-                const auto sharper = outdoor((*detailed_terrain)[detail_index], detailed_decorations, detail_index);
-                base = minimap::hud_mix_rgb(base, sharper, detail_weight);
+            if (layer->detail_weight) {
+                const auto sharper = outdoor((*layer->detailed_terrain)[detail_index], layer->detailed_decorations, detail_index);
+                base = minimap::hud_mix_rgb(base, sharper, layer->detail_weight);
             }
         }
-        if (terrain) base = minimap::hud_mix_rgb(background, base, terrain_weight);
-        if (surface_dimming) base = minimap::hud_mix_rgb(base, {}, surface_dimming);
-        const auto next = minimap::hud_mix_rgb(base, current_floor.color, current_floor.alpha);
-        if (floor_weight == 255) return next;
-        const auto prior = floor_sample(previous, detailed_previous_floor, previous_floor_detail_weight);
-        return minimap::hud_mix_rgb(minimap::hud_mix_rgb(base, prior.color, prior.alpha), next, floor_weight);
+        if (layer->terrain) base = minimap::hud_mix_rgb(background, base, layer->terrain_weight);
+        return minimap::hud_mix_rgb(base, floor.color, floor.alpha);
+    };
+    const auto outdoor_coverage = [&](minimap::TileKey key, int x, int y) {
+        const auto* layer = tile_at(key);
+        return minimap::Rgb{std::uint8_t(255 - (layer ? floor_sample(*layer, x, y).alpha : 0)), 0, 0};
     };
 
     using AxisTaps = std::array<minimap::TileTap, 2 * FilterRadius + 1>;
@@ -621,8 +638,13 @@ void write_terrain(void* buffer, int pitch, const TerrainRequest& request) {
         x_taps[x] = minimap::hud_filter_axis<FilterRadius, TileSize>(
             position.x - radius + (x + 0.5) * step, filter_radius);
     }
-    minimap::HudRowFilter<Size, 2 * FilterRadius + 1, TileSize> filter;
+    using RowFilter = minimap::HudRowFilter<Size, 2 * FilterRadius + 1, TileSize>;
+    RowFilter filter;
+    std::optional<RowFilter> coverage_filter;
+    if (dimming_pixels) coverage_filter.emplace();
     const auto* mask = mode == HudFormat::layered ? &terrain_mask<Size>(dial) : nullptr;
+    const double canvas_step = minimap::bezel_size * dial.canvas_scale() / Size;
+    const double dial_inner = dial.edge() - 3.2; // The baked bezel starts here.
     for (int y = 0; y < Size; ++y) {
         auto* row = static_cast<unsigned char*>(buffer) + y * pitch;
         const int opaque = mask ? (*mask)[y] : 0;
@@ -639,6 +661,23 @@ void write_terrain(void* buffer, int pitch, const TerrainRequest& request) {
         const double world_z = position.z + radius - (y + 0.5) * step;
         const auto z_taps = minimap::hud_filter_axis<FilterRadius, TileSize>(world_z, filter_radius);
         const auto active = filter.prepare(x_taps, z_taps, fetch);
+        if (coverage_filter) {
+            const auto coverage = coverage_filter->prepare(x_taps, z_taps, outdoor_coverage);
+            auto* dimming_row = dimming_pixels + y * Size;
+            const double dy = (y + 0.5 - Size / 2.0) * canvas_step;
+            constexpr unsigned alpha_threshold[2][2]{{2, 10}, {14, 6}};
+            for (int x = 0; x < Size; ++x) {
+                const double dx = (x + 0.5 - Size / 2.0) * canvas_step;
+                const bool on_face = mask ? x >= opaque && x < Size - opaque :
+                    mode == HudFormat::square || (dx * dx + dy * dy < dial_inner * dial_inner &&
+                        !((std::min)(std::abs(dx), std::abs(dy)) < 1.7 &&
+                            (std::max)(std::abs(dx), std::abs(dy)) > dial.edge() - 7));
+                const unsigned alpha = on_face ? (surface_dimming * RowFilter::pixel(coverage, z_taps, x).r + 127) / 255 : 0;
+                // Dither only the overlay opacity; the underlying terrain keeps its full RGB range.
+                const unsigned packed_alpha = alpha / 17 + (alpha % 17 > alpha_threshold[y & 1][x & 1]);
+                dimming_row[x] = static_cast<std::uint16_t>(packed_alpha << 12);
+            }
+        }
         for (int x = start; x < end; ++x) {
             const auto color = filter.pixel(active, z_taps, x);
             if (mode == HudFormat::square) {
@@ -659,28 +698,42 @@ void write_terrain(void* buffer, int pitch, const TerrainRequest& request) {
 }
 
 template<int Size>
-void write_terrain_at_size(void* buffer, int pitch, const TerrainRequest& request) {
-    if (request.detailed) write_terrain<Size, minimap::Preview::detail_size>(buffer, pitch, request);
-    else write_terrain<Size, minimap::Preview::size>(buffer, pitch, request);
+void write_terrain_at_size(void* buffer, int pitch, const TerrainRequest& request, std::uint16_t* dimming_pixels) {
+    if (request.detailed) write_terrain<Size, minimap::Preview::detail_size>(buffer, pitch, request, dimming_pixels);
+    else write_terrain<Size, minimap::Preview::size>(buffer, pitch, request, dimming_pixels);
 }
 
-void compose_terrain(void* buffer, int pitch, const TerrainRequest& request) {
+void compose_terrain(void* buffer, int pitch, const TerrainRequest& request, std::uint16_t* dimming_pixels = nullptr) {
     switch (request.size) {
-    case 1024: write_terrain_at_size<1024>(buffer, pitch, request); break;
-    case 512: write_terrain_at_size<512>(buffer, pitch, request); break;
-    case 256: write_terrain_at_size<256>(buffer, pitch, request); break;
-    case 128: write_terrain_at_size<128>(buffer, pitch, request); break;
+    case 1024: write_terrain_at_size<1024>(buffer, pitch, request, dimming_pixels); break;
+    case 512: write_terrain_at_size<512>(buffer, pitch, request, dimming_pixels); break;
+    case 256: write_terrain_at_size<256>(buffer, pitch, request, dimming_pixels); break;
+    case 128: write_terrain_at_size<128>(buffer, pitch, request, dimming_pixels); break;
     }
 }
 
 struct TerrainFrame {
     std::unique_ptr<unsigned char[]> pixels;
     std::size_t capacity{};
+    std::vector<std::uint16_t> dimming;
     bool composed{};
     Clock::time_point submitted{};
     double compose_ms{};
     TerrainProjection projection{};
 };
+
+void compose_terrain_frame(TerrainFrame& frame, const TerrainRequest& request) {
+    const int size = request.size;
+    const int pitch = size * (request.mode == HudFormat::full_color ? 4 : 2);
+    const auto bytes = static_cast<std::size_t>(pitch) * size;
+    if (frame.capacity < bytes) {
+        frame.pixels = std::make_unique_for_overwrite<unsigned char[]>(bytes);
+        frame.capacity = bytes;
+    }
+    frame.dimming.resize(request.surface_dimming ? static_cast<std::size_t>(size) * size : 0);
+    compose_terrain(frame.pixels.get(), pitch, request, frame.dimming.empty() ? nullptr : frame.dimming.data());
+    frame.projection = {request.position, request.radius};
+}
 
 class TerrainWorker {
     std::mutex mutex;
@@ -704,16 +757,8 @@ class TerrainWorker {
             lock.unlock();
 
             const auto start = Clock::now();
-            frame.projection = {request.position, request.radius};
             try {
-                const int size = request.size;
-                const int pitch = size * (request.mode == HudFormat::full_color ? 4 : 2);
-                const auto bytes = static_cast<std::size_t>(pitch) * size;
-                if (frame.capacity < bytes) {
-                    frame.pixels = std::make_unique_for_overwrite<unsigned char[]>(bytes);
-                    frame.capacity = bytes;
-                }
-                compose_terrain(frame.pixels.get(), pitch, request);
+                compose_terrain_frame(frame, request);
                 frame.composed = true;
             } catch (...) {
                 frame.composed = false;
@@ -803,8 +848,7 @@ zCTexture* upload_surface(zTRnd_TextureFormat pixel_format, int size, zCTexture*
 }
 
 zCTexture* upload_preview(minimap::Vec3 position, HudFormat mode, int size, minimap::HudDial geometry,
-        zCTexture* reusable = nullptr, const TerrainFrame* frame = nullptr, double* compose_ms = nullptr,
-        int* accepted_pitch = nullptr) {
+        zCTexture* reusable = nullptr, const TerrainFrame* frame = nullptr, int* accepted_pitch = nullptr) {
     const auto pixel_format = mode == HudFormat::full_color ? zRND_TEX_FORMAT_ARGB_8888 :
         mode == HudFormat::layered ? zRND_TEX_FORMAT_ARGB_1555 :
         mode == HudFormat::dithered ? zRND_TEX_FORMAT_ARGB_4444 : zRND_TEX_FORMAT_RGB_565;
@@ -813,11 +857,17 @@ zCTexture* upload_preview(minimap::Vec3 position, HudFormat mode, int size, mini
             const auto* pixels = frame->pixels.get();
             for (int y = 0; y < size; ++y) std::memcpy(buffer + y * pitch, pixels + y * row_bytes, row_bytes);
         } else {
-            const auto start = compose_ms ? Clock::now() : Clock::time_point{};
             compose_terrain(buffer, pitch, terrain_request(position, mode, geometry, size));
-            if (compose_ms) *compose_ms += elapsed_ms(start, Clock::now());
         }
     }, accepted_pitch);
+}
+
+zCTexture* upload_dimming(const TerrainFrame& frame, int side, zCTexture* reusable) {
+    return upload_surface(zRND_TEX_FORMAT_ARGB_4444, side, reusable,
+        [&](unsigned char* buffer, int pitch, int row_bytes) {
+            for (int y = 0; y < side; ++y)
+                std::memcpy(buffer + y * pitch, frame.dimming.data() + y * side, row_bytes);
+        });
 }
 
 zCTexture* upload_bezel(int size, minimap::HudDial geometry) {
@@ -977,6 +1027,9 @@ void release_panel() noexcept {
     auto* root = std::exchange(parent, nullptr);
     if (auto* texture = std::exchange(front_texture, nullptr)) texture->Release();
     if (auto* texture = std::exchange(spare_texture, nullptr)) texture->Release();
+    if (auto* texture = std::exchange(dimming_texture, nullptr)) texture->Release();
+    if (auto* texture = std::exchange(spare_dimming_texture, nullptr)) texture->Release();
+    dimming_retry = 0;
     if (auto* texture = std::exchange(bezel_texture, nullptr)) texture->Release();
     if (auto* texture = std::exchange(arrow_texture, nullptr)) texture->Release();
     if (auto* texture = std::exchange(navigation_pin, nullptr)) texture->Release();
@@ -1038,7 +1091,7 @@ bool rebuild_panel(HudDimensions dimensions, minimap::Vec3 position) {
     const auto geometry = dimensions.dial();
     const auto try_upload = [&](HudFormat mode, int size) {
         int pitch{};
-        auto* texture = upload_preview(position, mode, size, geometry, nullptr, nullptr, nullptr, &pitch);
+        auto* texture = upload_preview(position, mode, size, geometry, nullptr, nullptr, &pitch);
         if (!texture) return false;
         zCTexture* rim{};
         int rim_size = 0;
@@ -1065,15 +1118,8 @@ bool rebuild_panel(HudDimensions dimensions, minimap::Vec3 position) {
     };
 
     for (int size = dimensions.texture_size; size >= 128; size /= 2) {
-        if (try_upload(HudFormat::full_color, size)) return true;
-        if (!minimap_argb8888_only && (try_upload(HudFormat::layered, size) || try_upload(HudFormat::dithered, size)))
-            return true;
-    }
-    if (minimap_argb8888_only) {
-        log_line(zrenderer->SupportsTextureFormatHardware(zRND_TEX_FORMAT_ARGB_8888)
-            ? "union-hud: minimap hidden: ARGB8888 upload did not succeed despite reported hardware support"
-            : "union-hud: minimap hidden: ARGB8888 upload did not succeed; hardware support not reported");
-        return false;
+        if (try_upload(HudFormat::full_color, size) || try_upload(HudFormat::layered, size) ||
+                try_upload(HudFormat::dithered, size)) return true;
     }
     return try_upload(HudFormat::square, 128);
 }
@@ -1483,7 +1529,8 @@ static void redraw_terrain(minimap::Vec3 position, minimap::Vec3 direction, doub
     if (!timing.since) timing.since = now;
     timing.capture.add(capture_ms);
     const bool fading = now < fade_until;
-    const bool changed = tiles_changed || fading || last_upload_fading || std::abs(position.x - last_position.x) >= 8 ||
+    const bool retry_dimming = active_surface_dimming && dimming_retry && now >= dimming_retry;
+    const bool changed = tiles_changed || fading || last_upload_fading || retry_dimming || std::abs(position.x - last_position.x) >= 8 ||
         std::abs(position.z - last_position.z) >= 8;
 
     const auto schedule_next = [&] {
@@ -1496,7 +1543,7 @@ static void redraw_terrain(minimap::Vec3 position, minimap::Vec3 direction, doub
         if (!upload_failed) log_line("union-hud: live texture update failed");
         upload_failed = true;
         tiles_changed = true;
-        next_upload = now + (minimap_argb8888_only && rebuild ? 5000 : 750);
+        next_upload = now + 750;
         if (terrain_worker) terrain_worker->discard();
     };
 
@@ -1509,6 +1556,7 @@ static void redraw_terrain(minimap::Vec3 position, minimap::Vec3 direction, doub
             front_projection = {position, hud_terrain_radius(format, dimensions.dial())};
             upload_failed = false;
             schedule_next();
+            tiles_changed = active_surface_dimming != 0;
         } else retry_later();
         return;
     }
@@ -1538,31 +1586,57 @@ static void redraw_terrain(minimap::Vec3 position, minimap::Vec3 direction, doub
     } else {
         if (!changed || now < next_upload) return;
         schedule_next();
+        const auto start = Clock::now();
+        try {
+            compose_terrain_frame(terrain_frame, terrain_request(position, format, dimensions.dial(), terrain_size));
+        } catch (...) {
+            retry_later();
+            return;
+        }
+        terrain_frame.compose_ms = elapsed_ms(start, Clock::now());
+        frame = &terrain_frame;
     }
 
     const auto start = Clock::now();
-    double compose_ms{};
     auto* reusable = std::exchange(spare_texture, nullptr);
-    auto* texture = upload_preview(position, format, terrain_size, dimensions.dial(), reusable, frame, &compose_ms);
+    auto* texture = upload_preview(position, format, terrain_size, dimensions.dial(), reusable, frame);
     if (!texture && reusable) {
         reuse_texture = false;
         log_line("union-hud: reusable surface rejected; switching to new textures");
-        texture = upload_preview(position, format, terrain_size, dimensions.dial(), nullptr, frame, &compose_ms);
+        texture = upload_preview(position, format, terrain_size, dimensions.dial(), nullptr, frame);
     }
     if (!texture) {
         retry_later();
         return;
     }
+    zCTexture* dimming{};
+    if (!frame->dimming.empty()) {
+        if (now >= dimming_retry) {
+            auto* spare = std::exchange(spare_dimming_texture, nullptr);
+            dimming = upload_dimming(*frame, terrain_size, spare);
+            if (!dimming && spare) dimming = upload_dimming(*frame, terrain_size, nullptr);
+            dimming_retry = dimming ? 0 : now + 1000;
+        }
+    } else {
+        if (auto* spare = std::exchange(spare_dimming_texture, nullptr)) spare->Release();
+        dimming_retry = 0;
+    }
+
+    // Both textures describe the same worker frame and must move together.
+    if (auto* previous_dimming = std::exchange(dimming_texture, dimming)) {
+        if (dimming) spare_dimming_texture = previous_dimming;
+        else previous_dimming->Release();
+    }
     auto* previous = std::exchange(front_texture, texture);
-    front_projection = frame ? frame->projection : TerrainProjection{position, hud_terrain_radius(format, dimensions.dial())};
+    front_projection = frame->projection;
     if (reuse_texture) spare_texture = previous;
     else previous->Release();
     upload_failed = false;
 
     const auto finish = Clock::now();
-    timing.compose.add(frame ? frame->compose_ms : compose_ms);
-    timing.texture.add((std::max)(0.0, elapsed_ms(start, finish) - compose_ms));
-    if (frame) timing.latency.add(elapsed_ms(frame->submitted, finish));
+    timing.compose.add(frame->compose_ms);
+    timing.texture.add(elapsed_ms(start, finish));
+    if (terrain_worker) timing.latency.add(elapsed_ms(frame->submitted, finish));
     if (now - timing.since >= 3000 && timing.compose.count >= 10) {
         char message[384];
         std::snprintf(message, sizeof(message),
@@ -1580,6 +1654,7 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
     const auto dimming = showing_floor && !enclosed_world ? minimap_dimming : 0u;
     if (std::exchange(active_surface_dimming, dimming) != dimming) {
         if (terrain_worker) terrain_worker->discard();
+        dimming_retry = 0;
         tiles_changed = true;
         next_upload = 0;
     }
@@ -1603,6 +1678,7 @@ void __cdecl remove_union_hud_probe() noexcept {
     tiles.clear();
     interior_tiles.clear();
     showing_floor = false;
+    active_surface_dimming = 0;
     live_position = {};
     live_heading = {};
     attached_dimensions = {};
