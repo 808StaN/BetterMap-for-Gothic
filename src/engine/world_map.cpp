@@ -41,6 +41,7 @@ constexpr int atlas_tile_pixels = minimap::Preview::detail_size;
 constexpr std::size_t tile_limit = 128; // At 512px, RGB pixels plus GPU surfaces are up to 224 MiB.
 constexpr std::size_t interior_tile_limit = 96;
 constexpr double wheel_zoom = 1.25;
+constexpr float interior_surface_dimming = 0.75f;
 constexpr ULONGLONG detail_fade_ms = 200;
 constexpr double marker_size = 27.0;
 constexpr float npc_marker_radius = 10;
@@ -94,6 +95,7 @@ struct InteriorOverviewPage {
     zCTexture* texture{};
     ULONGLONG next_upload{};
     bool dirty = true;
+    bool has_floor{};
 };
 struct InteriorOverview {
     int level{};
@@ -1237,6 +1239,20 @@ std::optional<std::size_t> interior_tile_revision(const minimap::WorldMapInterio
     return base->second;
 }
 
+bool interior_overlay_available() {
+    const auto* plan = shown_interior();
+    if (!plan) return false;
+    const auto& overview = previous_interior_overview ? *previous_interior_overview : interior_overview;
+    if (std::ranges::any_of(overview.pages, [](const auto& entry) {
+            return entry.second.texture && entry.second.has_floor;
+        })) return true;
+    return std::ranges::any_of(interior_tiles, [&](const auto& entry) {
+        const auto& [id, tile] = entry;
+        return tile.texture && interior_tile_revision(*plan, minimap::world_map_tile_region(id.key, id.level)) ==
+            tile.revision;
+    });
+}
+
 bool draw_interior_atlas(zCRenderer& renderer) {
     const auto* plan = shown_interior();
     if (!plan) return false;
@@ -1332,6 +1348,13 @@ public:
         const auto now = GetTickCount64();
         const auto factor = renderer.GetAlphaBlendFactor();
         bool have_terrain = !enclosed_world && draw_surface_atlas(renderer, now);
+        if (have_terrain && interior_overlay_available()) {
+            renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_CONSTANT);
+            renderer.SetAlphaBlendFactor(interior_surface_dimming);
+            renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
+            fill(camera.viewport, {0, 0, 0});
+            renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
+        }
         renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
         renderer.SetAlphaBlendFactor(1.0f);
         if (interior_view) have_terrain |= draw_interior_atlas(renderer);
@@ -1586,6 +1609,7 @@ bool upload_interior_overview(InteriorOverview& overview, ULONGLONG now, MapRect
         release_texture(next->texture);
         next->texture = texture;
         next->dirty = false;
+        next->has_floor = std::ranges::any_of(next->pixels, [](std::uint32_t pixel) { return pixel != 0; });
     }
     // Coalesce updates while more patches are still being added to a page.
     next->next_upload = now + (texture ? 120 : 1000);
