@@ -1,8 +1,57 @@
 #include "map/world_map_interior.hpp"
+#include "map/world_map.hpp"
 
 #include <algorithm>
 
 namespace minimap {
+TileKey interior_overview_page(TileKey key, int level) {
+    for (int i = 0; i < level; ++i) key = world_map_parent(key);
+    return key;
+}
+
+int interior_overview_level(HudTileBounds bounds) {
+    // At level 9 each base tile occupies just one overview texel. The world
+    // map already rejects worlds wider than 10^7 units, so this last level
+    // is sufficient to fit the budget even when straddling a page boundary.
+    constexpr int final_level = 9;
+    for (int level = interior_overview_first_level; level < final_level; ++level) {
+        const auto first = interior_overview_page(bounds.first, level);
+        const auto last = interior_overview_page(bounds.last, level);
+        if (std::int64_t(last.x - first.x + 1) * (last.z - first.z + 1) <= interior_overview_page_limit)
+            return level;
+    }
+    return final_level;
+}
+
+void write_interior_overview_patch(std::span<const Texel> pixels, std::span<std::uint32_t> page,
+        TileKey key, int level) {
+    const int tiles_per_page = 1 << level;
+    const int side = interior_overview_page_pixels / tiles_per_page;
+    const int scale = interior_overview_tile_pixels / side;
+    const auto parent = interior_overview_page(key, level);
+    const int left = (key.x - parent.x * tiles_per_page) * side;
+    const int top = (tiles_per_page - 1 - (key.z - parent.z * tiles_per_page)) * side;
+    for (int y = 0; y < side; ++y) {
+        for (int x = 0; x < side; ++x) {
+            unsigned red{}, green{}, blue{}, covered{};
+            for (int row = y * scale; row < (y + 1) * scale; ++row) {
+                for (int col = x * scale; col < (x + 1) * scale; ++col) {
+                    const auto& texel = pixels[row * interior_overview_tile_pixels + col];
+                    if (!texel.alpha) continue;
+                    red += texel.color.r;
+                    green += texel.color.g;
+                    blue += texel.color.b;
+                    ++covered;
+                }
+            }
+            // Average floor colors alone so narrow paths survive even when
+            // the overview pixels are wider than a corridor.
+            page[(top + y) * interior_overview_page_pixels + left + x] = covered ?
+                0xff000000u | ((red / covered) << 16) | ((green / covered) << 8) | (blue / covered) : 0;
+        }
+    }
+}
+
 TileKey WorldMapInterior::column(float x, float z) {
     constexpr float spacing = InteriorPlan::spacing;
     return {int(std::floor(x / spacing + 0.5f)), int(std::floor(z / spacing + 0.5f))};

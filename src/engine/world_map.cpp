@@ -85,7 +85,20 @@ struct InteriorTile {
     AtlasTile image;
     std::size_t revision;
 };
-std::map<TileKey, InteriorTile> interior_tiles;
+std::map<AtlasKey, InteriorTile> interior_tiles;
+struct InteriorOverviewPage {
+    std::vector<std::uint32_t> pixels;
+    zCTexture* texture{};
+    ULONGLONG next_upload{};
+    bool dirty = true;
+};
+struct InteriorOverview {
+    int level{};
+    std::map<TileKey, InteriorOverviewPage> pages;
+    std::map<TileKey, std::size_t> revisions;
+};
+InteriorOverview interior_overview;
+std::optional<InteriorOverview> previous_interior_overview;
 std::set<AtlasKey> unavailable_detail;
 std::uint64_t frame{};
 std::uint64_t world_identity{};
@@ -1213,13 +1226,29 @@ bool draw_surface_atlas(zCRenderer& renderer, ULONGLONG now) {
     return have_terrain;
 }
 
-bool draw_interior_atlas() {
+bool draw_interior_atlas(zCRenderer& renderer) {
     bool have_terrain = false;
-    for (const auto& [key, tile] : interior_tiles) {
+    const auto& overview = previous_interior_overview ? *previous_interior_overview : interior_overview;
+    renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
+    for (const auto& [key, page] : overview.pages) {
+        if (page.texture)
+            have_terrain |= draw_terrain_tile(page.texture, minimap::world_map_tile_region(key, overview.level));
+    }
+    renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
+    for (auto it = interior_tiles.rbegin(); it != interior_tiles.rend(); ++it) {
+        const auto& [id, tile] = *it;
         if (tile.image.texture)
-            have_terrain |= draw_terrain_tile(tile.image.texture, minimap::hud_tile_region(key));
+            have_terrain |= draw_terrain_tile(tile.image.texture, minimap::world_map_tile_region(id.key, id.level));
     }
     return have_terrain;
+}
+
+bool interior_overview_ready(const minimap::WorldMapInterior& plan) {
+    if (plan.tiles().empty()) return true;
+    return interior_overview.level && interior_overview.revisions.size() == plan.tiles().size() &&
+        std::ranges::all_of(interior_overview.pages, [](const auto& entry) {
+            return entry.second.texture && !entry.second.dirty;
+        });
 }
 
 class AtlasView final : public zCView {
@@ -1283,7 +1312,7 @@ public:
         fill({0, 0, double(psizex), double(psizey)}, ink);
         const auto now = GetTickCount64();
         const auto factor = renderer.GetAlphaBlendFactor();
-        const bool have_terrain = interior_view ? draw_interior_atlas() : draw_surface_atlas(renderer, now);
+        const bool have_terrain = interior_view ? draw_interior_atlas(renderer) : draw_surface_atlas(renderer, now);
         renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
         renderer.SetAlphaBlendFactor(1.0f);
 
@@ -1339,6 +1368,7 @@ public:
         const char* status = autorun_start_failed ? "Autorun cannot start from here." :
             interior_view && !plan ? "Surveying enclosed world..." :
             plan && !plan->complete() ? "Surveying interior..." :
+            plan && !interior_overview_ready(*plan) ? "Preparing full interior map..." :
             interior_view && !have_terrain ? "No surveyed floor in view." :
             plan && !destination && plan->limited() ? "Showing surveyed part of this interior." :
             !interior_view && bake_percent == world_map_cache_failed ? "Could not read or write the world map cache." :
@@ -1386,6 +1416,23 @@ public:
 
 void release_texture(zCTexture*& texture) {
     if (auto* old = std::exchange(texture, nullptr)) old->Release();
+}
+
+void release_overview_textures(InteriorOverview& overview) {
+    for (auto& [key, page] : overview.pages) {
+        release_texture(page.texture);
+        page.next_upload = 0;
+        page.dirty = true;
+    }
+}
+
+void clear_interior_tiles() {
+    for (auto& [key, tile] : interior_tiles) release_texture(tile.image.texture);
+    interior_tiles.clear();
+    release_overview_textures(interior_overview);
+    interior_overview = {};
+    if (previous_interior_overview) release_overview_textures(*previous_interior_overview);
+    previous_interior_overview.reset();
 }
 
 void release_route_textures() {
@@ -1453,6 +1500,8 @@ void release_textures() {
         release_texture(entry.image.texture);
         entry.image.retry_upload = 0;
     }
+    release_overview_textures(interior_overview);
+    if (previous_interior_overview) release_overview_textures(*previous_interior_overview);
     texture_renderer = nullptr;
 }
 
@@ -1500,14 +1549,44 @@ void upload_map_art() {
     destination_pin = upload_world_map_argb(pin, pin_side);
 }
 
-bool interior_tile_visible(TileKey key, MapRect visible) {
-    return minimap::world_map_tile_overlaps({0, key}, visible);
+bool upload_interior_overview(InteriorOverview& overview, ULONGLONG now, MapRect visible) {
+    InteriorOverviewPage* next = nullptr;
+    bool within_view = false;
+    for (auto& [key, page] : overview.pages) {
+        if (!page.dirty || now < page.next_upload) continue;
+        const bool visible_page = minimap::world_map_tile_overlaps({overview.level, key}, visible);
+        if (!next || (visible_page && !within_view)) {
+            next = &page;
+            within_view = visible_page;
+        }
+    }
+    if (!next) return false;
+    auto* texture = upload_world_map_argb(next->pixels, minimap::interior_overview_page_pixels);
+    if (texture) {
+        release_texture(next->texture);
+        next->texture = texture;
+        next->dirty = false;
+    }
+    // Coalesce updates while more patches are still being added to a page.
+    next->next_upload = now + (texture ? 120 : 1000);
+    return true;
 }
 
 void prepare_interior_textures(ULONGLONG now, MapRect visible) {
+    const auto* plan = shown_interior();
+    if (!plan) return;
+    if (previous_interior_overview) {
+        if (interior_overview_ready(*plan)) {
+            release_overview_textures(*previous_interior_overview);
+            previous_interior_overview.reset();
+        } else if (upload_interior_overview(*previous_interior_overview, now, visible)) {
+            return;
+        }
+    }
+    if (upload_interior_overview(interior_overview, now, visible)) return;
     AtlasTile* next = nullptr;
     for (auto& [id, entry] : interior_tiles) {
-        if (!interior_tile_visible(id, visible)) continue;
+        if (!minimap::world_map_tile_overlaps(id, visible)) continue;
         auto& tile = entry.image;
         tile.last_seen = frame;
         if (tile.pixels && !tile.texture && now >= tile.retry_upload && !next) next = &tile;
@@ -1677,7 +1756,7 @@ void reset_world_map() noexcept {
     close_world_map();
     release_textures();
     tiles.clear();
-    interior_tiles.clear();
+    clear_interior_tiles();
     unavailable_detail.clear();
     pyramid.reset();
     bake_percent = -1;
@@ -1714,8 +1793,7 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     const bool interior_changed = interior_epoch != epoch;
     if (interior_changed) {
         interior_epoch = epoch;
-        for (auto& [key, tile] : interior_tiles) release_texture(tile.image.texture);
-        interior_tiles.clear();
+        clear_interior_tiles();
         if (interior_view && !enclosed_world && !world_map_interior_plan()) show_interior(false);
     }
     bool roster_changed = !ogame->IsOnPause() && refresh_map_npcs(world, *player);
@@ -1825,26 +1903,33 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     return true;
 }
 
-std::optional<WorldMapInteriorTileRequest> world_map_interior_tile_request() {
-    const auto* plan = shown_interior();
-    if (!plan) return {};
-    const auto visible = camera.visible_world();
-    const bool has_space = interior_tiles.size() < interior_tile_limit ||
-        std::ranges::any_of(interior_tiles, [&](const auto& entry) {
-            return !interior_tile_visible(entry.first, visible);
-        });
+std::optional<WorldMapInteriorTileRequest> next_interior_overview_patch(const minimap::WorldMapInterior& plan, Vec3 center) {
+    if (plan.tiles().empty()) return {};
+    constexpr float half_cell = minimap::InteriorPlan::spacing * 0.5f;
+    const auto low = plan.mins(), high = plan.maxs();
+    const int level = minimap::interior_overview_level({
+        minimap::hud_tile_at(low.x - half_cell, low.z - half_cell),
+        minimap::hud_tile_at(high.x + half_cell, high.z + half_cell)});
+    if (level > interior_overview.level) {
+        // If a growing cave needs larger pages, keep the old overview on
+        // screen until the replacement has been fully uploaded.
+        if (interior_overview.level && !previous_interior_overview)
+            previous_interior_overview.emplace(std::move(interior_overview));
+        else
+            release_overview_textures(interior_overview);
+        interior_overview = InteriorOverview{level};
+    }
+
     std::optional<WorldMapInteriorTileRequest> best;
     double best_distance = std::numeric_limits<double>::infinity();
     bool best_missing = false;
-    const Vec3 center{float(camera.center.x), 0, float(-camera.center.y)};
-    for (const auto& [key, revision] : plan->tiles()) {
-        if (!interior_tile_visible(key, visible)) continue;
-        const auto found = interior_tiles.find(key);
-        const bool missing = found == interior_tiles.end();
-        if (missing ? !has_space : found->second.revision == revision) continue;
+    for (const auto& [key, revision] : plan.tiles()) {
+        const auto found = interior_overview.revisions.find(key);
+        const bool missing = found == interior_overview.revisions.end();
+        if (!missing && found->second == revision) continue;
         const auto distance = minimap::hud_distance_to_tile(center, key);
         if (!best || (missing && !best_missing) || (missing == best_missing && distance < best_distance)) {
-            best = WorldMapInteriorTileRequest{key, revision};
+            best = WorldMapInteriorTileRequest{key, revision, interior_overview.level};
             best_distance = distance;
             best_missing = missing;
         }
@@ -1852,8 +1937,60 @@ std::optional<WorldMapInteriorTileRequest> world_map_interior_tile_request() {
     return best;
 }
 
+std::optional<WorldMapInteriorTileRequest> world_map_interior_tile_request() {
+    const auto* plan = shown_interior();
+    if (!plan) return {};
+    const Vec3 center{float(camera.center.x), 0, float(-camera.center.y)};
+    if (auto request = next_interior_overview_patch(*plan, center)) return request;
+    constexpr double detail_threshold = 1.5 * minimap::interior_overview_tile_pixels;
+    if (camera.scale() * minimap::hud_tile_side <= detail_threshold) return {};
+
+    const auto visible = camera.visible_world();
+    constexpr int finest = minimap::world_map_local_finest_level;
+    const int level = minimap::world_map_detail_level(camera.scale(),
+        (std::max)(camera.viewport.width(), camera.viewport.height()), 0, finest);
+    const bool has_space = interior_tiles.size() < interior_tile_limit ||
+        std::ranges::any_of(interior_tiles, [&](const auto& entry) {
+            return entry.first.level != level || !minimap::world_map_tile_overlaps(entry.first, visible);
+        });
+    std::optional<WorldMapInteriorTileRequest> best;
+    double best_distance = std::numeric_limits<double>::infinity();
+    bool best_missing = false;
+    for_visible_tiles(camera, level, [&](AtlasKey id) {
+        const auto region = minimap::world_map_tile_region(id.key, id.level);
+        const auto base = plan->tiles().find(minimap::hud_tile_at(region.x, region.z));
+        if (base == plan->tiles().end()) return;
+        const auto found = interior_tiles.find(id);
+        const bool missing = found == interior_tiles.end();
+        if (missing ? !has_space : found->second.revision == base->second) return;
+        if (minimap::world_map_has_sharper_coverage(id, visible, finest, [&](AtlasKey child) {
+                const auto sharp = interior_tiles.find(child);
+                return sharp != interior_tiles.end() && sharp->second.revision == base->second;
+            })) return;
+        const auto distance = std::hypot(region.x - center.x, region.z - center.z);
+        if (!best || (missing && !best_missing) || (missing == best_missing && distance < best_distance)) {
+            best = WorldMapInteriorTileRequest{id.key, base->second, 0, level};
+            best_distance = distance;
+            best_missing = missing;
+        }
+    });
+    return best;
+}
+
+void set_world_map_interior_overview(WorldMapInteriorTileRequest request, std::span<const minimap::Texel> pixels) {
+    if (request.overview_level != interior_overview.level) return;
+    const auto key = minimap::interior_overview_page(request.key, request.overview_level);
+    auto& page = interior_overview.pages[key];
+    if (page.pixels.empty())
+        page.pixels.resize(minimap::interior_overview_page_pixels * minimap::interior_overview_page_pixels);
+    minimap::write_interior_overview_patch(pixels, page.pixels, request.key, request.overview_level);
+    page.dirty = true;
+    interior_overview.revisions.insert_or_assign(request.key, request.revision);
+}
+
 void set_world_map_interior_tile(WorldMapInteriorTileRequest request, HudTilePixels pixels) {
-    auto found = interior_tiles.find(request.key);
+    const AtlasKey id{request.detail_level, request.key};
+    auto found = interior_tiles.find(id);
     if (found != interior_tiles.end()) {
         release_texture(found->second.image.texture);
         found->second = {{std::move(pixels), nullptr, frame}, request.revision};
@@ -1861,17 +1998,24 @@ void set_world_map_interior_tile(WorldMapInteriorTileRequest request, HudTilePix
     }
     if (interior_tiles.size() >= interior_tile_limit) {
         const auto visible = camera.visible_world();
+        if (!minimap::world_map_tile_overlaps(id, visible)) return;
         auto oldest = interior_tiles.end();
+        auto different_level = interior_tiles.end();
         for (auto entry = interior_tiles.begin(); entry != interior_tiles.end(); ++entry) {
-            if (interior_tile_visible(entry->first, visible)) continue;
-            if (oldest == interior_tiles.end() || entry->second.image.last_seen < oldest->second.image.last_seen)
-                oldest = entry;
+            if (!minimap::world_map_tile_overlaps(entry->first, visible)) {
+                if (oldest == interior_tiles.end() || entry->second.image.last_seen < oldest->second.image.last_seen)
+                    oldest = entry;
+            } else if (entry->first.level != id.level &&
+                    (different_level == interior_tiles.end() || entry->second.image.last_seen < different_level->second.image.last_seen)) {
+                different_level = entry;
+            }
         }
+        if (oldest == interior_tiles.end()) oldest = different_level;
         if (oldest == interior_tiles.end()) return;
         release_texture(oldest->second.image.texture);
         interior_tiles.erase(oldest);
     }
-    interior_tiles.emplace(request.key, InteriorTile{{std::move(pixels), nullptr, frame}, request.revision});
+    interior_tiles.emplace(id, InteriorTile{{std::move(pixels), nullptr, frame}, request.revision});
 }
 
 std::optional<WorldMapTileRequest> world_map_tile_request(Vec3 hero) {

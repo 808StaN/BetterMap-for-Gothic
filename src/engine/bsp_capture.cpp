@@ -216,8 +216,9 @@ struct Capture {
     bool missing_texture{};
     bool occlude_models{};
     bool fingerprint = true;
-    Capture(minimap::Region region, const minimap::InteriorPlan& plan, bool detailed = false)
-        : region(region), preview(region, &plan, detailed), forward{}, flat(false), detailed(detailed),
+    Capture(minimap::Region region, const minimap::InteriorPlan& plan, bool detailed = false, int side = 0)
+        : region(region), preview(region, &plan, side ? side : detailed ? minimap::Preview::detail_size : minimap::Preview::size),
+          forward{}, flat(false), detailed(detailed),
           floor_band{{plan.mins().y - minimap::Preview::interior_below_floor,
               plan.maxs().y + minimap::Preview::interior_above_floor}} {}
 
@@ -836,11 +837,12 @@ struct WorldInteriorCapture {
         : request(tile), capture(make_capture(tile)) {}
 
     static Capture make_capture(WorldMapInteriorTileRequest tile) {
-        const auto region = minimap::hud_tile_region(tile.key);
+        const auto region = minimap::world_map_tile_region(tile.key, tile.detail_level);
         const auto& plan = *world_map_interior_plan();
         const auto floor = minimap::InteriorPlan::sample_region(region,
             [&](float x, float z) { return plan.floor_at(x, z); });
-        return Capture(region, floor, true);
+        const bool detailed = tile.overview_level == 0;
+        return Capture(region, floor, detailed, detailed ? minimap::Preview::detail_size : minimap::interior_overview_tile_pixels);
     }
 
     bool step(const zCBspTree& tree, Clock::time_point deadline) {
@@ -849,6 +851,10 @@ struct WorldInteriorCapture {
             if (!bsp_done) return false;
         }
         if (!models.step(capture, tree, deadline)) return false;
+        if (request.overview_level) {
+            set_world_map_interior_overview(request, capture.preview.overlay_pixels());
+            return true;
+        }
 
         HudTilePixels pixels;
         if (capture.preview.coverage()) {
@@ -867,13 +873,16 @@ struct WorldInteriorCapture {
 std::optional<WorldInteriorCapture> world_interior_job;
 
 void prepare_world_interior(const zCBspTree& tree, Clock::time_point deadline) {
-    if (world_interior_job) {
+    for (int tiles = 0; tiles < 3 && Clock::now() < deadline; ++tiles) {
+        if (!world_interior_job) {
+            const auto request = world_map_interior_tile_request();
+            if (!request) return;
+            world_interior_job.emplace(*request);
+        }
         // Finish a snapshot even when the survey adds more floor to this
         // tile; the next request will carry the newer revision.
         if (!world_interior_job->step(tree, deadline)) return;
         world_interior_job.reset();
-    } else if (const auto request = world_map_interior_tile_request()) {
-        world_interior_job.emplace(*request);
     }
 }
 

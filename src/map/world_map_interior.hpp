@@ -5,9 +5,19 @@
 
 #include <limits>
 #include <map>
+#include <span>
 #include <vector>
 
 namespace minimap {
+
+inline constexpr int interior_overview_tile_pixels = 64;
+inline constexpr int interior_overview_page_pixels = Preview::detail_size;
+inline constexpr int interior_overview_first_level = 3;
+inline constexpr int interior_overview_page_limit = 64;
+
+int interior_overview_level(HudTileBounds bounds);
+TileKey interior_overview_page(TileKey key, int level);
+void write_interior_overview_patch(std::span<const Texel> pixels, std::span<std::uint32_t> page, TileKey key, int level);
 
 // A single projection of an interior. At an overlap the first walking
 // surface reached from the entry floor wins, but discovery continues along

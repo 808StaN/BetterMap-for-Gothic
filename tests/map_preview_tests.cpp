@@ -167,6 +167,31 @@ int main() {
     check(upper_plan.floor_at(0, 0) == 360 && upper_plan.floor_at(180, 0) == 0,
         "starting upstairs prefers its floor at overlaps and retains non-overlapping rooms downstairs");
 
+    constexpr HudTileBounds large_interior{{-1563, -1563}, {1563, 1563}};
+    const int coarsest = interior_overview_level(large_interior);
+    const auto first_page = interior_overview_page(large_interior.first, coarsest);
+    const auto last_page = interior_overview_page(large_interior.last, coarsest);
+    check((last_page.x - first_page.x + 1) * (last_page.z - first_page.z + 1) <= interior_overview_page_limit,
+        "interior overview fits even the largest supported world in its independent page budget");
+
+    constexpr int overview_side = interior_overview_page_pixels;
+    constexpr int overview_patch = interior_overview_tile_pixels;
+    std::vector<std::uint32_t> interior_page(overview_side * overview_side);
+    std::array<Texel, overview_patch * overview_patch> patch{};
+    patch.front() = {{255, 0, 0}, 255};
+    write_interior_overview_patch(patch, interior_page, {-1, -1}, interior_overview_first_level);
+    patch.front() = {{0, 0, 255}, 255};
+    write_interior_overview_patch(patch, interior_page, {-8, -8}, interior_overview_first_level);
+    check(interior_overview_page({-1, -1}, 3) == TileKey{-1, -1} &&
+            interior_page[overview_side - overview_patch] == 0xffff0000u &&
+            interior_page[(overview_side - overview_patch) * overview_side] == 0xff0000ffu &&
+            interior_page[0] == 0,
+        "overview patches preserve both ends of a page and map east/north correctly at negative world coordinates");
+    patch[1] = {{255, 0, 0}, 255};
+    write_interior_overview_patch(patch, interior_page, {0, 15}, 4);
+    check(interior_page[0] == 0xff7f007fu && interior_page[1] == 0,
+        "overview downsampling preserves narrow paths and keeps unsurveyed pixels transparent");
+
     const auto stacked_corridors = [](Vec3 from, Vec3 to) -> std::optional<float> {
         if (to.x < -60 || to.x > 240 || to.z < -60 || to.z > 60) return {};
         if (from.z == 0 && to.z == 0 && from.x == 0 && to.x == 60) return {}; // wall

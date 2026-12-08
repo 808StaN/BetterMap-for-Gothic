@@ -20,6 +20,8 @@ struct WorldMapTileRequest {
 struct WorldMapInteriorTileRequest {
     minimap::TileKey key;
     std::size_t revision;
+    int overview_level{}; // Nonzero packs a base tile into an overview page.
+    int detail_level{};   // Subdivide detail tiles as the player zooms in.
 };
 
 struct WorldMapNavigation {
@@ -43,6 +45,7 @@ bool world_map_is_open() noexcept;
 bool world_map_shows_interior() noexcept;
 std::optional<WorldMapInteriorTileRequest> world_map_interior_tile_request();
 void set_world_map_interior_tile(WorldMapInteriorTileRequest request, HudTilePixels pixels);
+void set_world_map_interior_overview(WorldMapInteriorTileRequest request, std::span<const minimap::Texel> pixels);
 void set_world_map_key(int key) noexcept;
 void set_world_map_animations(bool enabled) noexcept;
 void close_world_map() noexcept;
