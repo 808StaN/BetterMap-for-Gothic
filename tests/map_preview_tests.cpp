@@ -109,6 +109,9 @@ int main() {
         "interior flood keeps the ramp and upper branches on one projection without filling solid rock");
     check(mine.shows({6300, 350, 60}, 40) && !mine.shows({6300, 350, 0}, 40),
         "projected floor height distinguishes pins and markers in overlapping passages");
+    check(!mine.shows({6300, 0, 120}, 40) && mine.shows({6300, 0, 120}, 40, true) &&
+            !mine.shows({6300, 350, 0}, 40, true),
+        "the surface underlay keeps markers and route segments visible outside the interior footprint only");
     const auto mine_tile = InteriorPlan::sample_region(hud_tile_region(hud_tile_at(6300, 0)),
         [&](float x, float z) { return mine.floor_at(x, z); });
     Preview mine_slice({6300, 0, 27}, &mine_tile);
@@ -218,6 +221,9 @@ int main() {
     write_interior_overview_patch(patch, interior_page, {0, 15}, 4);
     check(interior_page[0] == 0xff7f007fu && interior_page[1] == 0,
         "overview downsampling preserves narrow paths and keeps unsurveyed pixels transparent");
+    check(interior_overlay_argb({{20, 40, 60}, 0}) == 0 &&
+            interior_overlay_argb({{20, 40, 60}, 255}) == 0xff14283cu,
+        "detailed floors replace only covered pixels of the surface map");
 
     const auto stacked_corridors = [](Vec3 from, Vec3 to) -> std::optional<float> {
         if (to.x < -60 || to.x > 240 || to.z < -60 || to.z > 60) return {};

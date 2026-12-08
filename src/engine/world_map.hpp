@@ -44,7 +44,7 @@ bool prepare_world_map(oCWorld& world);
 bool world_map_is_open() noexcept;
 bool world_map_shows_interior() noexcept;
 std::optional<WorldMapInteriorTileRequest> world_map_interior_tile_request();
-void set_world_map_interior_tile(WorldMapInteriorTileRequest request, HudTilePixels pixels);
+void set_world_map_interior_tile(WorldMapInteriorTileRequest request, std::vector<std::uint32_t> pixels);
 void set_world_map_interior_overview(WorldMapInteriorTileRequest request, std::span<const minimap::Texel> pixels);
 void set_world_map_key(int key) noexcept;
 void set_world_map_animations(bool enabled) noexcept;

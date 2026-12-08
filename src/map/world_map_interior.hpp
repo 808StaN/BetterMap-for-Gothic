@@ -17,6 +17,11 @@ inline constexpr int interior_overview_page_limit = 64;
 
 int interior_overview_level(HudTileBounds bounds);
 TileKey interior_overview_page(TileKey key, int level);
+constexpr std::uint32_t interior_overlay_argb(Texel texel) noexcept {
+    const auto [r, g, b] = texel.color;
+    return texel.alpha ?
+        (std::uint32_t(texel.alpha) << 24) | (std::uint32_t(r) << 16) | (std::uint32_t(g) << 8) | b : 0;
+}
 void write_interior_overview_patch(std::span<const Texel> pixels, std::span<std::uint32_t> page, TileKey key, int level);
 
 // One projection of the whole interior. At overlaps use the floor reached
@@ -34,7 +39,7 @@ public:
     bool complete() const noexcept { return next_ == pending_.size() || limited_; }
     bool limited() const noexcept { return limited_; }
     std::optional<float> floor_at(float x, float z) const;
-    bool shows(Vec3 position, float tolerance = 105) const;
+    bool shows(Vec3 position, float tolerance = 105, bool surface_underlay = false) const;
     void resume(Vec3 position);
     void select_floor(Vec3 position);
 

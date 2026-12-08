@@ -74,9 +74,9 @@ std::optional<float> WorldMapInterior::floor_at(float x, float z) const {
     return found == columns_.end() ? std::nullopt : std::optional{found->second.front()};
 }
 
-bool WorldMapInterior::shows(Vec3 position, float tolerance) const {
+bool WorldMapInterior::shows(Vec3 position, float tolerance, bool surface_underlay) const {
     const auto floor = floor_at(position.x, position.z);
-    return floor && std::abs(*floor - position.y) <= tolerance;
+    return floor ? std::abs(*floor - position.y) <= tolerance : surface_underlay;
 }
 
 void WorldMapInterior::resume(Vec3 position) {

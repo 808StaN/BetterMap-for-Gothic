@@ -82,8 +82,11 @@ std::optional<std::array<double, 7>> route_projection;
 ULONGLONG route_retry_upload{};
 std::map<AtlasKey, AtlasTile> tiles;
 struct InteriorTile {
-    AtlasTile image;
+    std::vector<std::uint32_t> pixels;
+    zCTexture* texture{};
+    std::uint64_t last_seen{};
     std::size_t revision;
+    ULONGLONG retry_upload{};
 };
 std::map<AtlasKey, InteriorTile> interior_tiles;
 struct InteriorOverviewPage {
@@ -118,6 +121,7 @@ MapRect world_bounds{};
 bool enclosed_world{}, interior_view{};
 std::uint64_t interior_epoch{};
 std::vector<std::pair<Point, Point>> interior_route_segments;
+bool interior_route_clipped{};
 std::optional<std::pair<std::uint64_t, std::size_t>> interior_route_revision;
 ULONGLONG interior_route_refresh{};
 std::optional<Point> destination;
@@ -163,9 +167,9 @@ const minimap::WorldMapInterior* shown_interior() {
     return interior_view ? world_map_interior_plan() : nullptr;
 }
 
-bool shown_on_interior(Vec3 position) {
+bool shown_on_map(Vec3 position) {
     const auto* plan = shown_interior();
-    return plan && plan->shows(position);
+    return plan ? plan->shows(position, 105, !enclosed_world) : !enclosed_world;
 }
 
 void update_interior_bounds(bool reset) {
@@ -193,7 +197,7 @@ void update_interior_bounds(bool reset) {
 }
 
 void show_interior(bool enabled) {
-    if (enabled && !interior_view) {
+    if (enclosed_world && enabled && !interior_view) {
         surface_camera = camera;
         if (interior_camera) {
             camera = *interior_camera;
@@ -201,17 +205,18 @@ void show_interior(bool enabled) {
             camera.constrain();
         }
     }
-    if (!enabled && interior_view) {
+    if (enclosed_world && !enabled && interior_view) {
         if (world_map_interior_plan()) interior_camera = camera;
         camera = surface_camera;
     }
     interior_view = enabled;
-    if (enabled) update_interior_bounds(!interior_camera);
+    if (enabled && enclosed_world) update_interior_bounds(!interior_camera);
     first_click.reset();
     hovered_npc.reset();
     route_projection.reset();
     interior_route_revision.reset();
     interior_route_segments.clear();
+    interior_route_clipped = false;
 }
 
 double npc_distance(const MapNpc& npc) {
@@ -308,7 +313,7 @@ void set_destination(std::optional<Point> point, std::optional<float> floor = {}
 
 void select_npc(const MapNpc& npc) {
     const auto point = npc.on_map();
-    if (interior_view && !enclosed_world && !shown_on_interior(npc.position)) show_interior(false);
+    if (interior_view && !enclosed_world && !shown_on_map(npc.position)) show_interior(false);
     camera.zoom = (std::max)(camera.zoom, std::sqrt(camera.maximum_zoom(overview_level)));
     camera.center = point;
     camera.constrain();
@@ -581,14 +586,9 @@ void click_map(Point pixel) {
         first_click.reset();
         const auto point = camera.unproject(pixel);
         if (!world_bounds.contains(point)) return;
-        if (interior_view) {
-            const auto* area = shown_interior();
-            if (!area) return;
-            const auto floor = area->floor_at(float(point.x), float(-point.y));
-            if (floor) set_destination(point, floor);
-        } else {
-            set_destination(point);
-        }
+        const auto* plan = shown_interior();
+        const auto floor = plan ? plan->floor_at(float(point.x), float(-point.y)) : std::nullopt;
+        if (floor || !enclosed_world) set_destination(point, floor);
     } else {
         first_click = DestinationClick{pixel, now};
     }
@@ -818,19 +818,22 @@ void refresh_interior_route(ULONGLONG now) {
     interior_route_revision = revision;
     interior_route_refresh = now + 250;
     interior_route_segments.clear();
+    interior_route_clipped = false;
     route_projection.reset();
     for (std::size_t i = 1; i < route.points.size(); ++i) {
         const auto from = route.points[i - 1], to = route.points[i];
         const float span = (std::max)(std::hypot(to.x - from.x, to.z - from.z), std::abs(to.y - from.y));
         const int steps = int(std::clamp(std::ceil(double(span) / 45), 1.0, 2048.0));
         auto previous = from;
-        bool previous_visible = area->shows(previous);
+        bool previous_visible = area->shows(previous, 105, !enclosed_world);
         for (int step = 1; step <= steps; ++step) {
             const float t = float(step) / steps;
             const Vec3 point{std::lerp(from.x, to.x, t), std::lerp(from.y, to.y, t), std::lerp(from.z, to.z, t)};
-            const bool point_visible = area->shows(point);
+            const bool point_visible = area->shows(point, 105, !enclosed_world);
             if (previous_visible && point_visible)
                 interior_route_segments.push_back({{previous.x, -previous.z}, {point.x, -point.z}});
+            else
+                interior_route_clipped = true;
             previous = point;
             previous_visible = point_visible;
         }
@@ -839,7 +842,7 @@ void refresh_interior_route(ULONGLONG now) {
 
 template<class Visit>
 void for_display_route_segment(Visit visit) {
-    if (interior_view) {
+    if (interior_view && (interior_route_clipped || (enclosed_world && !shown_interior()))) {
         for (const auto& [from, to] : interior_route_segments) visit(from, to);
     } else {
         for (std::size_t i = 1; i < route_line.size(); ++i) visit(route_line[i - 1], route_line[i]);
@@ -937,31 +940,23 @@ void draw_text(zCFont* font, int x, int y, std::string_view text, Rgb color, int
 bool visible_npc_marker(const MapNpc& npc, Point& point) {
     if (!show_npc_markers || !map_npc_category_visible(npc.hostile()) ||
             (npc_destination && npc_destination->id == npc.id)) return false;
-    if (interior_view && !shown_on_interior(npc.position)) return false;
+    if (interior_view && !shown_on_map(npc.position)) return false;
     point = camera.project(npc.on_map());
     return camera.viewport.contains(point);
-}
-
-std::optional<Vec3> destination_position_in_interior() {
-    if (!destination) return {};
-    if (npc_destination) {
-        if (const auto* npc = selected_npc()) return npc->position;
-        return {};
-    }
-    if (!destination_floor) return {};
-    return Vec3{float(destination->x), *destination_floor, float(-destination->y)};
 }
 
 bool show_destination_pin() {
     if (!destination) return false;
     if (!interior_view) return true;
-    if (enclosed_world && npc_destination) return true;
-    if (enclosed_world && !destination_floor) {
-        const auto* plan = shown_interior();
-        return plan && plan->floor_at(float(destination->x), float(-destination->y)).has_value();
+    if (npc_destination) {
+        const auto* npc = selected_npc();
+        return npc && (enclosed_world || shown_on_map(npc->position));
     }
-    const auto target = destination_position_in_interior();
-    return target && shown_on_interior(*target);
+    const auto x = float(destination->x), z = float(-destination->y);
+    if (destination_floor) return shown_on_map({x, *destination_floor, z});
+    const auto* plan = shown_interior();
+    const bool covered = plan && plan->floor_at(x, z).has_value();
+    return enclosed_world ? covered : !covered;
 }
 
 void update_npc_hover(ULONGLONG now, MapRect mode_button) {
@@ -1252,15 +1247,15 @@ bool draw_interior_atlas(zCRenderer& renderer) {
         if (page.texture)
             have_terrain |= draw_terrain_tile(page.texture, minimap::world_map_tile_region(key, overview.level));
     }
-    renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
     for (auto it = interior_tiles.rbegin(); it != interior_tiles.rend(); ++it) {
         const auto& [id, tile] = *it;
-        if (!tile.image.texture) continue;
+        if (!tile.texture) continue;
         const auto region = minimap::world_map_tile_region(id.key, id.level);
         // The overview can already show a different floor in this column.
         if (interior_tile_revision(*plan, region) == tile.revision)
-            have_terrain |= draw_terrain_tile(tile.image.texture, region);
+            have_terrain |= draw_terrain_tile(tile.texture, region);
     }
+    renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
     return have_terrain;
 }
 
@@ -1336,9 +1331,10 @@ public:
         fill({0, 0, double(psizex), double(psizey)}, ink);
         const auto now = GetTickCount64();
         const auto factor = renderer.GetAlphaBlendFactor();
-        const bool have_terrain = interior_view ? draw_interior_atlas(renderer) : draw_surface_atlas(renderer, now);
+        bool have_terrain = !enclosed_world && draw_surface_atlas(renderer, now);
         renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
         renderer.SetAlphaBlendFactor(1.0f);
+        if (interior_view) have_terrain |= draw_interior_atlas(renderer);
 
         const auto& port = camera.viewport;
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
@@ -1390,15 +1386,15 @@ public:
         }
         const auto* plan = shown_interior();
         const char* status = autorun_start_failed ? "Autorun cannot start from here." :
-            interior_view && !plan ? "Surveying enclosed world..." :
+            enclosed_world && !plan ? "Surveying enclosed world..." :
             plan && !plan->complete() ? "Surveying interior..." :
             plan && !interior_overview_ready(*plan) ? "Preparing full interior map..." :
-            interior_view && !have_terrain ? "No surveyed floor in view." :
+            enclosed_world && !have_terrain ? "No surveyed floor in view." :
             plan && !destination && plan->limited() ? "Showing surveyed part of this interior." :
-            !interior_view && bake_percent == world_map_cache_failed ? "Could not read or write the world map cache." :
-            !interior_view && bake_percent == world_map_generation_failed ? "Could not generate the world map." :
-            !interior_view && bake_percent == -1 ? "Checking world map cache..." :
-            !interior_view && bake_percent < 100 ? progress :
+            !enclosed_world && bake_percent == world_map_cache_failed ? "Could not read or write the world map cache." :
+            !enclosed_world && bake_percent == world_map_generation_failed ? "Could not generate the world map." :
+            !enclosed_world && bake_percent == -1 ? "Checking world map cache..." :
+            !enclosed_world && bake_percent < 100 ? progress :
             npc_destination ? npc_status :
             !have_terrain ? "Loading world map..." : pin_save_failed ? "Destination could not be saved." :
             !destination ? "Double-click the map to set a destination." : route.points.empty() ? "No route to this pin." :
@@ -1451,7 +1447,7 @@ void release_overview_textures(InteriorOverview& overview) {
 }
 
 void clear_interior_tiles() {
-    for (auto& [key, tile] : interior_tiles) release_texture(tile.image.texture);
+    for (auto& [key, tile] : interior_tiles) release_texture(tile.texture);
     interior_tiles.clear();
     release_overview_textures(interior_overview);
     interior_overview = {};
@@ -1520,9 +1516,9 @@ void release_textures() {
         tile.retry_upload = 0;
         tile.fade_start = 0;
     }
-    for (auto& [key, entry] : interior_tiles) {
-        release_texture(entry.image.texture);
-        entry.image.retry_upload = 0;
+    for (auto& [key, tile] : interior_tiles) {
+        release_texture(tile.texture);
+        tile.retry_upload = 0;
     }
     release_overview_textures(interior_overview);
     if (previous_interior_overview) release_overview_textures(*previous_interior_overview);
@@ -1596,30 +1592,30 @@ bool upload_interior_overview(InteriorOverview& overview, ULONGLONG now, MapRect
     return true;
 }
 
-void prepare_interior_textures(ULONGLONG now, MapRect visible) {
+bool prepare_interior_textures(ULONGLONG now, MapRect visible) {
     const auto* plan = shown_interior();
-    if (!plan) return;
+    if (!plan) return false;
     if (previous_interior_overview) {
         if (interior_overview_ready(*plan)) {
             release_overview_textures(*previous_interior_overview);
             previous_interior_overview.reset();
         } else if (upload_interior_overview(*previous_interior_overview, now, visible)) {
-            return;
+            return true;
         }
     }
-    if (upload_interior_overview(interior_overview, now, visible)) return;
-    AtlasTile* next = nullptr;
-    for (auto& [id, entry] : interior_tiles) {
+    if (upload_interior_overview(interior_overview, now, visible)) return true;
+    InteriorTile* next = nullptr;
+    for (auto& [id, tile] : interior_tiles) {
         if (!minimap::world_map_tile_overlaps(id, visible)) continue;
-        auto& tile = entry.image;
         tile.last_seen = frame;
-        if (!next && tile.pixels && !tile.texture && now >= tile.retry_upload &&
-                interior_tile_revision(*plan, minimap::world_map_tile_region(id.key, id.level)) == entry.revision)
+        if (!next && !tile.pixels.empty() && !tile.texture && now >= tile.retry_upload &&
+                interior_tile_revision(*plan, minimap::world_map_tile_region(id.key, id.level)) == tile.revision)
             next = &tile;
     }
-    if (!next) return;
-    next->texture = upload_world_map_rgb(next->pixels->data(), atlas_tile_pixels, white);
+    if (!next) return false;
+    next->texture = upload_world_map_argb(next->pixels, atlas_tile_pixels);
     if (!next->texture) next->retry_upload = now + 1000;
+    return true;
 }
 
 bool prepare_textures() {
@@ -1638,10 +1634,14 @@ bool prepare_textures() {
     if (interior_view) refresh_interior_route(now);
     prepare_route_textures(now);
     const auto visible = camera.visible_world();
-    if (interior_view) {
+    if (enclosed_world) {
         prepare_interior_textures(now, visible);
         return true;
     }
+    // Both layers may be loading. Give each a chance while keeping the
+    // existing limit of one terrain texture upload per frame.
+    const bool interior_first = interior_view && frame % 2 != 0;
+    if (interior_first && prepare_interior_textures(now, visible)) return true;
     const int baseline = baseline_level(camera);
     auto next = tiles.end();
     const auto upload_priority = [&](AtlasKey id) {
@@ -1672,6 +1672,8 @@ bool prepare_textures() {
                 }
             }
         }
+    } else if (interior_view && !interior_first) {
+        prepare_interior_textures(now, visible);
     }
     return true;
 }
@@ -1898,7 +1900,7 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     }
     if ((interior_changed && interior_view) || (opening && (enclosed_world || world_map_interior_plan())))
         show_interior(true);
-    if (interior_view) update_interior_bounds(false);
+    if (interior_view && enclosed_world) update_interior_bounds(false);
     auto* font = view->GetFont();
     const auto search = search_layout(font);
     const auto mode_button = interior_button(font, search);
@@ -2017,12 +2019,12 @@ void set_world_map_interior_overview(WorldMapInteriorTileRequest request, std::s
     interior_overview.revisions.insert_or_assign(request.key, request.revision);
 }
 
-void set_world_map_interior_tile(WorldMapInteriorTileRequest request, HudTilePixels pixels) {
+void set_world_map_interior_tile(WorldMapInteriorTileRequest request, std::vector<std::uint32_t> pixels) {
     const AtlasKey id{request.detail_level, request.key};
     auto found = interior_tiles.find(id);
     if (found != interior_tiles.end()) {
-        release_texture(found->second.image.texture);
-        found->second = {{std::move(pixels), nullptr, frame}, request.revision};
+        release_texture(found->second.texture);
+        found->second = {std::move(pixels), nullptr, frame, request.revision};
         return;
     }
     if (interior_tiles.size() >= interior_tile_limit) {
@@ -2032,19 +2034,19 @@ void set_world_map_interior_tile(WorldMapInteriorTileRequest request, HudTilePix
         auto different_level = interior_tiles.end();
         for (auto entry = interior_tiles.begin(); entry != interior_tiles.end(); ++entry) {
             if (!minimap::world_map_tile_overlaps(entry->first, visible)) {
-                if (oldest == interior_tiles.end() || entry->second.image.last_seen < oldest->second.image.last_seen)
+                if (oldest == interior_tiles.end() || entry->second.last_seen < oldest->second.last_seen)
                     oldest = entry;
             } else if (entry->first.level != id.level &&
-                    (different_level == interior_tiles.end() || entry->second.image.last_seen < different_level->second.image.last_seen)) {
+                    (different_level == interior_tiles.end() || entry->second.last_seen < different_level->second.last_seen)) {
                 different_level = entry;
             }
         }
         if (oldest == interior_tiles.end()) oldest = different_level;
         if (oldest == interior_tiles.end()) return;
-        release_texture(oldest->second.image.texture);
+        release_texture(oldest->second.texture);
         interior_tiles.erase(oldest);
     }
-    interior_tiles.emplace(id, InteriorTile{{std::move(pixels), nullptr, frame}, request.revision});
+    interior_tiles.emplace(id, InteriorTile{std::move(pixels), nullptr, frame, request.revision});
 }
 
 std::optional<WorldMapTileRequest> world_map_tile_request(Vec3 hero) {

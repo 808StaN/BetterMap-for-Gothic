@@ -856,14 +856,11 @@ struct WorldInteriorCapture {
             return true;
         }
 
-        HudTilePixels pixels;
+        std::vector<std::uint32_t> pixels;
         if (capture.preview.coverage()) {
-            constexpr Rgb background{22, 24, 21};
             const auto image = capture.preview.overlay_pixels();
-            auto rgb = std::make_shared<std::vector<Rgb>>(image.size());
-            std::ranges::transform(image, rgb->begin(),
-                [](const minimap::Texel& texel) { return texel.alpha ? texel.color : background; });
-            pixels = std::move(rgb);
+            pixels.resize(image.size());
+            std::ranges::transform(image, pixels.begin(), minimap::interior_overlay_argb);
         }
         set_world_map_interior_tile(request, std::move(pixels));
         return true;
@@ -1477,9 +1474,11 @@ void update_union_hud_probe() noexcept {
         }
         if (update_world_map(*world, origin, heading)) {
             update_union_hud_zoom_input(false);
-            const auto deadline = Clock::now() + std::chrono::milliseconds(4);
-            if (world_map_shows_interior()) prepare_world_interior(tree, deadline);
-            else prepare_atlas(*world, origin, deadline);
+            const auto start = Clock::now();
+            const bool surface = tree.bspTreeMode != zBSP_MODE_INDOOR;
+            if (world_map_shows_interior())
+                prepare_world_interior(tree, start + std::chrono::milliseconds(surface ? 2 : 4));
+            if (surface) prepare_atlas(*world, origin, start + std::chrono::milliseconds(4));
             return;
         }
     } catch (...) {
