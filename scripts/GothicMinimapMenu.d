@@ -211,7 +211,7 @@ instance MenuItem_Settings_WorldMapValue(MinimapKeyValue)
 
 instance MenuItem_Settings_InteriorDimmingMode(MinimapOptionLabel)
 {
-    text[0] = "Dim outdoors while inside";
+    text[0] = "Darken surroundings indoors";
     posy = 6560;
 };
 
@@ -224,7 +224,7 @@ instance MenuItem_Settings_InteriorDimmingModeChoice(MinimapOptionChoice)
 
 instance MenuItem_Settings_InteriorDimming(MinimapOptionLabel)
 {
-    text[0] = "Dimming strength (0-100%)";
+    text[0] = "Darkening strength";
     posy = 7050;
 };
 
