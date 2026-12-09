@@ -3,6 +3,7 @@
 from io import BytesIO
 from itertools import groupby
 from pathlib import Path
+from struct import iter_unpack
 
 import cairosvg
 from PIL import Image
@@ -11,24 +12,44 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "assets/world-map-pins.svg"
 TARGET = ROOT / "src/engine/world_map_pin_art.hpp"
-SIDE = 256
-CELL = 32
+SOURCE_CELL = 32
+SOURCE_COLUMNS = 8
+ICON_COUNT = 24
+SIDE = 512
+CELL = 96
+GUTTER = 2
+STRIDE = CELL + 2 * GUTTER
 PLATE = 21
 ACTIVE_PLATE = 23
 
 
 def main():
-    png = cairosvg.svg2png(url=str(SOURCE), output_width=SIDE * 3, output_height=SIDE * 3)
-    sheet = Image.open(BytesIO(png)).convert("RGBA").resize((SIDE, SIDE), Image.Resampling.BOX)
-    pixels = []
-    for y in range(SIDE):
-        for x in range(SIDE):
-            red, green, blue, alpha = sheet.getpixel((x, y))
-            if y // CELL * (SIDE // CELL) + x // CELL in (PLATE, ACTIVE_PLATE):
-                rgb = (red << 16 | green << 8 | blue) if alpha else 0x2D2119
-            else:
-                rgb = 0xFFFFFF
-            pixels.append(alpha << 24 | rgb)
+    sample_cell = CELL * 2
+    source_side = SOURCE_CELL * SOURCE_COLUMNS
+    sample_side = source_side * sample_cell // SOURCE_CELL
+    png = cairosvg.svg2png(url=str(SOURCE), output_width=sample_side, output_height=sample_side)
+    sheet = Image.open(BytesIO(png)).convert("RGBA")
+    atlas = Image.new("RGBA", (SIDE, SIDE), (255, 255, 255, 0))
+    columns = SIDE // STRIDE
+    assert ICON_COUNT <= columns * columns
+    for index in range(ICON_COUNT):
+        x, y = (index % SOURCE_COLUMNS) * sample_cell, (index // SOURCE_COLUMNS) * sample_cell
+        image = sheet.crop((x, y, x + sample_cell, y + sample_cell)).resize((CELL, CELL), Image.Resampling.BOX)
+        colored = index in (PLATE, ACTIVE_PLATE)
+        transparent = (45, 33, 25, 0) if colored else (255, 255, 255, 0)
+        if colored:
+            image.putdata([pixel if pixel[3] else transparent for pixel in iter_unpack("4B", image.tobytes())])
+        else:
+            mask = image.getchannel("A")
+            image.paste((255, 255, 255, 0), (0, 0, CELL, CELL))
+            image.putalpha(mask)
+        left, top = (index % columns) * STRIDE, (index // columns) * STRIDE
+        # A transparent gutter keeps bilinear filtering out of neighboring icons.
+        atlas.paste(transparent, (left, top, left + STRIDE, top + STRIDE))
+        atlas.paste(image, (left + GUTTER, top + GUTTER))
+
+    pixels = (alpha << 24 | red << 16 | green << 8 | blue
+              for red, green, blue, alpha in iter_unpack("4B", atlas.tobytes()))
 
     runs = []
     for color, group in groupby(pixels):
@@ -42,7 +63,8 @@ def main():
         "#include <cstdint>",
         "",
         "namespace Gothic_II_Addon::pin_art {",
-        f"inline constexpr int side = {SIDE}, cell = {CELL}, plate = {PLATE}, active_plate = {ACTIVE_PLATE};",
+        f"inline constexpr int side = {SIDE}, cell = {CELL}, stride = {STRIDE}, gutter = {GUTTER};",
+        f"inline constexpr int plate = {PLATE}, active_plate = {ACTIVE_PLATE};",
         "struct Run { int count; std::uint32_t argb; };",
         "inline constexpr Run data[]{",
         *rows,

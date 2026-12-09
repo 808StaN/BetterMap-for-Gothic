@@ -357,7 +357,7 @@ double hud_terrain_radius(HudFormat mode, minimap::HudDial dial) {
 }
 
 double navigation_pin_size(double edge) {
-    return std::clamp(edge * 0.25, 16.0, 28.0);
+    return 2 * std::clamp(edge * 0.25, 16.0, 28.0);
 }
 
 void draw_navigation_pin(zCRenderer& renderer, Point target, Point center, double edge,

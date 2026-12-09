@@ -2419,10 +2419,10 @@ zCTexture* map_pins::upload_art() {
 static void draw_pin_sprite(zCTexture* art, Point center, int icon, Rgb color, double size,
         minimap::HudRotation rotation = {}) {
     if (!art) return;
-    constexpr int columns = pin_art::side / pin_art::cell;
-    constexpr double cell_uv = 1.0 / columns;
-    const double u = (icon % columns) * cell_uv;
-    const double v = (icon / columns) * cell_uv;
+    constexpr int columns = pin_art::side / pin_art::stride;
+    constexpr double cell_uv = double(pin_art::cell) / pin_art::side;
+    const double u = double((icon % columns) * pin_art::stride + pin_art::gutter) / pin_art::side;
+    const double v = double((icon / columns) * pin_art::stride + pin_art::gutter) / pin_art::side;
     constexpr Point corners[]{{0, 0}, {1, 0}, {1, 1}, {0, 1}};
     std::array<zTRndSimpleVertex, 4> vertices;
     for (std::size_t i = 0; i < vertices.size(); ++i) {
