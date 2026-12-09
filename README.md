@@ -6,7 +6,7 @@ Native Union plugin for Gothic II: Night of the Raven 2.6 (fix) and The Chronicl
 
 With Union installed, put `dist/BetterMap.vdf` in the game's `Data/Plugins` directory. When upgrading, close the game and move `GothicMinimap-UnionHud.vdf` out of `Data` or `Data/Plugins`. Move any loose `System/Autorun/GothicMinimap.dll` out of the game directory as well. Keep just one plugin variant installed.
 
-Open **Better Map** in the Union menu. On launch the plugin copies missing settings and key bindings from `[GothicMinimap]` to `[BetterMap]`, preserving values already in `[BetterMap]`. The old section is kept for rollback. To uninstall, close the game and remove `BetterMap.vdf`.
+Open **Better Map** in the Union menu. The plugin stores settings and key bindings in `[BetterMap]`. To uninstall, close the game and remove `BetterMap.vdf`.
 
 ## Build and deploy
 
