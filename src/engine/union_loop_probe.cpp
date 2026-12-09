@@ -94,7 +94,26 @@ bool uses_preferred_base() noexcept {
 #ifdef GOTHIC_MINIMAP_UNION_HUD
 bool menu_options_previewed{};
 
+void migrate_options() {
+    using namespace Gothic_II_Addon;
+    if (!zoptions) return;
+    auto* legacy = zoptions->GetSectionByName(zSTRING("GothicMinimap"), 0);
+    if (!legacy) return;
+
+    const zSTRING section("BetterMap");
+    const auto count = zoptions->GetNumEntries(legacy);
+    for (int i = 0; i < count; ++i) {
+        const auto* entry = zoptions->GetEntry(legacy, i);
+        if (!entry) continue;
+        const char* name = entry->varName.ToChar();
+        if (*name && !zoptions->EntryExists(section, name)) {
+            zoptions->WriteString(section, name, entry->varValue, 0);
+        }
+    }
+}
+
 void __cdecl on_game_init() {
+    migrate_options();
     Gothic_II_Addon::install_zoom_key_menu_hook();
     Gothic_II_Addon::install_world_map_autorun();
     Gothic_II_Addon::read_union_hud_options(false);

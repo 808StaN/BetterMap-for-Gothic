@@ -5,7 +5,9 @@ param(
     [switch]$Plugins,
     [switch]$UnionHud,
     [ValidateSet('GothicMinimap.vdf', 'GothicMinimap-Diagnostic.vdf', 'GothicMinimap-UnionLoop.vdf',
-        'GothicMinimap-UnionBsp.vdf', 'GothicMinimap-UnionBmp.vdf', 'GothicMinimap-UnionPair.vdf', 'GothicMinimap-UnionHud.vdf')]
+        'GothicMinimap-UnionBsp.vdf', 'GothicMinimap-UnionBmp.vdf', 'GothicMinimap-UnionPair.vdf', 'GothicMinimap-UnionHud.vdf',
+        'BetterMap.vdf', 'BetterMap-Standalone.vdf', 'BetterMap-Diagnostic.vdf', 'BetterMap-UnionLoop.vdf',
+        'BetterMap-UnionBsp.vdf', 'BetterMap-UnionBmp.vdf', 'BetterMap-UnionPair.vdf')]
     [string]$PreviousVdf,
     [ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$PreviousSha256
 )
@@ -31,7 +33,7 @@ function Get-VerifiedPrevious {
             throw "Expected a directory: '$directory'."
         }
         foreach ($item in (Get-ChildItem -LiteralPath $directory -Force)) {
-            if ($item.Name -notmatch 'minimap.*\.(vdf|dll)$') { continue }
+            if ($item.Name -notmatch '(minimap.*|^BetterMap(?:-.*)?)\.(vdf|dll)$') { continue }
             if ($directory -eq $autorun -or $item.Name -ne $PreviousVdf -or $previous -or $item.PSIsContainer) {
                 throw "Refusing to deploy alongside '$($item.FullName)'."
             }
@@ -66,7 +68,7 @@ $pluginsDir = Join-Path $data 'Plugins'
 $autorun = Join-Path $root 'System\Autorun'
 $destination = if ($Plugins) { $pluginsDir } else { $data }
 $variant = if ($UnionHud) { 'UnionHud' } else { 'UnionPair' }
-$name = "GothicMinimap-$variant.vdf"
+$name = if ($UnionHud) { 'BetterMap.vdf' } else { 'BetterMap-UnionPair.vdf' }
 $target = Join-Path $destination $name
 $artifact = Join-Path $RepoRoot "dist\$name"
 $gamePrefix = $root.TrimEnd('\') + '\'

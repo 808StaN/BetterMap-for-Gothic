@@ -2,14 +2,14 @@ META
 {
     Parser = Menu;
     After = zUnionMenu.d;
-    Namespace = GothicMinimap;
+    Namespace = BetterMap;
 };
 
-instance MenuItem_Union_Auto_GothicMinimap(C_MENU_ITEM_UNION_DEF)
+instance MenuItem_Union_Auto_BetterMap(C_MENU_ITEM_UNION_DEF)
 {
-    text[0] = "Gothic Minimap";
+    text[0] = "Better Map";
     onselaction[0] = SEL_ACTION_STARTMENU;
-    onselaction_s[0] = "GothicMinimap:Menu_Settings";
+    onselaction_s[0] = "BetterMap:Menu_Settings";
 };
 
 instance Menu_Settings(C_MENU)
@@ -18,13 +18,13 @@ instance Menu_Settings(C_MENU)
     backpic = MENU_BACK_PIC;
     items[0] = "";
     items[100] = "Union_menuitem_back";
-    Menu_SearchItems("GOTHICMINIMAP:MENUITEM_SETTINGS_*");
+    Menu_SearchItems("BETTERMAP:MENUITEM_SETTINGS_*");
 };
 
 instance MenuItem_Settings_Title(C_MENU_ITEM_DEF)
 {
     type = MENU_ITEM_TEXT;
-    text[0] = "Gothic Minimap";
+    text[0] = "Better Map";
     posx = 0;
     posy = 450;
     dimx = 8100;
@@ -51,7 +51,7 @@ prototype MinimapOptionChoice(C_MENU_ITEM)
     dimx = 2400;
     dimy = 350;
     flags = (flags & ~IT_SELECTABLE) | IT_TXT_CENTER;
-    onchgsetoptionsection = "GothicMinimap";
+    onchgsetoptionsection = "BetterMap";
 };
 
 prototype MinimapKeyValue(C_MENU_ITEM)
@@ -237,7 +237,7 @@ instance MenuItem_Settings_InteriorDimmingSlider(C_MENU_ITEM_DEF)
     dimx = 2400;
     dimy = 350;
     flags = flags & ~IT_SELECTABLE;
-    onchgsetoptionsection = "GothicMinimap";
+    onchgsetoptionsection = "BetterMap";
     onchgsetoption = "InteriorDimming";
     userFloat[0] = 20;
     userString[0] = MENU_SLIDER_POS_PIC;

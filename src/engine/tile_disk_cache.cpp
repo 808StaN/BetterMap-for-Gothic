@@ -55,7 +55,8 @@ std::uint64_t map_installation_fingerprint(const fs::path& system, bool workshop
             if ((_wcsicmp(ext.c_str(), L".vdf") == 0 || _wcsicmp(ext.c_str(), L".mod") == 0 ||
                     _wcsicmp(ext.c_str(), L".zen") == 0 || _wcsicmp(ext.c_str(), L".tex") == 0) &&
                     entry.is_regular_file() &&
-                    _wcsicmp(entry.path().filename().c_str(), L"GothicMinimap-UnionHud.vdf") != 0)
+                    _wcsicmp(entry.path().filename().c_str(), L"GothicMinimap-UnionHud.vdf") != 0 &&
+                    _wcsicmp(entry.path().filename().c_str(), L"BetterMap.vdf") != 0)
                 assets.push_back(entry.path());
         }
     }

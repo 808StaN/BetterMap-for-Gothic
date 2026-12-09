@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $Preset = 'g2a-x86'
 $BuildRoot = Join-Path $RepoRoot "build\$Preset"
-$PluginName = 'GothicMinimap.dll'
+$PluginName = 'BetterMap.dll'
 $PluginPath = Join-Path $BuildRoot "Release\$PluginName"
 
 function Invoke-Tool([string]$Name, [string[]]$Arguments) {

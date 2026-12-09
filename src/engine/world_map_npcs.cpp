@@ -144,7 +144,7 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force) {
     const auto now = GetTickCount64();
     if (!force && now - sampled_at < refresh_ms) return false;
     if (!filters_loaded && zoptions) {
-        const zSTRING section("GothicMinimap");
+        const zSTRING section("BetterMap");
         const int previous_read_mode = std::exchange(zoptions->m_bReadTemp, 0);
         show_non_hostile = zoptions->ReadBool(section, filter_option(false), 1) != 0;
         show_hostile = zoptions->ReadBool(section, filter_option(true), 0) != 0;
@@ -250,7 +250,7 @@ bool map_npc_category_visible(bool hostile) noexcept {
 
 void set_map_npc_category_visible(bool hostile, bool visible) {
     (hostile ? show_hostile : show_non_hostile) = visible;
-    if (zoptions) zoptions->WriteBool(zSTRING("GothicMinimap"), filter_option(hostile), visible, 0);
+    if (zoptions) zoptions->WriteBool(zSTRING("BetterMap"), filter_option(hostile), visible, 0);
 }
 
 double map_npc_marker_fraction() noexcept {

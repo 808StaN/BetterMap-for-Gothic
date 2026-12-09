@@ -18,7 +18,7 @@ void log_line(const char* line) noexcept {
     GetLocalTime(&time);
     char record[1536];
     const int count = std::snprintf(record, sizeof(record),
-        "%04u-%02u-%02u %02u:%02u:%02u [%lu] GothicMinimap: %.1400s\r\n",
+        "%04u-%02u-%02u %02u:%02u:%02u [%lu] BetterMap: %.1400s\r\n",
         time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond,
         GetCurrentProcessId(), line);
     if (count < 0 || count >= sizeof(record)) return;
@@ -28,19 +28,19 @@ void log_line(const char* line) noexcept {
 
     wchar_t path[32768];
 #if defined(GOTHIC_MINIMAP_UNION_HUD)
-    if (!system_path(path, ARRAYSIZE(path), L"GothicMinimapUnionHud.log")) return;
+    if (!system_path(path, ARRAYSIZE(path), L"BetterMap.log")) return;
 #elif defined(GOTHIC_MINIMAP_UNION_PAIR)
-    if (!system_path(path, ARRAYSIZE(path), L"GothicMinimapUnionPair.log")) return;
+    if (!system_path(path, ARRAYSIZE(path), L"BetterMapUnionPair.log")) return;
 #elif defined(GOTHIC_MINIMAP_UNION_BMP)
-    if (!system_path(path, ARRAYSIZE(path), L"GothicMinimapUnionBmp.log")) return;
+    if (!system_path(path, ARRAYSIZE(path), L"BetterMapUnionBmp.log")) return;
 #elif defined(GOTHIC_MINIMAP_UNION_BSP)
-    if (!system_path(path, ARRAYSIZE(path), L"GothicMinimapUnionBsp.log")) return;
+    if (!system_path(path, ARRAYSIZE(path), L"BetterMapUnionBsp.log")) return;
 #elif defined(GOTHIC_MINIMAP_UNION_LOOP)
-    if (!system_path(path, ARRAYSIZE(path), L"GothicMinimapUnionLoop.log")) return;
+    if (!system_path(path, ARRAYSIZE(path), L"BetterMapUnionLoop.log")) return;
 #elif defined(GOTHIC_MINIMAP_DIAG)
-    if (!system_path(path, ARRAYSIZE(path), L"GothicMinimapDiag.log")) return;
+    if (!system_path(path, ARRAYSIZE(path), L"BetterMapDiag.log")) return;
 #else
-    if (!system_path(path, ARRAYSIZE(path), L"GothicMinimap.log")) return;
+    if (!system_path(path, ARRAYSIZE(path), L"BetterMapStandalone.log")) return;
 #endif
     const auto file = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
         nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);

@@ -1,0 +1,9 @@
+[BEGINVDF]
+Comment=Better Map - World Map & Minimap
+BaseDir=.
+VDFName=BetterMap.vdf
+[FILES]
+[EXCLUDE]
+[INCLUDE]
+System\* -r
+[ENDVDF]

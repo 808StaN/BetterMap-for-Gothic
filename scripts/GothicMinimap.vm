@@ -1,9 +1,0 @@
-[BEGINVDF]
-Comment=GothicMinimap for Gothic II Night of the Raven and Union
-BaseDir=.
-VDFName=GothicMinimap.vdf
-[FILES]
-[EXCLUDE]
-[INCLUDE]
-System\* -r
-[ENDVDF]

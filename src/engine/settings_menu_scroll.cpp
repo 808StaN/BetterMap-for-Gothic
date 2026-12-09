@@ -104,7 +104,7 @@ Layout measure(zCMenu& menu) {
     auto* panel = static_cast<zCView*>(menu.m_pInnerWindow);
     if (!panel || panel->psizex <= 0 || panel->psizey <= 0) return layout;
 
-    constexpr std::string_view prefix = "GOTHICMINIMAP:MENUITEM_SETTINGS_";
+    constexpr std::string_view prefix = "BETTERMAP:MENUITEM_SETTINGS_";
     zCMenuItem* title{};
     const auto& items = menu.m_listItems;
     for (int i = 0; i < items.GetNum(); ++i) {
@@ -112,7 +112,7 @@ Layout measure(zCMenu& menu) {
         if (!item || !item->owner) continue;
         const auto* name = item->GetName().ToChar();
         if (_stricmp(name, "UNION_MENUITEM_BACK") == 0) layout.back = item;
-        if (_stricmp(name, "GOTHICMINIMAP:MENUITEM_SETTINGS_TITLE") == 0) title = item;
+        if (_stricmp(name, "BETTERMAP:MENUITEM_SETTINGS_TITLE") == 0) title = item;
         if (_strnicmp(name, prefix.data(), prefix.size()) == 0 && item->GetIsSelectable())
             layout.rows[layout.count++].label = item;
     }

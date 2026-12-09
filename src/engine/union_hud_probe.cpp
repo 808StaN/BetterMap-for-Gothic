@@ -256,7 +256,7 @@ void show_zoom_notice(double zoom, ULONGLONG now) noexcept {
 void save_zoom_option() noexcept {
     if (!zoom_changed_since_save || !zoptions) return;
     const int hundredths = int(std::lround(requested_zoom * 100));
-    zoptions->WriteInt(zSTRING("GothicMinimap"), "ZoomPercentHundredths", hundredths, 0);
+    zoptions->WriteInt(zSTRING("BetterMap"), "ZoomPercentHundredths", hundredths, 0);
     zoom_changed_since_save = false;
 }
 
@@ -1413,7 +1413,7 @@ static void set_map_animations(bool enabled) {
 void read_union_hud_options(bool menu_preview) {
     if (!zoptions) return;
     if (!menu_preview) save_zoom_option();
-    const zSTRING section("GothicMinimap");
+    const zSTRING section("BetterMap");
     // The menu edits the temporary values; gameplay uses the committed ones.
     const int previous_read_mode = std::exchange(zoptions->m_bReadTemp, menu_preview ? 1 : 0);
     hud_enabled = zoptions->ReadInt(section, "ShowMinimap", 1) != 0;

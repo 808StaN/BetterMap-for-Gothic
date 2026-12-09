@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(GothicMinimap VERSION 0.4.0 LANGUAGES C CXX)
+project(BetterMap VERSION 0.4.0 LANGUAGES C CXX)
 
 if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "X86")
     message(FATAL_ERROR "Gothic II G2A requires MSVC x86. Use --preset g2a-x86.")
@@ -54,9 +54,10 @@ function(add_minimap target)
 endfunction()
 
 add_minimap(GothicMinimap)
+set_target_properties(GothicMinimap PROPERTIES OUTPUT_NAME BetterMap)
 add_minimap(GothicMinimapDiag)
 target_compile_definitions(GothicMinimapDiag PRIVATE GOTHIC_MINIMAP_DIAG)
-set_target_properties(GothicMinimapDiag PROPERTIES OUTPUT_NAME GothicMinimap
+set_target_properties(GothicMinimapDiag PROPERTIES OUTPUT_NAME BetterMap
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/diagnostic"
     ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/diagnostic")
 
@@ -67,7 +68,7 @@ function(add_union_probe target directory)
     target_compile_features(${target} PRIVATE cxx_std_20)
     target_compile_definitions(${target} PRIVATE GOTHIC_MINIMAP_UNION_LOOP ${ARGN})
     target_compile_options(${target} PRIVATE /W3)
-    set_target_properties(${target} PROPERTIES OUTPUT_NAME GothicMinimap
+    set_target_properties(${target} PROPERTIES OUTPUT_NAME BetterMap
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${directory}"
         ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${directory}")
 endfunction()

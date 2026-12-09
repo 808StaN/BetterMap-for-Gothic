@@ -30,11 +30,24 @@ function Assert-PluginOwnership([string]$Path, [string]$OwnedHash) {
     }
 }
 
+function Assert-NoOtherMapPlugin {
+    foreach ($directory in @($autorun, (Join-Path $root 'Data'), (Join-Path $root 'Data\Plugins'))) {
+        Assert-PlainPath $directory
+        if (-not (Test-Path -LiteralPath $directory -PathType Container)) { continue }
+        foreach ($item in (Get-ChildItem -LiteralPath $directory -Force)) {
+            if ($item.FullName -ne $target -and $item.Name -match '^(GothicMinimap|BetterMap)(?:-.*)?\.(vdf|dll)$') {
+                throw "Refusing to deploy alongside '$($item.FullName)'. Move the previous plugin out of the game directory first."
+            }
+        }
+    }
+}
+
 $root = Resolve-GameRoot $GamePath
 $autorun = Join-Path $root 'System\Autorun'
 $target = Join-Path $autorun $PluginName
 Assert-GameStopped
 Assert-PlainPath $target
+Assert-NoOtherMapPlugin
 if (-not (Test-Path -LiteralPath $PluginPath -PathType Leaf)) { throw "Missing '$PluginPath'. Run build.ps1 first." }
 
 $sha = [Security.Cryptography.SHA256]::Create()
@@ -43,7 +56,7 @@ try {
 } finally {
     $sha.Dispose()
 }
-$receiptDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'GothicMinimap\Deployments'
+$receiptDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'BetterMap\Deployments'
 $receipt = Join-Path $receiptDir "$key.sha256"
 Assert-PlainPath $receipt
 $hasReceipt = Test-Path -LiteralPath $receipt
@@ -57,7 +70,7 @@ if ($ownedHash -and (Get-FileHash -LiteralPath $PluginPath).Hash -eq $ownedHash)
     Write-Host "Already deployed: $target"
     return
 }
-if (-not $PSCmdlet.ShouldProcess($target, 'Deploy GothicMinimap.dll')) { return }
+if (-not $PSCmdlet.ShouldProcess($target, "Deploy $PluginName")) { return }
 
 Assert-GameStopped
 Assert-PlainPath $target
@@ -74,6 +87,7 @@ $newHash = Publish-StagedFile $target $hasPlugin {
     Assert-PlainPath $target
     Assert-PluginOwnership $target $ownedHash
     Assert-GameStopped
+    Assert-NoOtherMapPlugin
 }
 try {
     Assert-PlainPath $receipt

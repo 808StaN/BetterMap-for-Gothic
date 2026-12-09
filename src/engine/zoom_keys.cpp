@@ -13,7 +13,7 @@
 
 namespace Gothic_II_Addon {
 namespace {
-constexpr char settings_menu[] = "GOTHICMINIMAP:MENU_SETTINGS";
+constexpr char settings_menu[] = "BETTERMAP:MENU_SETTINGS";
 struct Binding {
     const char* legacy_option;
     const char* scan_code_option;
@@ -22,12 +22,12 @@ struct Binding {
     int default_index;
 };
 constexpr Binding bindings[]{
-    {"ZoomOutKey", "ZoomOutScanCode", "GOTHICMINIMAP:MENUITEM_SETTINGS_ZOOMOUT",
-        "GOTHICMINIMAP:MENUITEM_SETTINGS_ZOOMOUTVALUE", 0},
-    {"ZoomInKey", "ZoomInScanCode", "GOTHICMINIMAP:MENUITEM_SETTINGS_ZOOMIN",
-        "GOTHICMINIMAP:MENUITEM_SETTINGS_ZOOMINVALUE", 1},
-    {nullptr, "WorldMapScanCode", "GOTHICMINIMAP:MENUITEM_SETTINGS_WORLDMAP",
-        "GOTHICMINIMAP:MENUITEM_SETTINGS_WORLDMAPVALUE", 0},
+    {"ZoomOutKey", "ZoomOutScanCode", "BETTERMAP:MENUITEM_SETTINGS_ZOOMOUT",
+        "BETTERMAP:MENUITEM_SETTINGS_ZOOMOUTVALUE", 0},
+    {"ZoomInKey", "ZoomInScanCode", "BETTERMAP:MENUITEM_SETTINGS_ZOOMIN",
+        "BETTERMAP:MENUITEM_SETTINGS_ZOOMINVALUE", 1},
+    {nullptr, "WorldMapScanCode", "BETTERMAP:MENUITEM_SETTINGS_WORLDMAP",
+        "BETTERMAP:MENUITEM_SETTINGS_WORLDMAPVALUE", 0},
 };
 // Choice indices used before direct key assignment, including Off.
 struct LegacyKey { int code; const char* name; };
@@ -125,7 +125,7 @@ bool consume_menu_key(zCMenu* menu, int key) {
     }
 
     const auto* option = bindings[index].scan_code_option;
-    zoptions->WriteInt(zSTRING("GothicMinimap"), option, key, 0);
+    zoptions->WriteInt(zSTRING("BetterMap"), option, key, 0);
     char message[96];
     std::snprintf(message, sizeof(message), "union-hud: %s=%d", option, key);
     log_line(message);
@@ -167,7 +167,7 @@ bool configure_hook(bool install) noexcept {
 std::array<int, 3> read_map_keys() {
     std::array keys{legacy_keys[0].code, legacy_keys[1].code, KEY_F7};
     if (!zoptions) return keys;
-    const zSTRING section("GothicMinimap");
+    const zSTRING section("BetterMap");
     const int previous_read_mode = std::exchange(zoptions->m_bReadTemp, 0);
     for (std::size_t index = 0; index < keys.size(); ++index) {
         const auto& binding = bindings[index];

@@ -25,7 +25,7 @@ foreach ($file in $files.Values) {
 
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $dist = Join-Path $RepoRoot 'dist'
-$zip = Join-Path $dist "GothicMinimap-$Preset.zip"
+$zip = Join-Path $dist "BetterMap-Standalone-$Preset.zip"
 [void][IO.Directory]::CreateDirectory($dist)
 Publish-StagedFile $zip (Test-Path -LiteralPath $zip -PathType Leaf) {
     param($output)
