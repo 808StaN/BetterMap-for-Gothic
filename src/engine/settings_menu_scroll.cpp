@@ -124,7 +124,7 @@ Layout measure(zCMenu& menu) {
     });
 
     const int gap = (std::max)(3, panel->psizey / 80);
-    constexpr int section_gap = 6;
+    constexpr int section_gap = 20;
     layout.top = title->pposy + font_height(*title) + gap;
     layout.back_y = panel->pposy + panel->psizey - font_height(*layout.back) - 2 * gap;
     layout.bottom = layout.back_y - gap;
