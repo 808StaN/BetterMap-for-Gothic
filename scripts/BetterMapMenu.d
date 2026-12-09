@@ -31,9 +31,20 @@ instance MenuItem_Settings_Title(C_MENU_ITEM_DEF)
     flags = (flags & ~IT_SELECTABLE) | IT_TXT_CENTER;
 };
 
-prototype MinimapOptionLabel(C_MENU_ITEM)
+prototype BetterMapSectionHeading(C_MENU_ITEM)
 {
     C_MENU_ITEM_DEF();
+    type = MENU_ITEM_TEXT;
+    posx = 400;
+    dimx = 7600;
+    dimy = 350;
+    flags = flags & ~IT_SELECTABLE;
+};
+
+prototype BetterMapOptionLabel(C_MENU_ITEM)
+{
+    C_MENU_ITEM_DEF();
+    fontname = MENU_FONT_SMALL;
     posx = 400;
     dimx = 7600;
     dimy = 480;
@@ -66,201 +77,30 @@ prototype MinimapKeyValue(C_MENU_ITEM)
     flags = (flags & ~IT_SELECTABLE) | IT_TXT_CENTER;
 };
 
-instance MenuItem_Settings_Show(MinimapOptionLabel)
+instance MenuItem_Settings_ExplorationModeHeading(BetterMapSectionHeading)
 {
-    text[0] = "Show minimap";
-    posy = 1170;
+    text[0] = "EXPLORATION";
+    posy = 820;
 };
 
-instance MenuItem_Settings_ShowChoice(MinimapOptionChoice)
-{
-    text[0] = "Off|On";
-    posy = 1050;
-    onchgsetoption = "ShowMinimap";
-};
-
-instance MenuItem_Settings_Position(MinimapOptionLabel)
-{
-    text[0] = "Minimap position";
-    posy = 1660;
-};
-
-instance MenuItem_Settings_PositionChoice(MinimapOptionChoice)
-{
-    text[0] = "Top right|Top left";
-    posy = 1540;
-    onchgsetoption = "Position";
-};
-
-instance MenuItem_Settings_Inventory(MinimapOptionLabel)
-{
-    text[0] = "During inventory";
-    posy = 2150;
-};
-
-instance MenuItem_Settings_InventoryChoice(MinimapOptionChoice)
-{
-    text[0] = "Move to left|Keep position|Hide";
-    posy = 2030;
-    onchgsetoption = "InventoryBehavior";
-};
-
-instance MenuItem_Settings_Dialogue(MinimapOptionLabel)
-{
-    text[0] = "During dialogue";
-    posy = 2640;
-};
-
-instance MenuItem_Settings_DialogueChoice(MinimapOptionChoice)
-{
-    text[0] = "Hide|Show";
-    posy = 2520;
-    onchgsetoption = "DialogueBehavior";
-};
-
-instance MenuItem_Settings_Size(MinimapOptionLabel)
-{
-    text[0] = "Minimap size";
-    posy = 3130;
-};
-
-instance MenuItem_Settings_SizeChoice(MinimapOptionChoice)
-{
-    text[0] = "50%|75%|100%|125%|150%|175%|200%";
-    posy = 3010;
-    onchgsetoption = "MinimapSize";
-};
-
-instance MenuItem_Settings_Orientation(MinimapOptionLabel)
-{
-    text[0] = "Map orientation";
-    posy = 3620;
-};
-
-instance MenuItem_Settings_OrientationChoice(MinimapOptionChoice)
-{
-    text[0] = "Follow hero|North up";
-    posy = 3500;
-    onchgsetoption = "Orientation";
-};
-
-instance MenuItem_Settings_Compass(MinimapOptionLabel)
-{
-    text[0] = "Compass labels";
-    posy = 4110;
-};
-
-instance MenuItem_Settings_CompassChoice(MinimapOptionChoice)
-{
-    text[0] = "North only|All directions|None";
-    posy = 3990;
-    onchgsetoption = "CompassLabels";
-};
-
-instance MenuItem_Settings_ZoomOut(MinimapOptionLabel)
-{
-    flags = flags & ~IT_EFFECTS_NEXT;
-    text[0] = "Zoom out key";
-    posy = 4600;
-};
-
-instance MenuItem_Settings_ZoomOutValue(MinimapKeyValue)
-{
-    text[0] = "Page Up";
-    posy = 4480;
-};
-
-instance MenuItem_Settings_ZoomIn(MinimapOptionLabel)
-{
-    flags = flags & ~IT_EFFECTS_NEXT;
-    text[0] = "Zoom in key";
-    posy = 5090;
-};
-
-instance MenuItem_Settings_ZoomInValue(MinimapKeyValue)
-{
-    text[0] = "Page Down";
-    posy = 4970;
-};
-
-instance MenuItem_Settings_Animations(MinimapOptionLabel)
-{
-    text[0] = "Map animations";
-    posy = 5580;
-};
-
-instance MenuItem_Settings_AnimationsChoice(MinimapOptionChoice)
-{
-    text[0] = "Off|On";
-    posy = 5460;
-    onchgsetoption = "MapAnimations";
-};
-
-instance MenuItem_Settings_WorldMap(MinimapOptionLabel)
-{
-    flags = flags & ~IT_EFFECTS_NEXT;
-    text[0] = "World map key";
-    posy = 6070;
-};
-
-instance MenuItem_Settings_WorldMapValue(MinimapKeyValue)
-{
-    text[0] = "F7";
-    posy = 5950;
-};
-
-instance MenuItem_Settings_InteriorDimmingMode(MinimapOptionLabel)
-{
-    text[0] = "Darken surroundings indoors";
-    posy = 6560;
-};
-
-instance MenuItem_Settings_InteriorDimmingModeChoice(MinimapOptionChoice)
-{
-    text[0] = "World map|Minimap|Both|Off";
-    posy = 6440;
-    onchgsetoption = "InteriorDimmingMode";
-};
-
-instance MenuItem_Settings_InteriorDimming(MinimapOptionLabel)
-{
-    text[0] = "Darkening strength";
-    posy = 7050;
-};
-
-instance MenuItem_Settings_InteriorDimmingSlider(C_MENU_ITEM_DEF)
-{
-    type = MENU_ITEM_SLIDER;
-    backpic = MENU_SLIDER_BACK_PIC;
-    posx = 5400;
-    posy = 6930;
-    dimx = 2400;
-    dimy = 350;
-    flags = flags & ~IT_SELECTABLE;
-    onchgsetoptionsection = "BetterMap";
-    onchgsetoption = "InteriorDimming";
-    userFloat[0] = 20;
-    userString[0] = MENU_SLIDER_POS_PIC;
-};
-
-instance MenuItem_Settings_ExplorationMode(MinimapOptionLabel)
+instance MenuItem_Settings_ExplorationMode(BetterMapOptionLabel)
 {
     text[0] = "Exploration Mode";
-    posy = 7540;
+    posy = 1170;
 };
 
 instance MenuItem_Settings_ExplorationModeChoice(MinimapOptionChoice)
 {
     text[0] = "Off|On";
-    posy = 7420;
+    posy = 1050;
     onchgsetoption = "ExplorationMode";
 };
 
-instance MenuItem_Settings_ExplorationRadius(MinimapOptionLabel)
+instance MenuItem_Settings_ExplorationRadius(BetterMapOptionLabel)
 {
     flags = flags & ~IT_EFFECTS_NEXT;
     text[0] = "Exploration Radius: 25 m";
-    posy = 8030;
+    posy = 1590;
 };
 
 instance MenuItem_Settings_ExplorationRadiusSlider(C_MENU_ITEM_DEF)
@@ -268,10 +108,205 @@ instance MenuItem_Settings_ExplorationRadiusSlider(C_MENU_ITEM_DEF)
     type = MENU_ITEM_SLIDER;
     backpic = MENU_SLIDER_BACK_PIC;
     posx = 5400;
-    posy = 7910;
+    posy = 1470;
     dimx = 2400;
     dimy = 350;
     flags = flags & ~IT_SELECTABLE;
     userFloat[0] = 18;
+    userString[0] = MENU_SLIDER_POS_PIC;
+};
+
+instance MenuItem_Settings_ShowHeading(BetterMapSectionHeading)
+{
+    text[0] = "MINIMAP";
+    posy = 2010;
+};
+
+instance MenuItem_Settings_Show(BetterMapOptionLabel)
+{
+    text[0] = "Show minimap";
+    posy = 2300;
+};
+
+instance MenuItem_Settings_ShowChoice(MinimapOptionChoice)
+{
+    text[0] = "Off|On";
+    posy = 2180;
+    onchgsetoption = "ShowMinimap";
+};
+
+instance MenuItem_Settings_Position(BetterMapOptionLabel)
+{
+    text[0] = "Minimap position";
+    posy = 2720;
+};
+
+instance MenuItem_Settings_PositionChoice(MinimapOptionChoice)
+{
+    text[0] = "Top right|Top left";
+    posy = 2600;
+    onchgsetoption = "Position";
+};
+
+instance MenuItem_Settings_Size(BetterMapOptionLabel)
+{
+    text[0] = "Minimap size";
+    posy = 3140;
+};
+
+instance MenuItem_Settings_SizeChoice(MinimapOptionChoice)
+{
+    text[0] = "50%|75%|100%|125%|150%|175%|200%";
+    posy = 3020;
+    onchgsetoption = "MinimapSize";
+};
+
+instance MenuItem_Settings_Orientation(BetterMapOptionLabel)
+{
+    text[0] = "Minimap orientation";
+    posy = 3560;
+};
+
+instance MenuItem_Settings_OrientationChoice(MinimapOptionChoice)
+{
+    text[0] = "Follow hero|North up";
+    posy = 3440;
+    onchgsetoption = "Orientation";
+};
+
+instance MenuItem_Settings_Compass(BetterMapOptionLabel)
+{
+    text[0] = "Compass labels";
+    posy = 3980;
+};
+
+instance MenuItem_Settings_CompassChoice(MinimapOptionChoice)
+{
+    text[0] = "North only|All directions|None";
+    posy = 3860;
+    onchgsetoption = "CompassLabels";
+};
+
+instance MenuItem_Settings_Inventory(BetterMapOptionLabel)
+{
+    text[0] = "During inventory";
+    posy = 4400;
+};
+
+instance MenuItem_Settings_InventoryChoice(MinimapOptionChoice)
+{
+    text[0] = "Move to left|Keep position|Hide";
+    posy = 4280;
+    onchgsetoption = "InventoryBehavior";
+};
+
+instance MenuItem_Settings_Dialogue(BetterMapOptionLabel)
+{
+    text[0] = "During dialogue";
+    posy = 4820;
+};
+
+instance MenuItem_Settings_DialogueChoice(MinimapOptionChoice)
+{
+    text[0] = "Hide|Show";
+    posy = 4700;
+    onchgsetoption = "DialogueBehavior";
+};
+
+instance MenuItem_Settings_WorldMapHeading(BetterMapSectionHeading)
+{
+    text[0] = "CONTROLS";
+    posy = 5240;
+};
+
+instance MenuItem_Settings_WorldMap(BetterMapOptionLabel)
+{
+    flags = flags & ~IT_EFFECTS_NEXT;
+    text[0] = "Open world map";
+    posy = 5530;
+};
+
+instance MenuItem_Settings_WorldMapValue(MinimapKeyValue)
+{
+    text[0] = "F7";
+    posy = 5410;
+};
+
+instance MenuItem_Settings_ZoomIn(BetterMapOptionLabel)
+{
+    flags = flags & ~IT_EFFECTS_NEXT;
+    text[0] = "Zoom in key";
+    posy = 5950;
+};
+
+instance MenuItem_Settings_ZoomInValue(MinimapKeyValue)
+{
+    text[0] = "Page Down";
+    posy = 5830;
+};
+
+instance MenuItem_Settings_ZoomOut(BetterMapOptionLabel)
+{
+    flags = flags & ~IT_EFFECTS_NEXT;
+    text[0] = "Zoom out key";
+    posy = 6370;
+};
+
+instance MenuItem_Settings_ZoomOutValue(MinimapKeyValue)
+{
+    text[0] = "Page Up";
+    posy = 6250;
+};
+
+instance MenuItem_Settings_AnimationsHeading(BetterMapSectionHeading)
+{
+    text[0] = "APPEARANCE";
+    posy = 6790;
+};
+
+instance MenuItem_Settings_Animations(BetterMapOptionLabel)
+{
+    text[0] = "Map animations";
+    posy = 7080;
+};
+
+instance MenuItem_Settings_AnimationsChoice(MinimapOptionChoice)
+{
+    text[0] = "Off|On";
+    posy = 6960;
+    onchgsetoption = "MapAnimations";
+};
+
+instance MenuItem_Settings_InteriorDimmingMode(BetterMapOptionLabel)
+{
+    text[0] = "Darken surroundings indoors";
+    posy = 7500;
+};
+
+instance MenuItem_Settings_InteriorDimmingModeChoice(MinimapOptionChoice)
+{
+    text[0] = "World map|Minimap|Both|Off";
+    posy = 7380;
+    onchgsetoption = "InteriorDimmingMode";
+};
+
+instance MenuItem_Settings_InteriorDimming(BetterMapOptionLabel)
+{
+    text[0] = "Darkening strength";
+    posy = 7920;
+};
+
+instance MenuItem_Settings_InteriorDimmingSlider(C_MENU_ITEM_DEF)
+{
+    type = MENU_ITEM_SLIDER;
+    backpic = MENU_SLIDER_BACK_PIC;
+    posx = 5400;
+    posy = 7800;
+    dimx = 2400;
+    dimy = 350;
+    flags = flags & ~IT_SELECTABLE;
+    onchgsetoptionsection = "BetterMap";
+    onchgsetoption = "InteriorDimming";
+    userFloat[0] = 20;
     userString[0] = MENU_SLIDER_POS_PIC;
 };

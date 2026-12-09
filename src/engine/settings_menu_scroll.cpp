@@ -33,9 +33,11 @@ void draw_settings_scrollbar(zCRenderer& renderer);
 struct Row {
     zCMenuItem* label{};
     zCMenuItem* control{};
+    zCMenuItem* heading{};
     int start{};
     int height{};
     int label_height{};
+    int heading_height{};
     std::vector<std::string> wrapped_label;
 };
 
@@ -138,21 +140,21 @@ Layout measure(zCMenu& menu) {
             auto* item = items[j];
             if (!item || !item->owner) continue;
             const std::string_view id(item->GetName().ToChar());
-            if (id.starts_with(name) &&
-                (id.substr(name.size()) == "CHOICE" || id.substr(name.size()) == "VALUE" ||
-                 id.substr(name.size()) == "SLIDER")) {
-                row.control = item;
-                break;
-            }
+            if (!id.starts_with(name)) continue;
+            const auto suffix = id.substr(name.size());
+            if (suffix == "HEADING") row.heading = item;
+            if (suffix == "CHOICE" || suffix == "VALUE" || suffix == "SLIDER") row.control = item;
         }
         if (!row.control) return {};
         control_right = (std::max)(control_right, row.control->pposx + row.control->psizex);
         row.start = content_height;
+        if (row.heading) row.heading_height = font_height(*row.heading) + gap;
         const int width = (std::max)(1, row.control->pposx - row.label->pposx - gap);
         row.wrapped_label = wrap_label(*row.label, width);
         const int lines = (std::max)(1, static_cast<int>(row.wrapped_label.size()));
         row.label_height = lines * font_height(*row.label);
-        row.height = (std::max)(row.label_height, row.control->psizey) + (std::max)(2, gap / 2);
+        row.height = row.heading_height + (std::max)(row.label_height, row.control->psizey) +
+            (std::max)(2, gap / 2);
         content_height += row.height;
     }
 
@@ -383,7 +385,7 @@ bool scroll_settings_menu(zCMenu& menu, int key) {
     for (int i = first_row; i < layout.last_visible(); ++i) {
         const auto& row = layout.rows[i];
         const int y = layout.top + row.start - layout.rows[first_row].start;
-        if (cursor.y >= y && cursor.y < y + row.height && cursor.y < layout.bottom) {
+        if (cursor.y >= y + row.heading_height && cursor.y < y + row.height && cursor.y < layout.bottom) {
             menu.SetActiveItem(row.label);
             return false;
         }
@@ -436,7 +438,7 @@ void render_settings_menu(zCMenu& menu, SettingsMenuRender render) {
         scrollbar = {layout.bar_left, layout.bar_left + layout.bar_width, layout.top, layout.bottom,
                      layout.thumb_y(), layout.thumb_height};
     }
-    std::array<ItemPlacement, MAX_ITEMS> labels, controls;
+    std::array<ItemPlacement, MAX_ITEMS> labels, controls, headings;
     ItemPlacement back;
     SettingsListOverlay overlay(layout);
     auto& panel = *menu.m_pInnerWindow;
@@ -450,12 +452,16 @@ void render_settings_menu(zCMenu& menu, SettingsMenuRender render) {
         auto& control = *row.control;
         labels[i].save(label);
         controls[i].save(control);
+        if (row.heading) headings[i].save(*row.heading);
         if (i < first_row || i >= end) {
             labels[i].hide();
             controls[i].hide();
+            if (row.heading) headings[i].hide();
             continue;
         }
-        const int y = layout.top + row.start - layout.rows[first_row].start;
+        const int row_y = layout.top + row.start - layout.rows[first_row].start;
+        if (row.heading) move_y(*row.heading, row_y);
+        const int y = row_y + row.heading_height;
         if (row.wrapped_label.empty()) {
             move_y(label, y);
         } else {
