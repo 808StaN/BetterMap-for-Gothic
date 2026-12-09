@@ -81,6 +81,18 @@ constexpr int route_tile_side = 128;
 std::map<TileKey, zCTexture*> route_textures;
 std::optional<std::array<double, 7>> route_projection;
 ULONGLONG route_retry_upload{};
+struct FogTexture {
+    minimap::ExplorationFogTile fog;
+    zCTexture* texture{};
+    bool ready{};
+};
+struct FogView {
+    TileKey first, last;
+    std::uint64_t revision, fade_time;
+    bool operator==(const FogView&) const = default;
+};
+std::map<TileKey, FogTexture> fog_textures;
+std::optional<FogView> prepared_fog;
 std::map<AtlasKey, AtlasTile> tiles;
 struct InteriorTile {
     std::vector<std::uint32_t> pixels;
@@ -1413,6 +1425,8 @@ public:
                 fill(port, minimap::exploration_fog);
             }
             renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
+            for (const auto& [key, edge] : fog_textures)
+                if (edge.ready) draw_terrain_tile(edge.texture, minimap::hud_tile_region(key));
         }
         for (const auto& npc : map_npcs()) {
             Point point;
@@ -1513,6 +1527,83 @@ void release_texture(zCTexture*& texture) {
     if (auto* old = std::exchange(texture, nullptr)) old->Release();
 }
 
+void release_fog_textures() {
+    for (auto& [key, edge] : fog_textures) release_texture(edge.texture);
+    fog_textures.clear();
+    prepared_fog.reset();
+}
+
+void prepare_fog_textures(MapRect visible, std::uint64_t now) {
+    const auto* tiles = exploration_tiles();
+    if (!exploration_enabled() || !tiles) {
+        release_fog_textures();
+        return;
+    }
+
+    const FogView next{minimap::hud_tile_at(visible.left, -visible.bottom),
+        minimap::hud_tile_at(visible.right, -visible.top), exploration_revision(),
+        exploration_fades().empty() ? 0 : now};
+    if (prepared_fog == next) return;
+    const auto in_view = [&](TileKey key) {
+        return key.x >= next.first.x && key.x <= next.last.x && key.z >= next.first.z && key.z <= next.last.z;
+    };
+    for (auto it = fog_textures.begin(); it != fog_textures.end();) {
+        if (in_view(it->first) && tiles->contains(it->first)) {
+            ++it;
+        } else {
+            release_texture(it->second.texture);
+            it = fog_textures.erase(it);
+        }
+    }
+
+    constexpr int side = 64;
+    constexpr int cell = side / minimap::exploration_cells_per_tile;
+    constexpr auto rgb = minimap::exploration_fog;
+    constexpr auto color = (std::uint32_t(rgb.r) << 16) | (std::uint32_t(rgb.g) << 8) | rgb.b;
+    int uploads_left = 8;
+    bool complete = true;
+    for (auto it = tiles->lower_bound({next.first.x, (std::numeric_limits<int>::min)()});
+            it != tiles->end() && it->first.x <= next.last.x; ++it) {
+        const auto key = it->first;
+        if (!in_view(key)) continue;
+        const auto fog = exploration_fog_tile(key, now);
+        auto edge = fog_textures.find(key);
+        if (edge != fog_textures.end() && edge->second.fog == fog) {
+            edge->second.ready = edge->second.texture != nullptr;
+            continue;
+        }
+        if (!fog.has_feather()) {
+            if (edge != fog_textures.end()) {
+                release_texture(edge->second.texture);
+                fog_textures.erase(edge);
+            }
+            continue;
+        }
+        if (!uploads_left) {
+            if (edge != fog_textures.end()) edge->second.ready = false;
+            complete = false;
+            continue;
+        }
+        --uploads_left;
+        std::array<std::uint32_t, side * side> pixels;
+        for (int y = 0; y < side; ++y) {
+            for (int x = 0; x < side; ++x) {
+                const int column = x / cell, row = y / cell;
+                // Keep the opaque side of the border opaque through bilinear texture filtering.
+                const auto alpha = fog.at(column, row) == 255 ? 255 :
+                    fog.feather(column, row, (x % cell + 0.5) / cell, (y % cell + 0.5) / cell);
+                pixels[y * side + x] = (alpha << 24) | color;
+            }
+        }
+        auto& target = fog_textures[key];
+        target.fog = fog;
+        target.texture = upload_world_map_argb(pixels, side, std::exchange(target.texture, nullptr));
+        target.ready = target.texture != nullptr;
+    }
+    if (complete) prepared_fog = next;
+    else prepared_fog.reset();
+}
+
 void release_overview_textures(InteriorOverview& overview) {
     for (auto& [key, page] : overview.pages) {
         release_texture(page.texture);
@@ -1585,6 +1676,7 @@ void release_textures() {
     release_texture(mouse_arrow);
     release_texture(destination_pin);
     release_route_textures();
+    release_fog_textures();
     route_retry_upload = 0;
     for (auto& [key, tile] : tiles) {
         release_texture(tile.texture);
@@ -1715,6 +1807,11 @@ bool prepare_textures() {
     if (interior_view) refresh_interior_route(now);
     prepare_route_textures(now);
     const auto visible = camera.visible_world();
+    try {
+        prepare_fog_textures(visible, now);
+    } catch (...) {
+        release_fog_textures();
+    }
     if (enclosed_world) {
         prepare_interior_textures(now, visible);
         return true;

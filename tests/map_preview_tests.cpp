@@ -53,6 +53,21 @@ int main() {
             bands.front().spans == std::vector<ExplorationSpan>{{-1, 1}},
         "world-map fog merges adjacent cells across seams and projects positive Z up");
 
+    ExplorationFogTile fog;
+    check(fog.at(0, 0) == 255 && !fog.has_feather(), "an undiscovered tile stays opaque");
+    for (auto& row : fog.weights) row.fill(0);
+    check(!fog.has_feather(), "a fully explored neighborhood has no fog edge");
+    for (auto& row : fog.weights) row.back() = 255;
+    constexpr int edge_cell = ExplorationFogTile::side - 1;
+    check(fog.has_feather() && fog.feather(edge_cell, 0, 0.5, 0.5) == 0 &&
+            fog.feather(edge_cell, 0, 0.75, 0.5) == 128 && fog.feather(edge_cell, 0, 1, 0.5) == 255 &&
+            fog.feather(edge_cell, 0, 0.75, 1) == 128,
+        "fog softens inward across a tile border with no seams along a straight edge");
+    for (auto& row : fog.weights) row.back() = 0;
+    fog.weights[0].back() = 128;
+    check(fog.feather(edge_cell, 0, 1, 0.5) == 0 && fog.feather(edge_cell, 0, 1, 0) == 64,
+        "a fading diagonal neighbor rounds the corner in proportion to its remaining fog");
+
     std::ostringstream saved;
     check(write_exploration(saved, 42, discoveries), "exploration snapshot serializes");
     reveal_exploration(first_world, -10000, 1500);

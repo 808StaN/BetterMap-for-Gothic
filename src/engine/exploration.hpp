@@ -17,7 +17,8 @@ int read_exploration_radius();
 bool exploration_enabled() noexcept;
 void update_exploration(std::uint64_t world, minimap::Vec3 position, bool playing) noexcept;
 std::uint64_t exploration_revision() noexcept;
-std::uint64_t exploration_tile(minimap::TileKey key) noexcept;
+const minimap::ExplorationTiles* exploration_tiles() noexcept;
+minimap::ExplorationFogTile exploration_fog_tile(minimap::TileKey key, std::uint64_t now) noexcept;
 bool exploration_visible(double x, double z) noexcept;
 std::span<const minimap::ExplorationBand> exploration_bands();
 

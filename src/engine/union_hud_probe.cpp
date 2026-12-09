@@ -12,7 +12,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -530,8 +529,8 @@ struct TerrainRequest {
         unsigned detail_weight{}, floor_detail_weight{};
         InteriorTilePixels detailed_previous_floor;
         unsigned previous_floor_detail_weight{};
-        std::uint64_t explored{};
-        std::array<std::uint8_t, 64> fog_weights{};
+        minimap::ExplorationFogTile fog{};
+        bool feather_fog{};
     };
     TileLayers visible[terrain_tile_span][terrain_tile_span];
     bool detailed{};
@@ -562,14 +561,8 @@ TerrainRequest terrain_request(minimap::Vec3 position, HudFormat mode, minimap::
         for (int x = first.x; x <= last.x; ++x) {
             auto& layers = request.visible[z - first.z][x - first.x];
             if (request.exploration) {
-                layers.explored = exploration_tile({x, z});
-                for (const auto& fade : exploration_fades()) {
-                    const auto found = fade.tiles.find({x, z});
-                    if (found == fade.tiles.end()) continue;
-                    const auto weight = static_cast<std::uint8_t>(fade.fog_weight(fog_time));
-                    for (auto mask = found->second; mask; mask &= mask - 1)
-                        layers.fog_weights[std::countr_zero(mask)] = weight;
-                }
+                layers.fog = exploration_fog_tile({x, z}, fog_time);
+                layers.feather_fog = layers.fog.has_feather();
             }
             const auto base = tiles.find({x, z});
             if (base != tiles.end()) {
@@ -662,12 +655,14 @@ void write_terrain(void* buffer, int pitch, const TerrainRequest& request, std::
         const auto* layer = tile_at(key);
         if (!layer) return exploration ? minimap::exploration_fog : background;
         if (!exploration) return terrain_color(*layer, x, y);
-        constexpr int cells = minimap::exploration_cells_per_tile;
-        constexpr int cell_pixels = TileSize / cells;
-        const int cell = (TileSize - 1 - y) / cell_pixels * cells + x / cell_pixels;
-        if (!(layer->explored & (std::uint64_t{1} << cell))) return minimap::exploration_fog;
+        constexpr int cell_pixels = TileSize / minimap::exploration_cells_per_tile;
+        const int column = x / cell_pixels, row = y / cell_pixels;
+        const auto own = layer->fog.at(column, row);
+        if (own == 255) return minimap::exploration_fog;
+        const auto edge = layer->feather_fog ? layer->fog.feather(column, row,
+            (x % cell_pixels + 0.5) / cell_pixels, (y % cell_pixels + 0.5) / cell_pixels) : 0;
+        const auto weight = own + ((255 - own) * edge + 127) / 255;
         const auto terrain = terrain_color(*layer, x, y);
-        const auto weight = layer->fog_weights[cell];
         return weight ? minimap::hud_mix_rgb(terrain, minimap::exploration_fog, weight) : terrain;
     };
     const auto outdoor_coverage = [&](minimap::TileKey key, int x, int y) {

@@ -36,6 +36,41 @@ bool read_value(std::istream& input, T& value) {
 }
 }
 
+bool ExplorationFogTile::has_feather() const {
+    for (int y = 0; y < side; ++y) {
+        for (int x = 0; x < side; ++x) {
+            const auto own = at(x, y);
+            if (own == 255) continue;
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx)
+                    if (at(x + dx, y + dy) > own) return true;
+        }
+    }
+    return false;
+}
+
+unsigned ExplorationFogTile::feather(int x, int y, double u, double v) const {
+    const auto own = at(x, y);
+    if (own == 255) return 0;
+    const int dx = u < 0.5 ? -1 : 1;
+    const int dy = v < 0.5 ? -1 : 1;
+    const auto extra = [own](unsigned neighbor) { return neighbor > own ? neighbor - own : 0; };
+    const auto across_x = extra(at(x + dx, y));
+    const auto across_y = extra(at(x, y + dy));
+    const auto diagonal = extra(at(x + dx, y + dy));
+    if (!(across_x || across_y || diagonal)) return 0;
+
+    // Interpolate toward the three neighboring cells over half a cell.
+    // Only add fog, so smoothing never exposes anything outside the discovery mask.
+    const auto ramp = [](double fraction) {
+        const double t = 2 * std::abs(fraction - 0.5);
+        return 0.5 * t * t * (3 - 2 * t);
+    };
+    const double a = ramp(u), b = ramp(v);
+    const double added = 2 * (a * (1 - b) * across_x + (1 - a) * b * across_y + a * b * diagonal);
+    return unsigned(255 * (std::min)(1.0, added / (255 - own)) + 0.5);
+}
+
 bool reveal_exploration(ExplorationTiles& tiles, double x, double z, int meters, ExplorationTiles* newly_explored) {
     if (!valid_position(x, z)) return false;
     const double reveal_radius = 100.0 * exploration_radius_meters(meters);

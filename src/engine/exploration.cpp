@@ -261,11 +261,39 @@ const std::deque<ExplorationFade>& exploration_fades() noexcept { return fades; 
 
 std::uint64_t exploration_revision() noexcept { return revision; }
 
-std::uint64_t exploration_tile(minimap::TileKey key) noexcept {
+const minimap::ExplorationTiles* exploration_tiles() noexcept { return current_tiles(); }
+
+minimap::ExplorationFogTile exploration_fog_tile(minimap::TileKey key, std::uint64_t now) noexcept {
+    minimap::ExplorationFogTile fog;
     const auto* tiles = current_tiles();
-    if (!tiles) return 0;
-    const auto found = tiles->find(key);
-    return found == tiles->end() ? 0 : found->second;
+    if (!tiles) return fog;
+
+    constexpr int side = minimap::ExplorationFogTile::side;
+    for (int ty = -1; ty <= 1; ++ty) {
+        for (int tx = -1; tx <= 1; ++tx) {
+            const minimap::TileKey neighbor{key.x + tx, key.z - ty};
+            const auto found = tiles->find(neighbor);
+            if (found == tiles->end()) continue;
+            const int left = (std::max)(-1, tx * side);
+            const int top = (std::max)(-1, ty * side);
+            const int right = (std::min)(side + 1, (tx + 1) * side);
+            const int bottom = (std::min)(side + 1, (ty + 1) * side);
+            const auto write = [&](std::uint64_t mask, unsigned opacity) {
+                for (int y = top; y < bottom; ++y) {
+                    for (int x = left; x < right; ++x) {
+                        if (mask & minimap::exploration_bit(x - tx * side, side - 1 - (y - ty * side)))
+                            fog.weights[y + 1][x + 1] = static_cast<std::uint8_t>(opacity);
+                    }
+                }
+            };
+            write(found->second, 0);
+            for (const auto& fade : fades) {
+                const auto fading = fade.tiles.find(neighbor);
+                if (fading != fade.tiles.end()) write(fading->second, fade.fog_weight(now));
+            }
+        }
+    }
+    return fog;
 }
 
 bool exploration_visible(double x, double z) noexcept {

@@ -27,6 +27,18 @@ constexpr std::uint64_t exploration_bit(int x, int z) {
     return std::uint64_t{1} << (z * exploration_cells_per_tile + x);
 }
 
+// Opacity in screen order (north first), with a one-cell border from adjacent tiles.
+struct ExplorationFogTile {
+    static constexpr int side = exploration_cells_per_tile;
+    std::array<std::array<std::uint8_t, side + 2>, side + 2> weights;
+
+    ExplorationFogTile() { for (auto& row : weights) row.fill(255); }
+    unsigned at(int x, int y) const { return weights[y + 1][x + 1]; }
+    bool has_feather() const;
+    unsigned feather(int x, int y, double u, double v) const;
+    bool operator==(const ExplorationFogTile&) const = default;
+};
+
 bool reveal_exploration(ExplorationTiles& tiles, double x, double z, int meters = exploration_default_meters,
     ExplorationTiles* newly_explored = nullptr);
 bool is_explored(const ExplorationTiles& tiles, double x, double z) noexcept;
