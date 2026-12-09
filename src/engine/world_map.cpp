@@ -179,6 +179,7 @@ Vec3 hero_position{};
 Point hero_heading{}, cursor{}, press_origin{};
 bool left_down{}, right_down{}, drag_from_map{}, dragging{};
 bool shift_click{}, pins_open{};
+bool controls_open{}, controls_press{};
 int pins_first{};
 struct PinDialog {
     map_pins::Pin draft;
@@ -482,6 +483,62 @@ int text_width(zCFont* font, std::string_view text) {
     if (!font) return total;
     for (unsigned char glyph : text) total += glyph_width(*font, glyph);
     return total;
+}
+
+constexpr std::string_view controls_label = "Controls";
+
+struct ControlHelpLine {
+    std::string_view input, action{};
+};
+
+constexpr ControlHelpLine control_help[]{
+    {"Map"},
+    {"LMB drag", "Pan the map"},
+    {"Mouse wheel", "Zoom"},
+    {"Esc", "Close panel or map"},
+    {"Routes"},
+    {"Double-click LMB", "Set a destination"},
+    {"RMB", "Clear the route"},
+    {"Enter", "Autorun (when available)"},
+    {"Pins & characters"},
+    {"Shift + LMB", "Add or edit a pin"},
+    {"Shift + RMB", "Delete a pin"},
+    {"Hover", "Show pin or character details"},
+    {"Ctrl + F", "Find a character"},
+};
+
+struct ControlsLayout {
+    static constexpr int padding = 12, column_gap = 16, section_gap = 6;
+    MapRect button, panel;
+    int input_width{}, line_height{};
+};
+
+ControlsLayout controls_layout(zCFont* font) {
+    const auto& port = camera.viewport;
+    const int font_height = font ? font->GetFontY() : 16;
+    const double height = std::clamp(font_height + 6, 22, 24);
+    const double width = text_width(font, controls_label) + 32;
+    const double bottom = port.bottom + 48;
+    ControlsLayout layout{};
+    layout.button = {port.left, bottom - height, (std::min)(port.left + width, port.right), bottom};
+    if (!controls_open) return layout;
+
+    layout.line_height = font_height + 3;
+    int action_width{}, panel_height = 2 * layout.padding;
+    for (const auto& line : control_help) {
+        if (line.action.empty()) {
+            if (&line != control_help) panel_height += layout.section_gap;
+        } else {
+            layout.input_width = (std::max)(layout.input_width, text_width(font, line.input));
+            action_width = (std::max)(action_width, text_width(font, line.action));
+        }
+        panel_height += layout.line_height;
+    }
+    const double panel_width = 2 * layout.padding + layout.input_width + layout.column_gap + action_width;
+    const double panel_bottom = port.bottom - 4;
+    layout.panel = {port.left, (std::max)(0.0, panel_bottom - panel_height),
+        (std::min)(port.left + panel_width, port.right), panel_bottom};
+    return layout;
 }
 
 SearchLayout search_layout(zCFont* font) {
@@ -862,6 +919,35 @@ void read_pointer(int width, int height, const SearchLayout& search, MapRect mod
     const bool right = GetAsyncKeyState(VK_RBUTTON) < 0;
     const auto wheel = std::exchange(wheel_steps, 0);
     const bool shift = GetAsyncKeyState(VK_SHIFT) < 0;
+    const auto help = controls_layout(font);
+    const auto controls = help.button;
+    if (left && !left_down && !pin_dialog && (controls_open || controls.contains(cursor))) {
+        controls_press = true;
+        press_origin = cursor;
+        drag_from_map = dragging = false;
+        first_click.reset();
+    }
+    if (controls_open || controls_press) {
+        if (controls_press && !left && left_down) {
+            controls_press = false;
+            if (std::hypot(cursor.x - press_origin.x, cursor.y - press_origin.y) < 5) {
+                if (controls.contains(press_origin) && controls.contains(cursor)) {
+                    controls_open = !controls_open;
+                    if (controls_open) {
+                        if (npc_search.open) toggle_npc_search();
+                        pins_open = false;
+                    }
+                } else if (!help.panel.contains(press_origin) && !help.panel.contains(cursor)) {
+                    controls_open = false;
+                }
+            }
+        } else if (right && !right_down && !left && !help.panel.contains(cursor)) {
+            controls_open = false;
+        }
+        left_down = left;
+        right_down = right;
+        return;
+    }
     const auto indices = pins_open ? pins_in_world() : std::vector<std::size_t>{};
     const auto pins = pins_layout(font, int(indices.size()));
     const int last = (std::max)(0, int(indices.size()) - pins.rows);
@@ -1267,6 +1353,36 @@ void draw_text(zCFont* font, int x, int y, std::string_view text, Rgb color, int
     }
 }
 
+void draw_controls(zCFont* font, const ControlsLayout& layout) {
+    if (!font) return;
+    const auto& button = layout.button;
+    const int font_height = font->GetFontY();
+    const int label_y = int(button.top + (button.height() - font_height) / 2);
+    const double arrow_x = button.right - 12, arrow_y = (button.top + button.bottom) / 2;
+    const double direction = controls_open ? 1 : -1;
+    fill(button, controls_open || button.contains(cursor) ? search_highlight : shadow);
+    fill({button.left, button.bottom - 1, button.right, button.bottom}, brass);
+    draw_text(font, int(button.left) + 10, label_y, controls_label, ivory, int(arrow_x) - 7);
+    draw_triangle({arrow_x - 4, arrow_y - 2 * direction}, {arrow_x + 4, arrow_y - 2 * direction},
+        {arrow_x, arrow_y + 3 * direction}, gold);
+    if (!controls_open) return;
+
+    const auto& panel = layout.panel;
+    fill(panel, shadow);
+    fill({panel.left, panel.top, panel.right, panel.top + 1}, brass);
+    const int left = int(panel.left) + layout.padding, text_right = int(panel.right) - layout.padding;
+    const int action_left = left + layout.input_width + layout.column_gap;
+    int y = int(panel.top) + layout.padding;
+    for (const auto& line : control_help) {
+        const bool heading = line.action.empty();
+        if (heading && &line != control_help) y += layout.section_gap;
+        if (y + font_height > panel.bottom) break;
+        draw_text(font, left, y, line.input, heading ? gold : ivory, text_right);
+        if (!heading) draw_text(font, action_left, y, line.action, ivory, text_right);
+        y += layout.line_height;
+    }
+}
+
 bool visible_npc_marker(const MapNpc& npc, Point& point) {
     if (!show_npc_markers || !map_npc_category_visible(npc.hostile()) ||
             (npc_destination && npc_destination->id == npc.id)) return false;
@@ -1423,7 +1539,7 @@ bool show_destination_pin() {
 void update_npc_hover(ULONGLONG now, MapRect mode_button) {
     std::optional<MapNpcId> hit;
     const auto& port = camera.viewport;
-    if (!npc_search.open && !left_down && !right_down && port.contains(cursor) &&
+    if (!controls_open && !npc_search.open && !left_down && !right_down && port.contains(cursor) &&
             !mode_button.contains(cursor)) {
         double nearest = std::numeric_limits<double>::infinity();
         for (const auto& npc : map_npcs()) {
@@ -1815,9 +1931,17 @@ public:
                 });
             }
         } else if (key == KEY_F && (GetAsyncKeyState(VK_CONTROL) < 0 && GetAsyncKeyState(VK_MENU) >= 0)) {
+            if (controls_open && controls_press) press_origin = {-1, -1};
+            controls_open = false;
             pins_open = false;
             toggle_npc_search();
             zinput->ResetRepeatKey(1);
+        } else if (controls_open) {
+            if (key == KEY_ESCAPE) {
+                controls_open = false;
+                if (controls_press) press_origin = {-1, -1};
+                zinput->ResetRepeatKey(1);
+            }
         } else if (npc_search.open) {
             switch (key) {
             case KEY_ESCAPE:
@@ -1956,7 +2080,7 @@ public:
             !enclosed_world && bake_percent < 100 ? progress :
             npc_destination ? npc_status :
             !have_terrain ? "Loading world map..." : pin_save_failed ? "Destination could not be saved." :
-            !destination ? "Double-click the map to set a destination." : route.points.empty() ? "No route to this pin." :
+            !destination ? "No destination selected." : route.points.empty() ? "No route to this pin." :
             route.reaches_pin ? "Route to selected pin" : "The route stops short of the selected pin.";
         const int distance_width = text_width(font, distance);
         const int status_right = int(port.right) - (distance_width ? distance_width + 16 : 0);
@@ -1964,24 +2088,13 @@ public:
         draw_text(font, int(port.left), status_y, status, gold, status_right);
         if (distance_width)
             draw_text(font, int(port.right) - distance_width, status_y, distance, gold, int(port.right));
-        const int help_y = int(port.bottom) + 24;
-        const int help_left = int(port.left), help_right = int(port.right);
-        const char* controls = route.points.size() > 1 && world_map_autorun_available() ?
-            "Enter: Autorun   2x LMB: Route   Drag: Move   Wheel: Zoom   RMB: Clear   Esc: Close" :
-            "2x LMB: Route   Drag: Move   Wheel: Zoom   RMB: Clear   Esc: Close";
-        constexpr char search_hint[] = "Ctrl+F: Find a character";
-        constexpr char pins_hint[] = "Shift + LMB: Add pin";
-        const int search_left = help_left + text_width(font, pins_hint) + 20;
-        const int hint_right = search_left + text_width(font, search_hint);
-        draw_text(font, help_left, help_y, pins_hint, ivory, help_right);
-        draw_text(font, search_left, help_y, search_hint, ivory, help_right);
-        draw_text(font, hint_right + 20, help_y, controls, ivory, help_right);
         const auto mode_button = interior_button(font, search);
         draw_interior_button(font, mode_button);
         draw_npc_search(font, search);
         const auto indices = pins_open ? pins_in_world() : std::vector<std::size_t>{};
         const auto pins = pins_layout(font, int(indices.size()));
-        const bool on_control = mode_button.contains(cursor) || pins.covers(cursor) || search.button.contains(cursor) ||
+        const bool on_control = controls_open || mode_button.contains(cursor) || pins.covers(cursor) ||
+            search.button.contains(cursor) ||
             std::ranges::any_of(search.filters, [](MapRect filter) { return filter.contains(cursor); }) ||
             (npc_search.open && search.panel.contains(cursor));
         if (!pin_dialog && !on_control) {
@@ -1992,6 +2105,7 @@ public:
             }
         }
         draw_pin_interface(font, pins, indices);
+        if (!pin_dialog) draw_controls(font, controls_layout(font));
         if (MapRect{0, 0, double(psizex - 1), double(psizey - 1)}.contains(cursor)) {
             constexpr Point heading{-0.5, -0.8660254037844386};
             constexpr double offset = marker_size * (0.5 - minimap::arrow_tip_uv);
@@ -2488,6 +2602,7 @@ void close_world_map() noexcept {
     wheel_steps = 0;
     first_click.reset();
     npc_search = {};
+    controls_open = controls_press = false;
     pins_open = false;
     pins_first = 0;
     pin_dialog.reset();
@@ -2546,7 +2661,7 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     }
     bool roster_changed = !ogame->IsOnPause() && refresh_map_npcs(world, *player);
     if (roster_changed) update_npc_destination();
-    const bool autorun = take_world_map_autorun_request() && !npc_search.open && !pin_dialog;
+    const bool autorun = take_world_map_autorun_request() && !controls_open && !npc_search.open && !pin_dialog;
     const bool pressed = toggle_key && zinput && focused() && zinput->KeyPressed(toggle_key);
     const bool was_pressed = std::exchange(toggle_held, pressed);
     const bool toggle = pressed && !was_pressed;
