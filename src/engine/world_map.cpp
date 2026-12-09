@@ -1772,6 +1772,7 @@ void draw_npc_search(zCFont* font, const SearchLayout& layout) {
     }
     if (npc_search.open) {
         draw_map_panel(panel);
+        fill(field, ink);
         fill({field.left, field.bottom - 1, field.right, field.bottom}, brass);
         for (int i = 0; i < layout.rows && npc_search.first + i < count; ++i) {
             const auto row = layout.row(i);
