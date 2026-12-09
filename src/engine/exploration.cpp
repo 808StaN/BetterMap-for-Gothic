@@ -13,7 +13,7 @@
 namespace Gothic_II_Addon {
 namespace {
 namespace fs = std::filesystem;
-using Save = void (__thiscall*)(oCGame*, int, int);
+using Save = void (__thiscall*)(oCSavegameManager*, int, oCSavegameInfo*);
 using CopyToCurrent = void (__thiscall*)(oCSavegameManager*, int);
 Save original_save{};
 CopyToCurrent original_copy_to_current{};
@@ -62,9 +62,9 @@ struct SaveStamp {
     bool operator==(const SaveStamp&) const = default;
 };
 
-std::optional<SaveStamp> save_stamp(const fs::path& directory) {
+std::optional<SaveStamp> save_stamp(const fs::path& file) {
     WIN32_FILE_ATTRIBUTE_DATA data{};
-    if (!GetFileAttributesExW((directory / L"SAVEDAT.SAV").c_str(), GetFileExInfoStandard, &data) ||
+    if (!GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &data) ||
             (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return {};
     return SaveStamp{(std::uint64_t(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime,
         (std::uint64_t(data.nFileSizeHigh) << 32) | data.nFileSizeLow};
@@ -108,24 +108,27 @@ bool write_progress(const fs::path& directory) {
     return false;
 }
 
-void __fastcall on_save(oCGame* game, void*, int slot, int save_globals) {
-    fs::path directory;
+void __fastcall on_save(oCSavegameManager* manager, void*, int slot, oCSavegameInfo* info) {
+    fs::path directory, metadata;
     std::optional<SaveStamp> before;
     try {
-        if (game == ogame && game->savegameManager) {
-            directory = slot_directory(*game->savegameManager, slot);
-            if (!directory.empty()) before = save_stamp(directory);
+        if (ogame && manager == ogame->savegameManager) {
+            directory = slot_directory(*manager, slot);
+            if (!directory.empty()) {
+                metadata = directory / L"SAVEINFO.SAV";
+                before = save_stamp(metadata);
+            }
         }
     } catch (...) {
         directory.clear();
         log_line("exploration: could not resolve the save directory");
     }
-    original_save(game, slot, save_globals);
+    original_save(manager, slot, info);
     if (directory.empty()) return;
     try {
-        const auto after = save_stamp(directory);
-        // The engine API returns void. A changed global archive distinguishes
-        // a real slot write from an aborted save or a level transition.
+        // The manager publishes slot metadata after the game archives. Hook
+        // this step because Union and other plugins wrap WriteSavegame.
+        const auto after = save_stamp(metadata);
         if (after && after != before && !write_progress(directory))
             log_line("exploration: could not save discoveries");
     } catch (...) {
@@ -172,7 +175,7 @@ bool configure_hooks(bool install) noexcept {
 
 void install_exploration_hooks() noexcept {
     if (installed) return;
-    original_save = reinterpret_cast<Save>(SIGNATURE_OF(&oCGame::WriteSavegame));
+    original_save = reinterpret_cast<Save>(SIGNATURE_OF(&oCSavegameManager::SetAndWriteSavegame));
     original_copy_to_current = reinterpret_cast<CopyToCurrent>(SIGNATURE_OF(&oCSavegameManager::CopyToCurrent));
     installed = configure_hooks(true);
     log_line(installed ? "exploration: save hooks installed" : "exploration: could not install save hooks");
