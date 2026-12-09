@@ -3,6 +3,7 @@
 #include <ZenGin/zGothicAPI.h>
 
 #include "core/log.hpp"
+#include "engine/settings_menu_scroll.hpp"
 #include "engine/zoom_keys.hpp"
 
 #include <cstdio>
@@ -37,6 +38,7 @@ constexpr LegacyKey legacy_keys[]{
 
 using MenuEvent = int (__thiscall*)(zCMenu*, int);
 MenuEvent original_menu_event{};
+SettingsMenuRender original_menu_render{};
 bool hook_installed{};
 bool settings_visible{};
 std::optional<std::size_t> editing;
@@ -133,7 +135,14 @@ bool consume_menu_key(zCMenu* menu, int key) {
 }
 
 int __fastcall on_menu_event(zCMenu* menu, void*, int key) {
+    if (!editing && menu == zCMenu::GetActive() && is_settings_menu(menu) && scroll_settings_menu(*menu, key))
+        return 1;
     return consume_menu_key(menu, key) ? 1 : original_menu_event(menu, key);
+}
+
+void __fastcall on_menu_render(zCMenu* menu, void*) {
+    if (menu == zCMenu::GetActive() && is_settings_menu(menu)) render_settings_menu(*menu, original_menu_render);
+    else original_menu_render(menu);
 }
 
 bool configure_hook(bool install) noexcept {
@@ -142,6 +151,11 @@ bool configure_hook(bool install) noexcept {
     if (status == NO_ERROR) {
         auto* target = reinterpret_cast<void**>(&original_menu_event);
         auto* replacement = reinterpret_cast<void*>(&on_menu_event);
+        status = install ? DetourAttach(target, replacement) : DetourDetach(target, replacement);
+    }
+    if (status == NO_ERROR) {
+        auto* target = reinterpret_cast<void**>(&original_menu_render);
+        auto* replacement = reinterpret_cast<void*>(&on_menu_render);
         status = install ? DetourAttach(target, replacement) : DetourDetach(target, replacement);
     }
     if (status == NO_ERROR) return DetourTransactionCommit() == NO_ERROR;
@@ -180,6 +194,7 @@ std::array<int, 3> read_map_keys() {
 void install_zoom_key_menu_hook() noexcept {
     if (hook_installed) return;
     original_menu_event = reinterpret_cast<MenuEvent>(SIGNATURE_OF(&zCMenu::HandleEvent));
+    original_menu_render = reinterpret_cast<SettingsMenuRender>(SIGNATURE_OF(&zCMenu::Render));
     hook_installed = configure_hook(true);
     log_line(hook_installed ? "union-hud: zoom key menu hook installed" : "union-hud: zoom key menu hook failed");
 }
@@ -192,6 +207,7 @@ void update_zoom_key_menu() {
     // Union can invoke both loop callbacks while a menu is active.
     const bool visible = is_settings_menu(zCMenu::GetActive());
     if (!visible) {
+        reset_settings_menu_scroll();
         editing.reset();
         activation_key = 0;
     } else if (editing) {
