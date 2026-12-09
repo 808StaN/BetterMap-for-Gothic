@@ -255,3 +255,23 @@ instance MenuItem_Settings_ExplorationModeChoice(MinimapOptionChoice)
     posy = 7420;
     onchgsetoption = "ExplorationMode";
 };
+
+instance MenuItem_Settings_ExplorationRadius(MinimapOptionLabel)
+{
+    flags = flags & ~IT_EFFECTS_NEXT;
+    text[0] = "Exploration Radius: 25 m";
+    posy = 8030;
+};
+
+instance MenuItem_Settings_ExplorationRadiusSlider(C_MENU_ITEM_DEF)
+{
+    type = MENU_ITEM_SLIDER;
+    backpic = MENU_SLIDER_BACK_PIC;
+    posx = 5400;
+    posy = 7910;
+    dimx = 2400;
+    dimy = 350;
+    flags = flags & ~IT_SELECTABLE;
+    userFloat[0] = 18;
+    userString[0] = MENU_SLIDER_POS_PIC;
+};

@@ -783,9 +783,13 @@ void quad(zCTexture* texture, const MapRect& rect, const MapRect& uv, Rgb color)
 
 void fill(const MapRect& rect, Rgb color) { quad(white, rect, {0, 0, 1, 1}, color); }
 
-void draw_exploration_fog() {
+void draw_exploration_fog(zCRenderer& renderer, std::uint64_t now) {
     const auto visible = camera.visible_world();
-    const auto cover = [](double left, double top, double right, double bottom) {
+    const auto cover = [&](double left, double top, double right, double bottom) {
+        left = (std::max)(left, visible.left);
+        top = (std::max)(top, visible.top);
+        right = (std::min)(right, visible.right);
+        bottom = (std::min)(bottom, visible.bottom);
         if (right <= left || bottom <= top) return;
         const auto first = camera.project({left, top});
         const auto last = camera.project({right, bottom});
@@ -811,6 +815,16 @@ void draw_exploration_fog() {
         top = band_bottom;
     }
     cover(visible.left, top, visible.right, visible.bottom);
+    renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
+    for (const auto& fade : exploration_fades()) {
+        const auto weight = fade.fog_weight(now);
+        if (!weight) continue;
+        renderer.SetAlphaBlendFactor(weight / 255.0f);
+        for (const auto& band : fade.bands)
+            for (const auto& span : band.spans)
+                cover(span.left * side, band.top * side, span.right * side, band.bottom * side);
+    }
+    renderer.SetAlphaBlendFactor(1.0f);
 }
 
 void draw_triangle(Point a, Point b, Point c, Rgb color) {
@@ -1394,7 +1408,7 @@ public:
         if (exploration_enabled()) {
             renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
             try {
-                draw_exploration_fog();
+                draw_exploration_fog(renderer, now);
             } catch (...) {
                 fill(port, minimap::exploration_fog);
             }

@@ -3,6 +3,7 @@
 #include <ZenGin/zGothicAPI.h>
 
 #include "core/log.hpp"
+#include "engine/exploration.hpp"
 #include "engine/settings_menu_scroll.hpp"
 #include "engine/zoom_keys.hpp"
 
@@ -14,6 +15,8 @@
 namespace Gothic_II_Addon {
 namespace {
 constexpr char settings_menu[] = "BETTERMAP:MENU_SETTINGS";
+constexpr char radius_label[] = "BETTERMAP:MENUITEM_SETTINGS_EXPLORATIONRADIUS";
+constexpr char radius_slider[] = "BETTERMAP:MENUITEM_SETTINGS_EXPLORATIONRADIUSSLIDER";
 struct Binding {
     const char* legacy_option;
     const char* scan_code_option;
@@ -41,11 +44,40 @@ MenuEvent original_menu_event{};
 SettingsMenuRender original_menu_render{};
 bool hook_installed{};
 bool settings_visible{};
+bool radius_initialized{};
 std::optional<std::size_t> editing;
 int activation_key{};
 
 bool is_settings_menu(zCMenu* menu) {
     return menu && _stricmp(menu->GetName().ToChar(), settings_menu) == 0;
+}
+
+bool show_exploration_radius(int meters) {
+    auto* label = zCMenuItem::GetByName(zSTRING(radius_label));
+    auto* slider = static_cast<zCMenuItemSlider*>(zCMenuItem::GetByName(zSTRING(radius_slider)));
+    if (!label || !label->owner || !slider || !slider->owner || !slider->slider) return false;
+    char text[48];
+    std::snprintf(text, sizeof(text), "Exploration Radius: %d m", meters);
+    label->SetText(zSTRING(text), 0, 1);
+    slider->SetValue(float(meters - minimap::exploration_min_meters) /
+        (minimap::exploration_max_meters - minimap::exploration_min_meters));
+    return true;
+}
+
+bool adjust_exploration_radius(zCMenu& menu, int key) {
+    if ((key != KEY_LEFT && key != KEY_RIGHT) || !zoptions) return false;
+    const auto* active = menu.GetActiveItem();
+    if (!active || active != zCMenuItem::GetByName(zSTRING(radius_label))) return false;
+    const int previous_read_mode = std::exchange(zoptions->m_bReadTemp, 0);
+    const int meters = read_exploration_radius();
+    zoptions->m_bReadTemp = previous_read_mode;
+    const int delta = key == KEY_LEFT ? -minimap::exploration_step_meters : minimap::exploration_step_meters;
+    const int next = minimap::exploration_radius_meters(meters + delta);
+    if (next != meters) {
+        zoptions->WriteInt(zSTRING("BetterMap"), "ExplorationRadiusMeters", next, 0);
+        show_exploration_radius(next);
+    }
+    return true;
 }
 
 bool is_keyboard_key(int key) {
@@ -135,7 +167,8 @@ bool consume_menu_key(zCMenu* menu, int key) {
 }
 
 int __fastcall on_menu_event(zCMenu* menu, void*, int key) {
-    if (!editing && menu == zCMenu::GetActive() && is_settings_menu(menu) && scroll_settings_menu(*menu, key))
+    if (!editing && menu == zCMenu::GetActive() && is_settings_menu(menu) &&
+        (scroll_settings_menu(*menu, key) || adjust_exploration_radius(*menu, key)))
         return 1;
     return consume_menu_key(menu, key) ? 1 : original_menu_event(menu, key);
 }
@@ -212,12 +245,18 @@ void update_zoom_key_menu() {
         reset_settings_menu_scroll();
         editing.reset();
         activation_key = 0;
+        radius_initialized = false;
     } else if (editing) {
         check_activation_key_released();
     } else if (!settings_visible) {
         const auto keys = read_map_keys();
         for (std::size_t index = 0; index < keys.size(); ++index)
             show_binding(index, keys[index], hook_installed ? nullptr : "Unavailable");
+    }
+    if (visible && !radius_initialized && zoptions) {
+        const int previous_read_mode = std::exchange(zoptions->m_bReadTemp, 0);
+        radius_initialized = show_exploration_radius(read_exploration_radius());
+        zoptions->m_bReadTemp = previous_read_mode;
     }
     settings_visible = visible;
 }

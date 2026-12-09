@@ -17,12 +17,14 @@ using Save = void (__thiscall*)(oCSavegameManager*, int, oCSavegameInfo*);
 using CopyToCurrent = void (__thiscall*)(oCSavegameManager*, int);
 Save original_save{};
 CopyToCurrent original_copy_to_current{};
-bool installed{}, enabled{}, save_load_pending{};
+bool installed{}, enabled{true}, animations{true}, save_load_pending{};
+int radius_meters = minimap::exploration_default_meters;
 minimap::ExplorationProgress progress, pending_progress;
 std::optional<std::uint64_t> current_world;
 std::optional<minimap::Vec3> last_sample;
 std::uint64_t revision{}, bands_revision{};
 std::vector<minimap::ExplorationBand> bands;
+std::deque<ExplorationFade> fades;
 
 const minimap::ExplorationTiles* current_tiles() noexcept {
     if (!current_world) return nullptr;
@@ -193,6 +195,7 @@ void reset_exploration() noexcept {
     current_world.reset();
     last_sample.reset();
     bands.clear();
+    fades.clear();
     ++revision;
 }
 
@@ -201,8 +204,24 @@ void begin_exploration_save_load() noexcept { save_load_pending = true; }
 void set_exploration_enabled(bool value) noexcept {
     if (enabled == value) return;
     enabled = value;
-    last_sample.reset();
+    fades.clear();
     ++revision;
+}
+
+void set_exploration_radius(int meters) noexcept {
+    if (radius_meters == meters) return;
+    radius_meters = meters;
+    last_sample.reset();
+}
+
+void set_exploration_animations(bool value) noexcept {
+    animations = value;
+    if (!animations) fades.clear();
+}
+
+int read_exploration_radius() {
+    return minimap::exploration_radius_meters(zoptions->ReadInt(zSTRING("BetterMap"),
+        "ExplorationRadiusMeters", minimap::exploration_default_meters));
 }
 
 bool exploration_enabled() noexcept { return enabled; }
@@ -216,18 +235,29 @@ void update_exploration(std::uint64_t world, minimap::Vec3 position, bool playin
     if (current_world != world) {
         current_world = world;
         last_sample.reset();
+        fades.clear();
         ++revision;
     }
-    if (!enabled || !playing) return;
+    const auto now = GetTickCount64();
+    while (!fades.empty() && !fades.front().fog_weight(now)) fades.pop_front();
+    if (!playing) return;
     if (last_sample && std::hypot(position.x - last_sample->x, position.z - last_sample->z) < 100) return;
     last_sample = position;
     try {
-        if (!minimap::reveal_exploration(progress[world], position.x, position.z)) return;
+        ExplorationFade fade{now, {}, {}};
+        if (!minimap::reveal_exploration(progress[world], position.x, position.z, radius_meters,
+                enabled && animations ? &fade.tiles : nullptr)) return;
+        if (!fade.tiles.empty()) {
+            fade.bands = minimap::explored_bands(fade.tiles);
+            fades.push_back(std::move(fade));
+        }
     } catch (...) {
         log_line("exploration: could not update discoveries");
     }
     ++revision;
 }
+
+const std::deque<ExplorationFade>& exploration_fades() noexcept { return fades; }
 
 std::uint64_t exploration_revision() noexcept { return revision; }
 

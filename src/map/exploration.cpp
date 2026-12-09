@@ -7,9 +7,8 @@
 
 namespace minimap {
 namespace {
-constexpr double reveal_radius = 2500;
 constexpr double coordinate_limit = 1e8;
-constexpr int tile_limit = int(coordinate_limit / hud_tile_side) + 1;
+constexpr int tile_limit = int((coordinate_limit + 100 * exploration_max_meters) / hud_tile_side) + 1;
 constexpr std::uint32_t max_tiles = 1 << 18;
 constexpr std::array<char, 6> magic{'B', 'M', 'E', 'X', 'P', 1};
 
@@ -37,8 +36,9 @@ bool read_value(std::istream& input, T& value) {
 }
 }
 
-bool reveal_exploration(ExplorationTiles& tiles, double x, double z) {
+bool reveal_exploration(ExplorationTiles& tiles, double x, double z, int meters, ExplorationTiles* newly_explored) {
     if (!valid_position(x, z)) return false;
+    const double reveal_radius = 100.0 * exploration_radius_meters(meters);
     constexpr int side = exploration_cells_per_tile;
     const auto first = hud_tile_at(x - reveal_radius, z - reveal_radius);
     const auto last = hud_tile_at(x + reveal_radius, z + reveal_radius);
@@ -54,9 +54,13 @@ bool reveal_exploration(ExplorationTiles& tiles, double x, double z) {
                 }
             }
             if (!mask) continue;
-            auto& discovered = tiles[{tx, tz}];
-            changed |= (discovered & mask) != mask;
-            discovered |= mask;
+            const TileKey key{tx, tz};
+            auto& discovered = tiles[key];
+            const auto added = mask & ~discovered;
+            if (!added) continue;
+            discovered |= added;
+            changed = true;
+            if (newly_explored) newly_explored->emplace(key, added);
         }
     }
     return changed;

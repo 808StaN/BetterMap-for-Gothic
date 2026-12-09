@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -87,6 +88,7 @@ struct SurfaceDimming {
 } surface_dimming;
 ULONGLONG fade_until{};
 bool last_upload_fading{};
+std::uint64_t last_upload_exploration{};
 bool animations_enabled = true;
 minimap::Vec3 last_position{};
 minimap::Vec3 live_position{};
@@ -529,6 +531,7 @@ struct TerrainRequest {
         InteriorTilePixels detailed_previous_floor;
         unsigned previous_floor_detail_weight{};
         std::uint64_t explored{};
+        std::array<std::uint8_t, 64> fog_weights{};
     };
     TileLayers visible[terrain_tile_span][terrain_tile_span];
     bool detailed{};
@@ -548,6 +551,7 @@ TerrainRequest terrain_request(minimap::Vec3 position, HudFormat mode, minimap::
     TerrainRequest request{position, mode, dial, size, radius, first, {}};
     request.surface_dimming = surface_dimming.at(now);
     request.exploration = exploration_enabled();
+    const auto fog_time = GetTickCount64();
     const double detail_blend = std::clamp((terrain_zoom - minimap::hud_detail_zoom_percent) /
         (minimap::hud_full_detail_zoom_percent - minimap::hud_detail_zoom_percent), 0.0, 1.0);
     const auto detail_weight = [&](ULONGLONG arrived) {
@@ -557,7 +561,16 @@ TerrainRequest terrain_request(minimap::Vec3 position, HudFormat mode, minimap::
     for (int z = first.z; z <= last.z; ++z) {
         for (int x = first.x; x <= last.x; ++x) {
             auto& layers = request.visible[z - first.z][x - first.x];
-            if (request.exploration) layers.explored = exploration_tile({x, z});
+            if (request.exploration) {
+                layers.explored = exploration_tile({x, z});
+                for (const auto& fade : exploration_fades()) {
+                    const auto found = fade.tiles.find({x, z});
+                    if (found == fade.tiles.end()) continue;
+                    const auto weight = static_cast<std::uint8_t>(fade.fog_weight(fog_time));
+                    for (auto mask = found->second; mask; mask &= mask - 1)
+                        layers.fog_weights[std::countr_zero(mask)] = weight;
+                }
+            }
             const auto base = tiles.find({x, z});
             if (base != tiles.end()) {
                 layers.terrain = base->second.pixels;
@@ -623,14 +636,9 @@ void write_terrain(void* buffer, int pitch, const TerrainRequest& request, std::
         const auto previous = sample(layer.previous_floor, layer.detailed_previous_floor, layer.previous_floor_detail_weight);
         return minimap::hud_mix_overlay(previous, current, layer.floor_weight);
     };
-    const auto fetch = [&](minimap::TileKey key, int x, int y) {
-        const auto* layer = tile_at(key);
-        constexpr int cell_pixels = TileSize / minimap::exploration_cells_per_tile;
-        if (exploration && (!layer || !(layer->explored &
-                minimap::exploration_bit(x / cell_pixels, (TileSize - 1 - y) / cell_pixels))))
-            return minimap::exploration_fog;
-        if (!layer) return background;
-        const auto floor = floor_sample(*layer, x, y);
+    const auto terrain_color = [&](const TerrainRequest::TileLayers& layers, int x, int y) {
+        const auto* layer = &layers;
+        const auto floor = floor_sample(layers, x, y);
         // Composite at source resolution so the same filter smooths the seam.
         if (floor.alpha == 255) return floor.color;
         constexpr int ratio = TileSize / minimap::Preview::size;
@@ -649,6 +657,18 @@ void write_terrain(void* buffer, int pitch, const TerrainRequest& request, std::
         }
         if (layer->terrain) base = minimap::hud_mix_rgb(background, base, layer->terrain_weight);
         return minimap::hud_mix_rgb(base, floor.color, floor.alpha);
+    };
+    const auto fetch = [&](minimap::TileKey key, int x, int y) {
+        const auto* layer = tile_at(key);
+        if (!layer) return exploration ? minimap::exploration_fog : background;
+        if (!exploration) return terrain_color(*layer, x, y);
+        constexpr int cells = minimap::exploration_cells_per_tile;
+        constexpr int cell_pixels = TileSize / cells;
+        const int cell = (TileSize - 1 - y) / cell_pixels * cells + x / cell_pixels;
+        if (!(layer->explored & (std::uint64_t{1} << cell))) return minimap::exploration_fog;
+        const auto terrain = terrain_color(*layer, x, y);
+        const auto weight = layer->fog_weights[cell];
+        return weight ? minimap::hud_mix_rgb(terrain, minimap::exploration_fog, weight) : terrain;
     };
     const auto outdoor_coverage = [&](minimap::TileKey key, int x, int y) {
         const auto* layer = tile_at(key);
@@ -1445,7 +1465,7 @@ void read_union_hud_options(bool menu_preview) {
     minimap_dimming = dimming_mode == 1 || dimming_mode == 2 ? dimming_weight : 0;
     set_world_map_surface_dimming(dimming_mode != 1 && dimming_mode != 3 ? dimming_weight : 0);
     if (!menu_preview) {
-        const bool exploration = zoptions->ReadInt(section, "ExplorationMode", 0) != 0;
+        const bool exploration = zoptions->ReadInt(section, "ExplorationMode", 1) != 0;
         if (exploration_enabled() != exploration) {
             set_exploration_enabled(exploration);
             release_panel();
@@ -1453,6 +1473,8 @@ void read_union_hud_options(bool menu_preview) {
         }
         set_map_animations(zoptions->ReadInt(section, "MapAnimations", 1) != 0);
         set_world_map_animations(animations_enabled);
+        set_exploration_animations(animations_enabled);
+        set_exploration_radius(read_exploration_radius());
         const auto [out_key, in_key, world_key] = read_map_keys();
         zoom_out_key = out_key;
         zoom_in_key = in_key;
@@ -1563,14 +1585,17 @@ static void redraw_terrain(minimap::Vec3 position, minimap::Vec3 direction, doub
     }
     if (!timing.since) timing.since = now;
     timing.capture.add(capture_ms);
-    const bool fading = now < fade_until;
+    const bool fading = now < fade_until || !exploration_fades().empty();
+    const auto fog_revision = exploration_enabled() ? exploration_revision() : 0;
     const bool retry_dimming = dimming_retry && now >= dimming_retry && surface_dimming.at(now);
-    const bool changed = tiles_changed || fading || last_upload_fading || retry_dimming || std::abs(position.x - last_position.x) >= 8 ||
+    const bool changed = tiles_changed || fog_revision != last_upload_exploration ||
+        fading || last_upload_fading || retry_dimming || std::abs(position.x - last_position.x) >= 8 ||
         std::abs(position.z - last_position.z) >= 8;
 
     const auto schedule_next = [&] {
         next_upload = now + (fading ? 17 : 34);
         last_upload_fading = fading;
+        last_upload_exploration = fog_revision;
         last_position = position;
         tiles_changed = false;
     };

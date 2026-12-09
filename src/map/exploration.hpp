@@ -10,6 +10,16 @@ namespace minimap {
 inline constexpr int exploration_cells_per_tile = 8;
 inline constexpr int exploration_cell_side = hud_tile_side / exploration_cells_per_tile;
 inline constexpr Rgb exploration_fog{25, 26, 28};
+inline constexpr int exploration_min_meters = 10;
+inline constexpr int exploration_max_meters = 100;
+inline constexpr int exploration_step_meters = 5;
+inline constexpr int exploration_default_meters = 25;
+
+constexpr int exploration_radius_meters(int meters) {
+    meters = std::clamp(meters, exploration_min_meters, exploration_max_meters);
+    return (meters + exploration_step_meters / 2) / exploration_step_meters * exploration_step_meters;
+}
+
 using ExplorationTiles = std::map<TileKey, std::uint64_t>;
 using ExplorationProgress = std::map<std::uint64_t, ExplorationTiles>;
 
@@ -17,7 +27,8 @@ constexpr std::uint64_t exploration_bit(int x, int z) {
     return std::uint64_t{1} << (z * exploration_cells_per_tile + x);
 }
 
-bool reveal_exploration(ExplorationTiles& tiles, double x, double z);
+bool reveal_exploration(ExplorationTiles& tiles, double x, double z, int meters = exploration_default_meters,
+    ExplorationTiles* newly_explored = nullptr);
 bool is_explored(const ExplorationTiles& tiles, double x, double z) noexcept;
 
 struct ExplorationSpan {

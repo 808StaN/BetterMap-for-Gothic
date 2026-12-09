@@ -39,6 +39,14 @@ int main() {
         "a position jump opens the destination without revealing the intervening terrain");
     check(reveal_exploration(discoveries[2], 5000, -5000) && !is_explored(discoveries[2], -3201, 1500),
         "worlds track discoveries independently");
+    ExplorationTiles adjustable, newly_explored;
+    check(exploration_radius_meters(-10) == 10 && exploration_radius_meters(47) == 45 &&
+            exploration_radius_meters(500) == 100 &&
+            reveal_exploration(adjustable, 200, 200, 25) && !is_explored(adjustable, 4600, 200) &&
+            reveal_exploration(adjustable, 200, 200, 50, &newly_explored) &&
+            is_explored(newly_explored, 4600, 200) && !is_explored(newly_explored, 200, 200) &&
+            !reveal_exploration(adjustable, 200, 200, 10) && is_explored(adjustable, 4600, 200),
+        "radius settings snap to the slider and a larger radius reports only new cells");
     const auto bands = explored_bands({{{-1, 0}, exploration_bit(7, 0) | exploration_bit(7, 1)},
         {{0, 0}, exploration_bit(0, 0) | exploration_bit(0, 1)}});
     check(bands.size() == 1 && bands.front().top == -2 && bands.front().bottom == 0 &&
