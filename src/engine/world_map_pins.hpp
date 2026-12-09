@@ -1,5 +1,6 @@
 #pragma once
 
+#include "map/hud_layout.hpp"
 #include "map/texture.hpp"
 #include "map/world_map.hpp"
 
@@ -36,7 +37,8 @@ inline std::vector<Pin> current, pending;
 
 zCTexture* upload_art();
 void draw_icon(zCTexture* art, minimap::Point center, int icon, minimap::Rgb color, double size);
-void draw_marker(zCTexture* art, minimap::Point tip, int icon, double size);
+void draw_marker(zCTexture* art, minimap::Point tip, int icon, double size,
+    bool active = false, minimap::HudRotation rotation = {});
 
 inline bool write(std::ostream& out, std::uint64_t fingerprint) {
     out.imbue(std::locale::classic());

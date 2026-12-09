@@ -30,6 +30,7 @@ struct WorldMapNavigation {
     std::span<const minimap::Point> remaining;
     std::uint64_t route_revision{};
     std::optional<MapNpcId> npc;
+    std::optional<std::size_t> custom_pin;
 };
 
 WorldMapNavigation world_map_navigation() noexcept;

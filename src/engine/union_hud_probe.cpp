@@ -356,10 +356,22 @@ double hud_terrain_radius(HudFormat mode, minimap::HudDial dial) {
     return terrain_radius(terrain_zoom, mode == HudFormat::square ? 1.0 : dial.terrain_window_scale());
 }
 
-void draw_navigation_pin(zCRenderer& renderer, Point target, Point center, double edge) {
-    if (!navigation_pin && !navigation_ink) return;
-    const double canvas = std::clamp(edge * 0.25, 16.0, 28.0);
+double navigation_pin_size(double edge) {
+    return std::clamp(edge * 0.25, 16.0, 28.0);
+}
+
+void draw_navigation_pin(zCRenderer& renderer, Point target, Point center, double edge,
+        std::optional<std::size_t> custom_pin) {
+    const double canvas = navigation_pin_size(edge);
     const auto [tip, outward, weight] = minimap::hud_pin_placement(target, edge, canvas);
+    if (custom_pin && custom_pin_art) {
+        // Turn one marker toward the rim instead of crossfading two copies.
+        const double turn = weight * std::atan2(outward.sine, outward.cosine);
+        map_pins::draw_marker(custom_pin_art, {center.x + tip.x, center.y + tip.y},
+            map_pins::current[*custom_pin].icon, canvas, true, {std::cos(turn), std::sin(turn)});
+        return;
+    }
+    if (!navigation_pin && !navigation_ink) return;
     const auto draw = [&](HudRotation rotation, double opacity) {
         if (opacity <= 0) return;
         const auto vertex = [&](Point offset, Point uv, zCOLOR color) {
@@ -391,13 +403,16 @@ void draw_navigation_pin(zCRenderer& renderer, Point target, Point center, doubl
     draw(outward, weight);
 }
 
-void draw_minimap_pins(Point center, double edge, double pixels_per_unit, HudRotation rotation) {
+void draw_minimap_pins(Point center, double edge, double pixels_per_unit, HudRotation rotation,
+        std::optional<std::size_t> custom_pin) {
     if (!custom_pin_art || map_pins::current.empty()) return;
     const bool indoors = showing_floor || pins_enclosed_world;
     const auto* plan = indoors ? world_map_interior_plan() : nullptr;
-    constexpr double size = 23;
+    const double size = navigation_pin_size(edge);
     const auto& origin = front_projection.position;
-    for (const auto& pin : map_pins::current) {
+    for (std::size_t i = 0; i < map_pins::current.size(); ++i) {
+        if (custom_pin == i) continue;
+        const auto& pin = map_pins::current[i];
         if (pin.hidden || pin.world != pins_world || pin.floor.has_value() != indoors) continue;
         const auto offset = rotation.to_screen({(pin.point.x - origin.x) * pixels_per_unit,
             (pin.point.y + origin.z) * pixels_per_unit});
@@ -483,7 +498,7 @@ public:
                     npc.attitude);
             }
         }
-        draw_minimap_pins(center, edge, pixels_per_unit, rotation);
+        draw_minimap_pins(center, edge, pixels_per_unit, rotation, navigation.custom_pin);
         if (bezel_texture) draw_hud_quad(renderer, bezel_texture, center, half, rotation);
         draw_compass_labels(renderer, GetFont(), center, half, rotation);
         if (navigation.destination) {
@@ -498,7 +513,7 @@ public:
             }
             if (exploration_visible(pin.x, -pin.y))
                 draw_navigation_pin(renderer, rotation.to_screen({(pin.x - origin.x) * pixels_per_unit,
-                    (pin.y + origin.z) * pixels_per_unit}), center, edge);
+                    (pin.y + origin.z) * pixels_per_unit}), center, edge, navigation.custom_pin);
         }
         if (follow_heading || has_heading) {
             const double arrow_half = arrow_screen_size(psizey, attached_dimensions.dial()) * 0.5;

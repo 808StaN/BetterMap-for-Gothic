@@ -723,14 +723,36 @@ bool pin_on_map(const map_pins::Pin& pin) {
     return !enclosed_world && !shown_interior();
 }
 
-std::optional<std::size_t> pin_at(Point pixel) {
-    if (!camera.viewport.contains(pixel)) return {};
+constexpr double custom_marker_size = minimap::destination_pin_canvas * minimap::destination_pin_scale;
+
+std::optional<std::size_t> destination_custom_pin() noexcept {
+    if (!destination || npc_destination) return {};
     for (std::size_t i = map_pins::current.size(); i > 0; --i) {
         const auto& pin = map_pins::current[i - 1];
-        if (!pin_on_map(pin)) continue;
-        const auto point = camera.project(pin.point);
-        if (camera.viewport.contains(point) && std::abs(point.x - pixel.x) <= 13 &&
-                pixel.y >= point.y - 30 && pixel.y <= point.y + 3) return i - 1;
+        if (!pin.hidden && pin.world == world_identity && pin.floor == destination_floor &&
+                pin.point.x == destination->x && pin.point.y == destination->y)
+            return i - 1;
+    }
+    return {};
+}
+
+bool show_destination_pin();
+
+std::optional<std::size_t> pin_at(Point pixel) {
+    if (!camera.viewport.contains(pixel)) return {};
+    const auto contains = [&](Point position) {
+        const auto tip = camera.project(position);
+        const double x = std::abs(tip.x - pixel.x) / custom_marker_size;
+        const double y = (tip.y - pixel.y) / custom_marker_size;
+        return camera.viewport.contains(tip) &&
+            ((y >= 0.21 && y <= 0.94 && x <= 0.33) ||
+             (y >= 0 && y < 0.21 && x <= y * 0.46));
+    };
+    if (const auto active = destination_custom_pin(); active && show_destination_pin() && contains(*destination))
+        return active;
+    for (std::size_t i = map_pins::current.size(); i > 0; --i) {
+        const auto& pin = map_pins::current[i - 1];
+        if (pin_on_map(pin) && contains(pin.point)) return i - 1;
     }
     return {};
 }
@@ -1262,13 +1284,15 @@ void draw_pin_icon(Point center, int icon, Rgb color, double size) {
     map_pins::draw_icon(custom_pin_art, center, icon, color, size);
 }
 
-void draw_custom_pins() {
+void draw_custom_pins(std::optional<std::size_t> active) {
     if (!custom_pin_art) return;
-    for (const auto& pin : map_pins::current) {
+    for (std::size_t i = 0; i < map_pins::current.size(); ++i) {
+        if (active == i) continue;
+        const auto& pin = map_pins::current[i];
         if (!pin_on_map(pin)) continue;
         const auto tip = camera.project(pin.point);
         if (!camera.viewport.contains(tip)) continue;
-        map_pins::draw_marker(custom_pin_art, tip, pin.icon, 32);
+        map_pins::draw_marker(custom_pin_art, tip, pin.icon, custom_marker_size);
     }
 }
 
@@ -1871,11 +1895,18 @@ public:
             if (visible_npc_marker(npc, point))
                 draw_map_npc(renderer, *white, npc_marker, point, npc_marker_radius, npc.attitude);
         }
-        if (show_destination_pin()) {
+        const bool show_target = show_destination_pin();
+        const auto active_pin = show_target && custom_pin_art ? destination_custom_pin() : std::nullopt;
+        if (show_target && !active_pin) {
             const auto point = camera.project(*destination);
             if (port.contains(point)) draw_destination_pin(point);
         }
-        draw_custom_pins();
+        draw_custom_pins(active_pin);
+        if (active_pin) {
+            const auto tip = camera.project(*destination);
+            if (port.contains(tip))
+                map_pins::draw_marker(custom_pin_art, tip, map_pins::current[*active_pin].icon, custom_marker_size, true);
+        }
         const auto hero = camera.project({hero_position.x, -hero_position.z});
         if (camera.viewport.contains(hero)) {
             const auto heading = hero_heading.x || hero_heading.y ? hero_heading : minimap::hud_north;
@@ -2385,20 +2416,35 @@ zCTexture* map_pins::upload_art() {
     return upload_world_map_argb({pixels.get(), size}, pin_art::side);
 }
 
-void map_pins::draw_icon(zCTexture* art, Point center, int icon, Rgb color, double size) {
+static void draw_pin_sprite(zCTexture* art, Point center, int icon, Rgb color, double size,
+        minimap::HudRotation rotation = {}) {
     if (!art) return;
     constexpr int columns = pin_art::side / pin_art::cell;
     constexpr double cell_uv = 1.0 / columns;
     const double u = (icon % columns) * cell_uv;
     const double v = (icon / columns) * cell_uv;
-    const double half = size / 2;
-    quad(art, {center.x - half, center.y - half, center.x + half, center.y + half},
-        {u, v, u + cell_uv, v + cell_uv}, color);
+    constexpr Point corners[]{{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+    std::array<zTRndSimpleVertex, 4> vertices;
+    for (std::size_t i = 0; i < vertices.size(); ++i) {
+        const auto corner = corners[i];
+        const auto offset = rotation.to_screen({(corner.x - 0.5) * size, (corner.y - 0.5) * size});
+        vertices[i] = vertex({center.x + offset.x, center.y + offset.y},
+            {u + corner.x * cell_uv, v + corner.y * cell_uv}, color);
+    }
+    zrenderer->DrawPolySimple(art, vertices.data(), int(vertices.size()));
 }
 
-void map_pins::draw_marker(zCTexture* art, Point tip, int icon, double size) {
-    draw_icon(art, {tip.x, tip.y - size * (15.0 / 32)}, pin_art::plate, untinted, size);
-    draw_icon(art, {tip.x, tip.y - size * (18.0 / 32)}, icon, ivory, size * (20.0 / 32));
+void map_pins::draw_icon(zCTexture* art, Point center, int icon, Rgb color, double size) {
+    draw_pin_sprite(art, center, icon, color, size);
+}
+
+void map_pins::draw_marker(zCTexture* art, Point tip, int icon, double size,
+        bool active, minimap::HudRotation rotation) {
+    const auto plate_center = rotation.to_screen({0, -size * (15.0 / 32)});
+    const auto icon_center = rotation.to_screen({0, -size * (18.0 / 32)});
+    draw_pin_sprite(art, {tip.x + plate_center.x, tip.y + plate_center.y},
+        active ? pin_art::active_plate : pin_art::plate, untinted, size, rotation);
+    draw_icon(art, {tip.x + icon_center.x, tip.y + icon_center.y}, icon, ivory, size * (20.0 / 32));
 }
 
 void set_world_map_key(int key) noexcept { toggle_key = key; }
@@ -2411,7 +2457,7 @@ bool world_map_shows_interior() noexcept { return interior_view; }
 
 WorldMapNavigation world_map_navigation() noexcept {
     WorldMapNavigation navigation{destination, {}, {}, route_revision,
-        npc_destination ? std::optional<MapNpcId>{npc_destination->id} : std::nullopt};
+        npc_destination ? std::optional<MapNpcId>{npc_destination->id} : std::nullopt, destination_custom_pin()};
     if (!destination || route_progress.next >= route.points.size()) return navigation;
     const auto index = route_progress.next;
     const auto [next, head] = minimap::route_line_position(route_line, route_waypoint_samples[index - 1],

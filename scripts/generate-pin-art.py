@@ -14,6 +14,7 @@ TARGET = ROOT / "src/engine/world_map_pin_art.hpp"
 SIDE = 256
 CELL = 32
 PLATE = 21
+ACTIVE_PLATE = 23
 
 
 def main():
@@ -23,7 +24,7 @@ def main():
     for y in range(SIDE):
         for x in range(SIDE):
             red, green, blue, alpha = sheet.getpixel((x, y))
-            if y // CELL * (SIDE // CELL) + x // CELL == PLATE:
+            if y // CELL * (SIDE // CELL) + x // CELL in (PLATE, ACTIVE_PLATE):
                 rgb = (red << 16 | green << 8 | blue) if alpha else 0x2D2119
             else:
                 rgb = 0xFFFFFF
@@ -41,7 +42,7 @@ def main():
         "#include <cstdint>",
         "",
         "namespace Gothic_II_Addon::pin_art {",
-        f"inline constexpr int side = {SIDE}, cell = {CELL}, plate = {PLATE};",
+        f"inline constexpr int side = {SIDE}, cell = {CELL}, plate = {PLATE}, active_plate = {ACTIVE_PLATE};",
         "struct Run { int count; std::uint32_t argb; };",
         "inline constexpr Run data[]{",
         *rows,
