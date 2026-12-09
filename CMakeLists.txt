@@ -38,7 +38,7 @@ file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gothic_binding.cpp" CONTENT "
 set_property(TARGET gothic_api PROPERTY INTERFACE_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/gothic_binding.cpp")
 
 add_library(map_preview STATIC src/map/preview.cpp src/map/hud_layout.cpp src/map/texture.cpp
-    src/map/interior_plan.cpp src/map/world_map_interior.cpp)
+    src/map/interior_plan.cpp src/map/world_map_interior.cpp src/map/exploration.cpp)
 target_include_directories(map_preview PUBLIC src)
 target_compile_features(map_preview PUBLIC cxx_std_20)
 target_compile_options(map_preview PRIVATE /W4)
@@ -85,7 +85,7 @@ add_union_probe(GothicMinimapUnionHud union-hud GOTHIC_MINIMAP_UNION_BMP GOTHIC_
 target_sources(GothicMinimapUnionHud PRIVATE
     src/engine/bsp_capture.cpp src/engine/world_texture.cpp src/engine/union_hud_probe.cpp
     src/engine/tile_disk_cache.cpp src/engine/interior_map.cpp src/engine/zoom_keys.cpp
-    src/engine/settings_menu_scroll.cpp
+    src/engine/settings_menu_scroll.cpp src/engine/exploration.cpp
     src/engine/world_map.cpp src/engine/world_map_autorun.cpp src/engine/world_map_route.cpp
     src/engine/world_map_disk.cpp src/engine/world_map_npcs.cpp src/engine/world_map_portrait.cpp)
 target_link_libraries(GothicMinimapUnionHud PRIVATE detours map_preview)

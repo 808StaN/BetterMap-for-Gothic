@@ -242,3 +242,16 @@ instance MenuItem_Settings_InteriorDimmingSlider(C_MENU_ITEM_DEF)
     userFloat[0] = 20;
     userString[0] = MENU_SLIDER_POS_PIC;
 };
+
+instance MenuItem_Settings_ExplorationMode(MinimapOptionLabel)
+{
+    text[0] = "Exploration Mode";
+    posy = 7540;
+};
+
+instance MenuItem_Settings_ExplorationModeChoice(MinimapOptionChoice)
+{
+    text[0] = "Off|On";
+    posy = 7420;
+    onchgsetoption = "ExplorationMode";
+};

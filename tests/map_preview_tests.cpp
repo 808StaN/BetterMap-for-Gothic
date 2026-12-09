@@ -1,3 +1,4 @@
+#include "map/exploration.hpp"
 #include "map/preview.hpp"
 #include "map/hud_layout.hpp"
 #include "map/hud_tile.hpp"
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <sstream>
 
 int main() {
     using namespace minimap;
@@ -25,6 +27,39 @@ int main() {
     check(p.x == 160 && p.y == 64, "+X right, +Z up, Y ignored; translated origin");
     check(region.overlaps(1100, -2000, 1200, -1900), "touching bounds overlap");
     check(!region.overlaps(1101, -2000, 1200, -1900), "outside bounds rejected");
+
+    ExplorationProgress discoveries;
+    auto& first_world = discoveries[1];
+    check(reveal_exploration(first_world, -3201, 1500) &&
+            is_explored(first_world, -3201, 1500) && is_explored(first_world, -3199, 1500) &&
+            !reveal_exploration(first_world, -3201, 1500),
+        "exploration is idempotent and crosses a negative tile seam");
+    check(reveal_exploration(first_world, 10000, 1500) && is_explored(first_world, 10000, 1500) &&
+            is_explored(first_world, -3201, 1500) && !is_explored(first_world, 3500, 1500),
+        "a position jump opens the destination without revealing the intervening terrain");
+    check(reveal_exploration(discoveries[2], 5000, -5000) && !is_explored(discoveries[2], -3201, 1500),
+        "worlds track discoveries independently");
+    const auto bands = explored_bands({{{-1, 0}, exploration_bit(7, 0) | exploration_bit(7, 1)},
+        {{0, 0}, exploration_bit(0, 0) | exploration_bit(0, 1)}});
+    check(bands.size() == 1 && bands.front().top == -2 && bands.front().bottom == 0 &&
+            bands.front().spans == std::vector<ExplorationSpan>{{-1, 1}},
+        "world-map fog merges adjacent cells across seams and projects positive Z up");
+
+    std::ostringstream saved;
+    check(write_exploration(saved, 42, discoveries), "exploration snapshot serializes");
+    reveal_exploration(first_world, -10000, 1500);
+    auto restored = discoveries;
+    std::istringstream earlier_save(saved.str());
+    check(read_exploration(earlier_save, 42, restored) && restored.size() == 2 &&
+            is_explored(restored[1], -3201, 1500) && is_explored(restored[2], 5000, -5000) &&
+            !is_explored(restored[1], -10000, 1500),
+        "an older save replaces later discoveries while restoring both worlds");
+    const auto previous = restored;
+    std::istringstream overwritten_slot(saved.str());
+    std::istringstream incomplete_save(saved.str().substr(0, saved.str().size() - 1));
+    check(!read_exploration(overwritten_slot, 43, restored) &&
+            !read_exploration(incomplete_save, 42, restored) && restored == previous,
+        "stale and incomplete snapshots do not partially replace exploration data");
 
     constexpr std::array<Vec3, 4> walk{{{0, 0, 0}, {100, 0, 0}, {100, 0, 100}, {200, 0, 100}}};
     check(world_map_walk_next(walk, 1, {70, 0, 0}) == 2 &&

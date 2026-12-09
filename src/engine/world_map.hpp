@@ -35,6 +35,7 @@ struct WorldMapNavigation {
 WorldMapNavigation world_map_navigation() noexcept;
 const minimap::WorldMapPyramid& world_map_pyramid() noexcept;
 std::uint64_t world_map_identity() noexcept;
+std::uint64_t world_map_identity_for(const oCWorld& world);
 inline constexpr int world_map_cache_failed = -2;
 inline constexpr int world_map_generation_failed = -3;
 void set_world_map_progress(int percent) noexcept;

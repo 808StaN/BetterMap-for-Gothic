@@ -2,6 +2,7 @@
 #include <ZenGin/zGothicAPI.h>
 
 #include "core/log.hpp"
+#include "engine/exploration.hpp"
 #include "engine/union_hud_probe.hpp"
 #include "engine/world_map.hpp"
 #include "engine/world_map_npcs.hpp"
@@ -104,6 +105,7 @@ struct MinimapRouteLayer {
     minimap::Point offset{};
     double half{};
     std::uint64_t revision{};
+    std::uint64_t fog_revision{};
     std::optional<std::array<double, 7>> projection;
     ULONGLONG retry{};
     std::vector<minimap::RouteCoverage> coverage;
@@ -447,6 +449,7 @@ public:
                 if (std::abs(npc.position.x - live_position.x) > reach + 160 ||
                         std::abs(npc.position.z - live_position.z) > reach + 160) continue;
                 const auto point = npc.marker_position(marker_fraction);
+                if (!exploration_visible(point.x, point.z)) continue;
                 const double dx = point.x - live_position.x, dy = live_position.z - point.z;
                 if (dx * dx + dy * dy > reach * reach) continue;
                 const auto offset = rotation.to_screen({dx * pixels_per_unit, dy * pixels_per_unit});
@@ -466,8 +469,9 @@ public:
                     pin = {point.x, -point.z};
                 }
             }
-            draw_navigation_pin(renderer, rotation.to_screen({(pin.x - origin.x) * pixels_per_unit,
-                (pin.y + origin.z) * pixels_per_unit}), center, edge);
+            if (exploration_visible(pin.x, -pin.y))
+                draw_navigation_pin(renderer, rotation.to_screen({(pin.x - origin.x) * pixels_per_unit,
+                    (pin.y + origin.z) * pixels_per_unit}), center, edge);
         }
         if (follow_heading || has_heading) {
             const double arrow_half = arrow_screen_size(psizey, attached_dimensions.dial()) * 0.5;
@@ -524,10 +528,12 @@ struct TerrainRequest {
         unsigned detail_weight{}, floor_detail_weight{};
         InteriorTilePixels detailed_previous_floor;
         unsigned previous_floor_detail_weight{};
+        std::uint64_t explored{};
     };
     TileLayers visible[terrain_tile_span][terrain_tile_span];
     bool detailed{};
     unsigned surface_dimming{};
+    bool exploration{};
 };
 
 TerrainRequest terrain_request(minimap::Vec3 position, HudFormat mode, minimap::HudDial dial, int size) {
@@ -541,6 +547,7 @@ TerrainRequest terrain_request(minimap::Vec3 position, HudFormat mode, minimap::
     const auto [first, last] = minimap::hud_tile_bounds(position, terrain_reach(radius, size));
     TerrainRequest request{position, mode, dial, size, radius, first, {}};
     request.surface_dimming = surface_dimming.at(now);
+    request.exploration = exploration_enabled();
     const double detail_blend = std::clamp((terrain_zoom - minimap::hud_detail_zoom_percent) /
         (minimap::hud_full_detail_zoom_percent - minimap::hud_detail_zoom_percent), 0.0, 1.0);
     const auto detail_weight = [&](ULONGLONG arrived) {
@@ -550,6 +557,7 @@ TerrainRequest terrain_request(minimap::Vec3 position, HudFormat mode, minimap::
     for (int z = first.z; z <= last.z; ++z) {
         for (int x = first.x; x <= last.x; ++x) {
             auto& layers = request.visible[z - first.z][x - first.x];
+            if (request.exploration) layers.explored = exploration_tile({x, z});
             const auto base = tiles.find({x, z});
             if (base != tiles.end()) {
                 layers.terrain = base->second.pixels;
@@ -590,7 +598,7 @@ void write_terrain(void* buffer, int pitch, const TerrainRequest& request, std::
     constexpr bool detailed = TileSize == minimap::Preview::detail_size;
     constexpr int FilterRadius = int(minimap::hud_filter_radius(
         2 * (detailed ? max_detail_radius : max_terrain_radius) / Size, TileSize) + 1);
-    const auto& [position, mode, dial, size, radius, first, visible, use_detail, surface_dimming] = request;
+    const auto& [position, mode, dial, size, radius, first, visible, use_detail, surface_dimming, exploration] = request;
     const double step = 2 * radius / Size;
     const double filter_radius = minimap::hud_filter_radius(step, TileSize);
     constexpr minimap::Rgb background{22, 23, 24};
@@ -617,6 +625,10 @@ void write_terrain(void* buffer, int pitch, const TerrainRequest& request, std::
     };
     const auto fetch = [&](minimap::TileKey key, int x, int y) {
         const auto* layer = tile_at(key);
+        constexpr int cell_pixels = TileSize / minimap::exploration_cells_per_tile;
+        if (exploration && (!layer || !(layer->explored &
+                minimap::exploration_bit(x / cell_pixels, (TileSize - 1 - y) / cell_pixels))))
+            return minimap::exploration_fog;
         if (!layer) return background;
         const auto floor = floor_sample(*layer, x, y);
         // Composite at source resolution so the same filter smooths the seam.
@@ -945,11 +957,14 @@ void prepare_navigation_route(const WorldMapNavigation& navigation, int height, 
     auto from = project(navigation.route_head);
     const std::array<double, 7> projection{position.x, position.z, front_projection.radius, double(height),
         std::round(from.x * 4), std::round(from.y * 4), double(navigation.remaining.size())};
-    if (navigation.route_revision == route_layer.revision && route_layer.projection == projection) return;
+    const auto fog_revision = exploration_enabled() ? exploration_revision() : 0;
+    if (navigation.route_revision == route_layer.revision && route_layer.fog_revision == fog_revision &&
+            route_layer.projection == projection) return;
     route_layer.half = 0;
     if (now < route_layer.retry) return;
     route_layer.projection.reset();
     route_layer.revision = navigation.route_revision;
+    route_layer.fog_revision = fog_revision;
 
     // Cut coverage at the circular rim rather than pulling each segment's
     // centerline inward by its stroke radius. Preserve all re-entering segments.
@@ -988,7 +1003,8 @@ void prepare_navigation_route(const WorldMapNavigation& navigation, int height, 
     for (int y = top; y <= bottom; ++y) {
         for (int x = left; x <= right; ++x) {
             const auto pixel = route_layer.coverage[(y + limit) * stride + x + limit];
-            if (pixel.outline)
+            if (pixel.outline && exploration_visible(position.x + (x + 0.5) / pixels_per_unit,
+                    position.z - (y + 0.5) / pixels_per_unit))
                 route_layer.pixels[(y - top + 1) * side + x - left + 1] =
                     minimap::route_coverage_argb(pixel, shadow, minimap::route_gold);
         }
@@ -1429,6 +1445,12 @@ void read_union_hud_options(bool menu_preview) {
     minimap_dimming = dimming_mode == 1 || dimming_mode == 2 ? dimming_weight : 0;
     set_world_map_surface_dimming(dimming_mode != 1 && dimming_mode != 3 ? dimming_weight : 0);
     if (!menu_preview) {
+        const bool exploration = zoptions->ReadInt(section, "ExplorationMode", 0) != 0;
+        if (exploration_enabled() != exploration) {
+            set_exploration_enabled(exploration);
+            release_panel();
+            next_upload = 0;
+        }
         set_map_animations(zoptions->ReadInt(section, "MapAnimations", 1) != 0);
         set_world_map_animations(animations_enabled);
         const auto [out_key, in_key, world_key] = read_map_keys();

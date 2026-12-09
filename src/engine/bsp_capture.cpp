@@ -13,6 +13,7 @@
 #endif
 #include "map/preview.hpp"
 #ifdef GOTHIC_MINIMAP_UNION_HUD
+#include "engine/exploration.hpp"
 #include "engine/interior_map.hpp"
 #include "engine/union_hud_probe.hpp"
 #include "engine/world_map.hpp"
@@ -643,6 +644,7 @@ std::optional<Capture> tile_job;
 minimap::TileKey job_key{};
 std::uintptr_t world_token{}, leaf_token{};
 int world_leaf_count{};
+std::uint64_t exploration_world{};
 std::optional<std::uint64_t> world_locator;
 std::optional<minimap::HudTileBounds> last_disk_bounds;
 
@@ -1459,7 +1461,9 @@ void update_union_hud_probe() noexcept {
         world_token = world_id;
         leaf_token = leaves_id;
         world_leaf_count = tree.numLeafs;
+        exploration_world = world_map_identity_for(*world);
     }
+    update_exploration(exploration_world, origin, !ogame->IsOnPause());
 
     try {
         const auto survey_budget = world_map_is_open() ? std::chrono::microseconds(1900) : std::chrono::microseconds(350);

@@ -8,6 +8,8 @@ With Union installed, put `dist/BetterMap.vdf` in the game's `Data/Plugins` dire
 
 Open **Better Map** in the Union menu. The plugin stores settings and key bindings in `[BetterMap]`. To uninstall, close the game and remove `BetterMap.vdf`.
 
+**Exploration Mode** is off by default. Turn it on in the Better Map menu to reveal terrain within roughly 25 m of the hero on the world map and minimap. NPCs in unexplored areas are hidden. Discoveries are tracked per world and stored in `BetterMap.exploration` inside the game's save slot. Loading an older save restores its discoveries; starting a new game starts a fresh map. Turning Exploration Mode off shows the full map and pauses discovery without erasing progress.
+
 ## Build and deploy
 
 See the [implementation plan](docs/plan.md), [engine research](docs/research.md), and [verification record](docs/verification.md).

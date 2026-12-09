@@ -1,0 +1,252 @@
+#include <Windows.h>
+#include <detours.h>
+#include <ZenGin/zGothicAPI.h>
+
+#include "core/log.hpp"
+#include "engine/exploration.hpp"
+#include "engine/tile_disk_cache.hpp"
+
+#include <filesystem>
+#include <fstream>
+#include <utility>
+
+namespace Gothic_II_Addon {
+namespace {
+namespace fs = std::filesystem;
+using Save = void (__thiscall*)(oCGame*, int, int);
+using CopyToCurrent = void (__thiscall*)(oCSavegameManager*, int);
+Save original_save{};
+CopyToCurrent original_copy_to_current{};
+bool installed{}, enabled{}, save_load_pending{};
+minimap::ExplorationProgress progress, pending_progress;
+std::optional<std::uint64_t> current_world;
+std::optional<minimap::Vec3> last_sample;
+std::uint64_t revision{}, bands_revision{};
+std::vector<minimap::ExplorationBand> bands;
+
+const minimap::ExplorationTiles* current_tiles() noexcept {
+    if (!current_world) return nullptr;
+    const auto found = progress.find(*current_world);
+    return found == progress.end() ? nullptr : &found->second;
+}
+
+fs::path slot_directory(oCSavegameManager& manager, int slot) {
+    if (slot < 0 || !zoptions) return {};
+    const auto slot_name = manager.GetSlotDirName(slot);
+    const auto* name = slot_name.ToChar();
+    if (!name || !*name) return {};
+    fs::path directory(name);
+    if (directory.filename().empty()) directory = directory.parent_path();
+    if (directory.empty() || directory.has_parent_path() || directory == L"." || directory == L"..") return {};
+
+    // The configured string can be "\SAVES\" relative to the game root.
+    // The directory object is what ZenGin actually uses when it switches paths.
+    if (auto* engine_directory = zoptions->GetDir(DIR_SAVEGAMES)) {
+        const auto engine_path = engine_directory->GetDirectoryPath();
+        if (const auto* path = engine_path.ToChar(); path && *path) {
+            const fs::path root(path);
+            if (root.is_absolute()) return root / directory;
+        }
+    }
+    const auto* configured = zoptions->GetDirString(DIR_SAVEGAMES).ToChar();
+    if (!configured || !*configured) return {};
+    const fs::path root(configured);
+    if (root.is_absolute()) return root / directory;
+    wchar_t exe[32768];
+    if (!system_path(exe, ARRAYSIZE(exe), L"Gothic2.exe")) return {};
+    return fs::path(exe).parent_path().parent_path() / root.relative_path() / directory;
+}
+
+struct SaveStamp {
+    std::uint64_t write_time, size;
+    bool operator==(const SaveStamp&) const = default;
+};
+
+std::optional<SaveStamp> save_stamp(const fs::path& directory) {
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (!GetFileAttributesExW((directory / L"SAVEDAT.SAV").c_str(), GetFileExInfoStandard, &data) ||
+            (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return {};
+    return SaveStamp{(std::uint64_t(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime,
+        (std::uint64_t(data.nFileSizeHigh) << 32) | data.nFileSizeLow};
+}
+
+std::optional<std::uint64_t> save_fingerprint(const fs::path& directory) {
+    TileFingerprint hash;
+    std::array<char, 32 * 1024> buffer;
+    for (const auto* filename : {L"SAVEHDR.SAV", L"SAVEDAT.SAV"}) {
+        std::ifstream input(directory / filename, std::ios::binary);
+        if (!input) return {};
+        std::uint64_t size{};
+        while (input) {
+            input.read(buffer.data(), buffer.size());
+            size += input.gcount();
+            for (std::streamsize i = 0; i < input.gcount(); ++i)
+                hash.add(static_cast<unsigned char>(buffer[static_cast<std::size_t>(i)]));
+        }
+        if (!input.eof() || input.bad() || !size) return {};
+        hash.add_wide(size);
+    }
+    return hash.value;
+}
+
+constexpr auto exploration_filename = L"BetterMap.exploration";
+
+bool write_progress(const fs::path& directory) {
+    const auto path = directory / exploration_filename;
+    if (progress.empty() && !fs::exists(path)) return true;
+    const auto fingerprint = save_fingerprint(directory);
+    if (!fingerprint) return false;
+    const auto temporary = directory / (L"BetterMap.exploration." + std::to_wstring(GetCurrentProcessId()) + L".tmp");
+    std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+    const bool ready = minimap::write_exploration(output, *fingerprint, progress);
+    output.close();
+    if (ready && output && MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        log_line("exploration: saved discoveries");
+        return true;
+    }
+    DeleteFileW(temporary.c_str());
+    return false;
+}
+
+void __fastcall on_save(oCGame* game, void*, int slot, int save_globals) {
+    fs::path directory;
+    std::optional<SaveStamp> before;
+    try {
+        if (game == ogame && game->savegameManager) {
+            directory = slot_directory(*game->savegameManager, slot);
+            if (!directory.empty()) before = save_stamp(directory);
+        }
+    } catch (...) {
+        directory.clear();
+        log_line("exploration: could not resolve the save directory");
+    }
+    original_save(game, slot, save_globals);
+    if (directory.empty()) return;
+    try {
+        const auto after = save_stamp(directory);
+        // The engine API returns void. A changed global archive distinguishes
+        // a real slot write from an aborted save or a level transition.
+        if (after && after != before && !write_progress(directory))
+            log_line("exploration: could not save discoveries");
+    } catch (...) {
+        log_line("exploration: could not save discoveries");
+    }
+}
+
+void __fastcall on_copy_to_current(oCSavegameManager* manager, void*, int slot) {
+    original_copy_to_current(manager, slot);
+    if (!ogame || manager != ogame->savegameManager || slot < 0) return;
+    save_load_pending = true;
+    pending_progress.clear();
+    try {
+        const auto directory = slot_directory(*manager, slot);
+        if (directory.empty()) return;
+        std::ifstream input(directory / exploration_filename, std::ios::binary);
+        if (!input) return;
+        const auto fingerprint = save_fingerprint(directory);
+        if (fingerprint && minimap::read_exploration(input, *fingerprint, pending_progress))
+            log_line("exploration: loaded discoveries");
+        else
+            log_line("exploration: ignored invalid or out-of-date discoveries");
+    } catch (...) {
+        log_line("exploration: could not load discoveries");
+    }
+}
+
+bool configure_hooks(bool install) noexcept {
+    if (DetourTransactionBegin() != NO_ERROR) return false;
+    auto status = DetourUpdateThread(GetCurrentThread());
+    const auto set_hook = [&](auto& original, auto replacement) {
+        if (status != NO_ERROR) return;
+        auto* target = reinterpret_cast<void**>(&original);
+        auto* hook = reinterpret_cast<void*>(replacement);
+        status = install ? DetourAttach(target, hook) : DetourDetach(target, hook);
+    };
+    set_hook(original_save, &on_save);
+    set_hook(original_copy_to_current, &on_copy_to_current);
+    if (status == NO_ERROR) return DetourTransactionCommit() == NO_ERROR;
+    DetourTransactionAbort();
+    return false;
+}
+}
+
+void install_exploration_hooks() noexcept {
+    if (installed) return;
+    original_save = reinterpret_cast<Save>(SIGNATURE_OF(&oCGame::WriteSavegame));
+    original_copy_to_current = reinterpret_cast<CopyToCurrent>(SIGNATURE_OF(&oCSavegameManager::CopyToCurrent));
+    installed = configure_hooks(true);
+    log_line(installed ? "exploration: save hooks installed" : "exploration: could not install save hooks");
+}
+
+void remove_exploration_hooks() noexcept {
+    if (installed && configure_hooks(false)) installed = false;
+    reset_exploration();
+}
+
+void reset_exploration() noexcept {
+    save_load_pending = false;
+    progress.clear();
+    pending_progress.clear();
+    current_world.reset();
+    last_sample.reset();
+    bands.clear();
+    ++revision;
+}
+
+void begin_exploration_save_load() noexcept { save_load_pending = true; }
+
+void set_exploration_enabled(bool value) noexcept {
+    if (enabled == value) return;
+    enabled = value;
+    last_sample.reset();
+    ++revision;
+}
+
+bool exploration_enabled() noexcept { return enabled; }
+
+void update_exploration(std::uint64_t world, minimap::Vec3 position, bool playing) noexcept {
+    if (save_load_pending) {
+        progress = std::exchange(pending_progress, {});
+        save_load_pending = false;
+        current_world.reset();
+    }
+    if (current_world != world) {
+        current_world = world;
+        last_sample.reset();
+        ++revision;
+    }
+    if (!enabled || !playing) return;
+    if (last_sample && std::hypot(position.x - last_sample->x, position.z - last_sample->z) < 100) return;
+    last_sample = position;
+    try {
+        if (!minimap::reveal_exploration(progress[world], position.x, position.z)) return;
+    } catch (...) {
+        log_line("exploration: could not update discoveries");
+    }
+    ++revision;
+}
+
+std::uint64_t exploration_revision() noexcept { return revision; }
+
+std::uint64_t exploration_tile(minimap::TileKey key) noexcept {
+    const auto* tiles = current_tiles();
+    if (!tiles) return 0;
+    const auto found = tiles->find(key);
+    return found == tiles->end() ? 0 : found->second;
+}
+
+bool exploration_visible(double x, double z) noexcept {
+    if (!enabled) return true;
+    const auto* tiles = current_tiles();
+    return tiles && minimap::is_explored(*tiles, x, z);
+}
+
+std::span<const minimap::ExplorationBand> exploration_bands() {
+    if (bands_revision != revision) {
+        const auto* tiles = current_tiles();
+        bands = tiles ? minimap::explored_bands(*tiles) : std::vector<minimap::ExplorationBand>{};
+        bands_revision = revision;
+    }
+    return bands;
+}
+}

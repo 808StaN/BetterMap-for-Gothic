@@ -3,6 +3,7 @@
 
 #include "core/log.hpp"
 #ifdef GOTHIC_MINIMAP_UNION_HUD
+#include "engine/exploration.hpp"
 #include "engine/union_hud_probe.hpp"
 #include "engine/world_map.hpp"
 #include "engine/world_map_autorun.hpp"
@@ -97,16 +98,28 @@ bool menu_options_previewed{};
 void __cdecl on_game_init() {
     Gothic_II_Addon::install_zoom_key_menu_hook();
     Gothic_II_Addon::install_world_map_autorun();
+    Gothic_II_Addon::install_exploration_hooks();
     Gothic_II_Addon::read_union_hud_options(false);
     Gothic_II_Addon::start_tile_disk_cache();
 }
 
 void __cdecl on_game_exit() {
     Gothic_II_Addon::reset_world_map();
+    Gothic_II_Addon::remove_exploration_hooks();
     Gothic_II_Addon::remove_world_map_autorun();
     Gothic_II_Addon::stop_atlas_disk();
     Gothic_II_Addon::remove_zoom_key_menu_hook();
     Gothic_II_Addon::shutdown_union_hud();
+}
+
+void __cdecl on_new_game_begin() {
+    Gothic_II_Addon::reset_exploration();
+    Gothic_II_Addon::begin_union_hud_load();
+}
+
+void __cdecl on_savegame_load_begin() {
+    Gothic_II_Addon::begin_exploration_save_load();
+    Gothic_II_Addon::begin_union_hud_load();
 }
 
 void __cdecl on_menu_loop() {
@@ -150,8 +163,8 @@ auto* const application = can_register ? UnionCore::CApplication::CreateRefAppli
     nullptr, &on_game_init, &on_game_exit,
     nullptr, &on_game_loop, nullptr, &on_menu_loop,
     nullptr, nullptr,
-    &Gothic_II_Addon::begin_union_hud_load, &Gothic_II_Addon::end_union_hud_load,
-    &Gothic_II_Addon::begin_union_hud_load, &Gothic_II_Addon::end_union_hud_load,
+    &on_new_game_begin, &Gothic_II_Addon::end_union_hud_load,
+    &on_savegame_load_begin, &Gothic_II_Addon::end_union_hud_load,
     &Gothic_II_Addon::begin_union_hud_load, &Gothic_II_Addon::end_union_hud_load,
 #else
     nullptr, nullptr, nullptr,

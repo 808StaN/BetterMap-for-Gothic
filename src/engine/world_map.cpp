@@ -2,6 +2,7 @@
 #include <ZenGin/zGothicAPI.h>
 
 #include "core/log.hpp"
+#include "engine/exploration.hpp"
 #include "engine/interior_map.hpp"
 #include "engine/world_map.hpp"
 #include "engine/world_map_autorun.hpp"
@@ -343,7 +344,8 @@ const MapNpc* selected_npc() {
 void update_npc_destination() {
     if (!npc_destination) return;
     const auto* npc = selected_npc();
-    const bool available = npc && world_bounds.contains(npc->on_map());
+    const bool available = npc && world_bounds.contains(npc->on_map()) &&
+        exploration_visible(npc->position.x, npc->position.z);
     if (available != destination.has_value()) {
         route_dirty = true;
         if (!available) pause_world_map_autorun();
@@ -535,7 +537,8 @@ void update_npc_search(bool roster_changed, int rows) {
         const auto query = minimap::npc_search_key({npc_search.text.data(), npc_search.length});
         if (!query.empty()) {
             for (const auto& npc : map_npcs()) {
-                if (!map_npc_category_visible(npc.hostile())) continue;
+                if (!map_npc_category_visible(npc.hostile()) ||
+                        !exploration_visible(npc.position.x, npc.position.z)) continue;
                 const auto match = npc.search_key.find(query);
                 if (match == std::string::npos || !camera.bounds.contains(npc.on_map())) continue;
                 const auto meters = npc_distance(npc);
@@ -587,7 +590,7 @@ void click_map(Point pixel) {
             std::abs(pixel.y - first_click->pixel.y) <= (std::max)(5, GetSystemMetrics(SM_CYDOUBLECLK))) {
         first_click.reset();
         const auto point = camera.unproject(pixel);
-        if (!world_bounds.contains(point)) return;
+        if (!world_bounds.contains(point) || !exploration_visible(point.x, -point.y)) return;
         const auto* plan = shown_interior();
         const auto floor = plan ? plan->floor_at(float(point.x), float(-point.y)) : std::nullopt;
         if (floor || !enclosed_world) set_destination(point, floor);
@@ -780,6 +783,36 @@ void quad(zCTexture* texture, const MapRect& rect, const MapRect& uv, Rgb color)
 
 void fill(const MapRect& rect, Rgb color) { quad(white, rect, {0, 0, 1, 1}, color); }
 
+void draw_exploration_fog() {
+    const auto visible = camera.visible_world();
+    const auto cover = [](double left, double top, double right, double bottom) {
+        if (right <= left || bottom <= top) return;
+        const auto first = camera.project({left, top});
+        const auto last = camera.project({right, bottom});
+        fill({first.x, first.y, last.x, last.y}, minimap::exploration_fog);
+    };
+    constexpr double side = minimap::exploration_cell_side;
+    double top = visible.top;
+    for (const auto& band : exploration_bands()) {
+        if (band.bottom * side <= top) continue;
+        if (band.top * side >= visible.bottom) break;
+        const double band_top = (std::max)(top, band.top * side);
+        const double band_bottom = (std::min)(visible.bottom, band.bottom * side);
+        cover(visible.left, top, visible.right, band_top);
+
+        double left = visible.left;
+        for (const auto& span : band.spans) {
+            if (span.right * side <= left) continue;
+            if (span.left * side >= visible.right) break;
+            cover(left, band_top, span.left * side, band_bottom);
+            left = span.right * side;
+        }
+        cover(left, band_top, visible.right, band_bottom);
+        top = band_bottom;
+    }
+    cover(visible.left, top, visible.right, visible.bottom);
+}
+
 void draw_triangle(Point a, Point b, Point c, Rgb color) {
     zTRndSimpleVertex vertices[]{vertex(a, {0.5, 0.5}, color), vertex(b, {0.5, 0.5}, color),
         vertex(c, {0.5, 0.5}, color)};
@@ -942,13 +975,14 @@ void draw_text(zCFont* font, int x, int y, std::string_view text, Rgb color, int
 bool visible_npc_marker(const MapNpc& npc, Point& point) {
     if (!show_npc_markers || !map_npc_category_visible(npc.hostile()) ||
             (npc_destination && npc_destination->id == npc.id)) return false;
+    if (!exploration_visible(npc.position.x, npc.position.z)) return false;
     if (interior_view && !shown_on_map(npc.position)) return false;
     point = camera.project(npc.on_map());
     return camera.viewport.contains(point);
 }
 
 bool show_destination_pin() {
-    if (!destination) return false;
+    if (!destination || !exploration_visible(destination->x, -destination->y)) return false;
     if (!interior_view) return true;
     if (npc_destination) {
         const auto* npc = selected_npc();
@@ -1357,6 +1391,15 @@ public:
         const auto& port = camera.viewport;
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
         draw_route();
+        if (exploration_enabled()) {
+            renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
+            try {
+                draw_exploration_fog();
+            } catch (...) {
+                fill(port, minimap::exploration_fog);
+            }
+            renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
+        }
         for (const auto& npc : map_npcs()) {
             Point point;
             if (visible_npc_marker(npc, point))
@@ -1835,6 +1878,7 @@ void reset_world_map() noexcept {
 
 const minimap::WorldMapPyramid& world_map_pyramid() noexcept { return *pyramid; }
 std::uint64_t world_map_identity() noexcept { return world_identity; }
+std::uint64_t world_map_identity_for(const oCWorld& world) { return pin_world_identity(world_file_basename(world)); }
 void set_world_map_progress(int percent) noexcept { bake_percent = percent; }
 
 void clear_world_map_tiles() noexcept {
