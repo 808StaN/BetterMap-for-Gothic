@@ -243,6 +243,8 @@ public:
         }
         for (int x = left + inset; x < right - inset; ++x)
             zrenderer->DrawLine(float(x), float(y), float(x), float(y + layout_.thumb_height - 1), thumb);
+        for (const int edge_y : {layout_.top, layout_.bottom - 1})
+            zrenderer->DrawLine(float(left), float(edge_y), float(right - 1), float(edge_y), edge);
     }
 
 private:
