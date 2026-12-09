@@ -124,6 +124,7 @@ Layout measure(zCMenu& menu) {
     });
 
     const int gap = (std::max)(3, panel->psizey / 80);
+    constexpr int section_gap = 6;
     layout.top = title->pposy + font_height(*title) + gap;
     layout.back_y = panel->pposy + panel->psizey - font_height(*layout.back) - 2 * gap;
     layout.bottom = layout.back_y - gap;
@@ -147,8 +148,11 @@ Layout measure(zCMenu& menu) {
         }
         if (!row.control) return {};
         control_right = (std::max)(control_right, row.control->pposx + row.control->psizex);
+        if (row.heading) {
+            if (i > 0) content_height += section_gap;
+            row.heading_height = font_height(*row.heading) + gap;
+        }
         row.start = content_height;
-        if (row.heading) row.heading_height = font_height(*row.heading) + gap;
         const int width = (std::max)(1, row.control->pposx - row.label->pposx - gap);
         row.wrapped_label = wrap_label(*row.label, width);
         const int lines = (std::max)(1, static_cast<int>(row.wrapped_label.size()));
