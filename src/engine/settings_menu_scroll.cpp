@@ -229,6 +229,13 @@ class SettingsListOverlay final : public zCView {
 public:
     explicit SettingsListOverlay(const Layout& layout) : zCView(0, 0, 8192, 8192), layout_(layout) {}
 
+    void print_heading(zCMenuItem& item, int y) {
+        auto* font = item.m_pFont ? item.m_pFont : item.font;
+        if (!font) return;
+        SetFont(font);
+        Print(anx(item.pposx - pposx), any(y - pposy), item.GetText(0));
+    }
+
     void print_label(const Row& row, int y) {
         const auto& item = *row.label;
         auto* font = item.active && item.m_pFontSel ? item.m_pFontSel : item.m_pFont;
@@ -452,15 +459,19 @@ void render_settings_menu(zCMenu& menu, SettingsMenuRender render) {
         auto& control = *row.control;
         labels[i].save(label);
         controls[i].save(control);
-        if (row.heading) headings[i].save(*row.heading);
-        if (i < first_row || i >= end) {
+        const bool visible = i >= first_row && i < end;
+        const int row_y = layout.top + row.start - layout.rows[first_row].start;
+        if (row.heading) {
+            // The font can be taller than the native menu item's text box.
+            headings[i].save(*row.heading);
+            if (visible) overlay.print_heading(*row.heading, row_y);
+            headings[i].hide();
+        }
+        if (!visible) {
             labels[i].hide();
             controls[i].hide();
-            if (row.heading) headings[i].hide();
             continue;
         }
-        const int row_y = layout.top + row.start - layout.rows[first_row].start;
-        if (row.heading) move_y(*row.heading, row_y);
         const int y = row_y + row.heading_height;
         if (row.wrapped_label.empty()) {
             move_y(label, y);
