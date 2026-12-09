@@ -1,5 +1,6 @@
 #pragma once
 
+#include "map/texture.hpp"
 #include "map/world_map.hpp"
 
 #include <cmath>
@@ -14,8 +15,12 @@
 #include <utility>
 #include <vector>
 
-namespace Gothic_II_Addon::map_pins {
+namespace Gothic_II_Addon {
+class zCTexture;
+
+namespace map_pins {
 inline constexpr int icon_count = 18;
+inline constexpr int route_icon = icon_count + 4;
 inline constexpr std::size_t limit = 512, title_limit = 48, description_limit = 160;
 
 struct Pin {
@@ -28,6 +33,10 @@ struct Pin {
 };
 
 inline std::vector<Pin> current, pending;
+
+zCTexture* upload_art();
+void draw_icon(zCTexture* art, minimap::Point center, int icon, minimap::Rgb color, double size);
+void draw_marker(zCTexture* art, minimap::Point tip, int icon, double size);
 
 inline bool write(std::ostream& out, std::uint64_t fingerprint) {
     out.imbue(std::locale::classic());
@@ -69,5 +78,6 @@ inline bool read(std::istream& in, std::uint64_t fingerprint) {
     }
     pending = std::move(loaded);
     return true;
+}
 }
 }

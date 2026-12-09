@@ -1604,7 +1604,7 @@ void update_union_hud_probe() noexcept {
     }
     const double capture_ms = std::chrono::duration<double, std::milli>(Clock::now() - capture_start).count();
     const bool enclosed_world = tree.bspTreeMode == zBSP_MODE_INDOOR;
-    redraw_union_hud(origin, heading, capture_ms, enclosed_world);
+    redraw_union_hud(origin, heading, capture_ms, enclosed_world, exploration_world);
     if (!enclosed_world && union_hud_surface_ready() && has_union_hud_tile(center)) {
         // The small map gets its normal budget first. Disk work may still be
         // queued when there's no frame time left for engine geometry.

@@ -3,12 +3,15 @@
 
 #include "core/log.hpp"
 #include "engine/exploration.hpp"
+#include "engine/interior_map.hpp"
 #include "engine/union_hud_probe.hpp"
 #include "engine/world_map.hpp"
 #include "engine/world_map_npcs.hpp"
+#include "engine/world_map_pins.hpp"
 #include "engine/zoom_keys.hpp"
 #include "map/hud_layout.hpp"
 #include "map/route_stroke.hpp"
+#include "map/world_map_interior.hpp"
 
 #include <algorithm>
 #include <array>
@@ -42,6 +45,7 @@ zCTexture* bezel_texture{};
 zCTexture* arrow_texture{};
 zCTexture* navigation_pin{};
 zCTexture* navigation_ink{};
+zCTexture* custom_pin_art{};
 zCTexture* npc_marker{};
 bool navigation_textures_tried{};
 bool solid_arrow{};
@@ -73,6 +77,8 @@ struct FloorTile {
 std::map<minimap::TileKey, TerrainTile> tiles;
 std::map<minimap::TileKey, FloorTile> interior_tiles;
 bool showing_floor{};
+std::uint64_t pins_world{};
+bool pins_enclosed_world{};
 bool floor_available{};
 unsigned minimap_dimming{};
 struct SurfaceDimming {
@@ -385,6 +391,25 @@ void draw_navigation_pin(zCRenderer& renderer, Point target, Point center, doubl
     draw(outward, weight);
 }
 
+void draw_minimap_pins(Point center, double edge, double pixels_per_unit, HudRotation rotation) {
+    if (!custom_pin_art || map_pins::current.empty()) return;
+    const bool indoors = showing_floor || pins_enclosed_world;
+    const auto* plan = indoors ? world_map_interior_plan() : nullptr;
+    constexpr double size = 23;
+    const auto& origin = front_projection.position;
+    for (const auto& pin : map_pins::current) {
+        if (pin.hidden || pin.world != pins_world || pin.floor.has_value() != indoors) continue;
+        const auto offset = rotation.to_screen({(pin.point.x - origin.x) * pixels_per_unit,
+            (pin.point.y + origin.z) * pixels_per_unit});
+        // Leave room inside the dial for the shield above its anchor.
+        if (std::hypot(offset.x, offset.y - size / 2) + size * 0.6 > edge) continue;
+        const auto x = float(pin.point.x), z = float(-pin.point.y);
+        if (!exploration_visible(pin.point.x, -pin.point.y)) continue;
+        if (pin.floor && (!plan || !plan->shows({x, *pin.floor, z}, 105, false))) continue;
+        map_pins::draw_marker(custom_pin_art, {center.x + offset.x, center.y + offset.y}, pin.icon, size);
+    }
+}
+
 class MinimapView final : public zCView {
 public:
     MinimapView(int x, HudDimensions dimensions) :
@@ -458,6 +483,7 @@ public:
                     npc.attitude);
             }
         }
+        draw_minimap_pins(center, edge, pixels_per_unit, rotation);
         if (bezel_texture) draw_hud_quad(renderer, bezel_texture, center, half, rotation);
         draw_compass_labels(renderer, GetFont(), center, half, rotation);
         if (navigation.destination) {
@@ -1084,6 +1110,7 @@ void release_panel() noexcept {
     if (auto* texture = std::exchange(arrow_texture, nullptr)) texture->Release();
     if (auto* texture = std::exchange(navigation_pin, nullptr)) texture->Release();
     if (auto* texture = std::exchange(navigation_ink, nullptr)) texture->Release();
+    if (auto* texture = std::exchange(custom_pin_art, nullptr)) texture->Release();
     if (auto* texture = std::exchange(npc_marker, nullptr)) texture->Release();
     if (route_layer.texture) route_layer.texture->Release();
     route_layer = {};
@@ -1130,6 +1157,7 @@ bool attach_panel(HudDimensions dimensions, HudFormat mode, zCTexture* texture, 
     solid_arrow = !arrow_texture;
     if (solid_arrow) arrow_texture = upload_arrow(zRND_TEX_FORMAT_RGB_565, minimap::arrow_size, arrow_size);
     if (!arrow_texture) log_line("union-hud: could not create arrow texture");
+    custom_pin_art = map_pins::upload_art();
     texture_renderer = zrenderer;
     reuse_texture = true;
     format = mode;
@@ -1713,7 +1741,10 @@ static void redraw_terrain(minimap::Vec3 position, minimap::Vec3 direction, doub
     }
 }
 
-void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double capture_ms, bool enclosed_world) noexcept {
+void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double capture_ms,
+        bool enclosed_world, std::uint64_t world_identity) noexcept {
+    pins_world = world_identity;
+    pins_enclosed_world = enclosed_world;
     const auto now = terrain_time_ms();
     const auto dimming = floor_available && !enclosed_world ? minimap_dimming : 0u;
     if (surface_dimming.target != dimming || (enclosed_world && surface_dimming.at(now))) {
@@ -1745,6 +1776,8 @@ void __cdecl remove_union_hud_probe() noexcept {
     tiles.clear();
     interior_tiles.clear();
     showing_floor = false;
+    pins_world = 0;
+    pins_enclosed_world = false;
     floor_available = false;
     surface_dimming = {};
     live_position = {};

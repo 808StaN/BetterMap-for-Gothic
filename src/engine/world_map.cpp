@@ -24,6 +24,7 @@
 #include <limits>
 #include <locale>
 #include <map>
+#include <new>
 #include <set>
 #include <sstream>
 #include <string>
@@ -185,7 +186,11 @@ struct PinDialog {
     bool deleting{}, description{};
 };
 std::optional<PinDialog> pin_dialog;
-struct DestinationClick { Point pixel; ULONGLONG tick; };
+struct DestinationClick {
+    Point pixel;
+    ULONGLONG tick;
+    std::optional<std::size_t> pin;
+};
 std::optional<DestinationClick> first_click;
 float world_top{}, world_bottom{};
 
@@ -630,6 +635,10 @@ struct PinsLayout {
         return {right - row_action_width, row.top, right, row.bottom};
     }
 
+    bool covers(Point point) const {
+        return button.contains(point) || (pins_open && panel.contains(point));
+    }
+
     MapRect icon(int index) const {
         constexpr int per_group = map_pins::icon_count / 2;
         const auto group = groups[index / per_group];
@@ -726,6 +735,16 @@ std::optional<std::size_t> pin_at(Point pixel) {
     return {};
 }
 
+bool can_route_to_pin(const map_pins::Pin& pin) {
+    return pin.world == world_identity && exploration_visible(pin.point.x, -pin.point.y);
+}
+
+bool route_to_pin(const map_pins::Pin& pin) {
+    if (!can_route_to_pin(pin)) return false;
+    set_destination(pin.point, pin.floor);
+    return true;
+}
+
 void add_pin_at(Point pixel) {
     const auto point = camera.unproject(pixel);
     if (!world_bounds.contains(point) || !exploration_visible(point.x, -point.y) ||
@@ -756,11 +775,8 @@ void click_pins(const PinsLayout& layout, Point pixel, const std::vector<std::si
         else if (layout.action(1).contains(pixel)) pin_dialog.reset();
         else if (!pin_dialog->deleting) {
             if (layout.action(2).contains(pixel) && pin_dialog->index) {
-                const auto& pin = map_pins::current[*pin_dialog->index];
-                if (exploration_visible(pin.point.x, -pin.point.y)) {
-                    set_destination(pin.point, pin.floor);
+                if (route_to_pin(map_pins::current[*pin_dialog->index]))
                     pin_dialog.reset();
-                }
             } else if (layout.field(false).contains(pixel)) pin_dialog->description = false;
             else if (layout.field(true).contains(pixel)) pin_dialog->description = true;
             else for (int i = 0; i < map_pins::icon_count; ++i)
@@ -780,6 +796,7 @@ void click_pins(const PinsLayout& layout, Point pixel, const std::vector<std::si
         auto& pin = map_pins::current[index];
         if (layout.row_action(row, 0).contains(pixel)) pin_dialog = PinDialog{pin, index, true};
         else if (layout.row_action(row, 1).contains(pixel)) pin.hidden = !pin.hidden;
+        else if (layout.row_action(row, 2).contains(pixel)) route_to_pin(pin);
         else {
             if (pin_on_map(pin)) {
                 const auto projected = camera.project(pin.point);
@@ -798,17 +815,22 @@ void click_map(Point pixel) {
         return;
     }
     const auto now = GetTickCount64();
-    if (first_click && now - first_click->tick <= GetDoubleClickTime() &&
+    const auto pin = pin_at(pixel);
+    if (first_click && first_click->pin == pin && now - first_click->tick <= GetDoubleClickTime() &&
             std::abs(pixel.x - first_click->pixel.x) <= (std::max)(5, GetSystemMetrics(SM_CXDOUBLECLK)) &&
             std::abs(pixel.y - first_click->pixel.y) <= (std::max)(5, GetSystemMetrics(SM_CYDOUBLECLK))) {
         first_click.reset();
+        if (pin) {
+            route_to_pin(map_pins::current[*pin]);
+            return;
+        }
         const auto point = camera.unproject(pixel);
         if (!world_bounds.contains(point) || !exploration_visible(point.x, -point.y)) return;
         const auto* plan = shown_interior();
         const auto floor = plan ? plan->floor_at(float(point.x), float(-point.y)) : std::nullopt;
         if (floor || !enclosed_world) set_destination(point, floor);
     } else {
-        first_click = DestinationClick{pixel, now};
+        first_click = DestinationClick{pixel, now, pin};
     }
 }
 
@@ -822,9 +844,7 @@ void read_pointer(int width, int height, const SearchLayout& search, MapRect mod
     const auto pins = pins_layout(font, int(indices.size()));
     const int last = (std::max)(0, int(indices.size()) - pins.rows);
     pins_first = std::clamp(pins_first, 0, last);
-    const auto on_pins = [&](Point point) {
-        return pin_dialog || pins.button.contains(point) || (pins_open && pins.panel.contains(point));
-    };
+    const auto on_pins = [&](Point point) { return pin_dialog || pins.covers(point); };
     const auto on_panel = [&](Point point) { return npc_search.open && search.panel.contains(point); };
     const auto filter_at = [&](Point point) {
         for (int i = 0; i < int(search.filters.size()); ++i)
@@ -1239,30 +1259,20 @@ Point center_of(MapRect rect) {
 }
 
 void draw_pin_icon(Point center, int icon, Rgb color, double size) {
-    if (!custom_pin_art) return;
-    constexpr int columns = pin_art::side / pin_art::cell;
-    constexpr double cell_uv = 1.0 / columns;
-    const double u = (icon % columns) * cell_uv;
-    const double v = (icon / columns) * cell_uv;
-    const double half = size / 2;
-    quad(custom_pin_art, {center.x - half, center.y - half, center.x + half, center.y + half},
-        {u, v, u + cell_uv, v + cell_uv}, color);
+    map_pins::draw_icon(custom_pin_art, center, icon, color, size);
 }
 
 void draw_custom_pins() {
+    if (!custom_pin_art) return;
     for (const auto& pin : map_pins::current) {
         if (!pin_on_map(pin)) continue;
         const auto tip = camera.project(pin.point);
         if (!camera.viewport.contains(tip)) continue;
-        const Point center{tip.x, tip.y - 15};
-        draw_pin_icon(center, pin_art::plate, untinted, 32);
-        draw_pin_icon({center.x, center.y - 3}, pin.icon, ivory, 20);
+        map_pins::draw_marker(custom_pin_art, tip, pin.icon, 32);
     }
 }
 
-void draw_pin_interface(zCFont* font) {
-    const auto indices = pins_open ? pins_in_world() : std::vector<std::size_t>{};
-    const auto layout = pins_layout(font, int(indices.size()));
+void draw_pin_interface(zCFont* font, const PinsLayout& layout, const std::vector<std::size_t>& indices) {
     const int font_height = font ? font->GetFontY() : 16;
     const auto text = [font, font_height](MapRect box, std::string_view value, Rgb color) {
         draw_text(font, int(box.left), int(box.top + (box.height() - font_height) / 2),
@@ -1291,12 +1301,16 @@ void draw_pin_interface(zCFont* font) {
             const auto row = layout.row(i);
             const auto& pin = map_pins::current[indices[pins_first + i]];
             if (row.contains(cursor)) fill(row, search_highlight);
+            const auto route_button = layout.row_action(row, 2);
             const auto eye = layout.row_action(row, 1), trash = layout.row_action(row, 0);
+            const bool can_route = can_route_to_pin(pin);
+            if (can_route && route_button.contains(cursor)) fill(route_button, ink);
             if (eye.contains(cursor)) fill(eye, ink);
             if (trash.contains(cursor)) fill(trash, ink);
             const double y = center_of(row).y;
             draw_pin_icon({row.left + 15, y}, pin.icon, pin.hidden ? brass : gold, 24);
-            text({row.left + 36, row.top, eye.left - 10, row.bottom}, pin.title, pin.hidden ? brass : ivory);
+            text({row.left + 36, row.top, route_button.left - 10, row.bottom}, pin.title, pin.hidden ? brass : ivory);
+            draw_pin_icon(center_of(route_button), map_pins::route_icon, can_route ? gold : brass, 22);
             draw_pin_icon(center_of(eye), map_pins::icon_count + int(pin.hidden), ivory, 22);
             draw_pin_icon(center_of(trash), map_pins::icon_count + 2, ivory, 22);
         }
@@ -1420,7 +1434,7 @@ int npc_portrait_display_size(double width_ratio) {
     return size >= min_portrait ? size : 0;
 }
 
-std::vector<std::string_view> wrap_npc_name(zCFont& font, std::string_view name, int max_width) {
+std::vector<std::string_view> wrap_map_text(zCFont& font, std::string_view name, int max_width) {
     std::vector<std::string_view> lines;
     while (!name.empty()) {
         std::size_t fit = 0, last_space = std::string_view::npos;
@@ -1440,6 +1454,54 @@ std::vector<std::string_view> wrap_npc_name(zCFont& font, std::string_view name,
         name.remove_prefix(next_word);
     }
     return lines;
+}
+
+void draw_pin_tooltip(zCFont* font, const map_pins::Pin& pin) {
+    if (!font) return;
+    const auto& port = camera.viewport;
+    const int text_limit = (std::min)(360, int(port.width()) - 2 * tooltip_horizontal_padding - 4);
+    const int line_height = font->GetFontY() + 2;
+    constexpr int section_gap = 5, cursor_gap = 15;
+    const int available_height = int(port.height()) - 2 * tooltip_vertical_padding - 4;
+    if (text_limit <= 0 || available_height < line_height) return;
+    const auto title = wrap_map_text(*font, pin.title, text_limit);
+    const auto description = wrap_map_text(*font, pin.description, text_limit);
+    const int title_rows = (std::min)(int(title.size()), available_height / line_height);
+    const int detail_room = (std::max)(0, available_height - title_rows * line_height - section_gap);
+    const int description_rows = (std::min)(int(description.size()), detail_room / line_height);
+    int text_size{};
+    for (int i = 0; i < title_rows; ++i) text_size = (std::max)(text_size, text_width(font, title[i]));
+    for (int i = 0; i < description_rows; ++i) text_size = (std::max)(text_size, text_width(font, description[i]));
+    if (title_rows < int(title.size()) || description_rows < int(description.size())) text_size = text_limit;
+    const int width = (std::min)(text_size, text_limit) + 2 * tooltip_horizontal_padding;
+    const int height = (title_rows + description_rows) * line_height + (description_rows ? section_gap : 0) +
+        2 * tooltip_vertical_padding;
+    const int left = std::clamp(int(cursor.x) + cursor_gap + width < port.right ?
+        int(cursor.x) + cursor_gap : int(cursor.x) - cursor_gap - width, int(port.left) + 1, int(port.right) - width - 1);
+    const int top = std::clamp(int(cursor.y) + cursor_gap + height < port.bottom ?
+        int(cursor.y) + cursor_gap : int(cursor.y) - cursor_gap - height, int(port.top) + 1, int(port.bottom) - height - 1);
+    zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
+    fill({double(left), double(top), double(left + width), double(top + height)}, brass);
+    fill({double(left + 1), double(top + 1), double(left + width - 1), double(top + height - 1)}, shadow);
+    zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
+    const int x = left + tooltip_horizontal_padding, right = left + width - tooltip_horizontal_padding;
+    int y = top + tooltip_vertical_padding;
+    const auto draw_lines = [&](const std::vector<std::string_view>& lines, int count, Rgb color) {
+        for (int i = 0; i < count; ++i) {
+            auto line = lines[i];
+            if (i == count - 1 && count < int(lines.size())) {
+                constexpr std::string_view ellipsis = "...";
+                const int ellipsis_width = text_width(font, ellipsis);
+                while (!line.empty() && text_width(font, line) + ellipsis_width > right - x) line.remove_suffix(1);
+                draw_text(font, x + text_width(font, line), y, ellipsis, color, right);
+            }
+            draw_text(font, x, y, line, color, right);
+            y += line_height;
+        }
+    };
+    draw_lines(title, title_rows, gold);
+    y += section_gap;
+    draw_lines(description, description_rows, ivory);
 }
 
 void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
@@ -1463,12 +1525,12 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     const int image_width = (std::max)(1, int(std::lround(portrait_size * width_ratio)));
     int portrait_width = portrait_size ? image_width + tooltip_portrait_gap : 0;
     int text_limit = available_width - portrait_width;
-    auto lines = wrap_npc_name(*font, npc->name, text_limit);
+    auto lines = wrap_map_text(*font, npc->name, text_limit);
     const auto max_name_lines = std::size_t((available_height - font_height - distance_gap) / font_height);
     if (portrait_width && (text_limit < distance_width || lines.size() > max_name_lines)) {
         portrait_size = portrait_width = 0;
         text_limit = available_width;
-        lines = wrap_npc_name(*font, npc->name, text_limit);
+        lines = wrap_map_text(*font, npc->name, text_limit);
     }
     std::string overflow_line;
     if (lines.size() > max_name_lines) {
@@ -1883,10 +1945,22 @@ public:
         draw_text(font, help_left, help_y, pins_hint, ivory, help_right);
         draw_text(font, search_left, help_y, search_hint, ivory, help_right);
         draw_text(font, hint_right + 20, help_y, controls, ivory, help_right);
-        draw_interior_button(font, interior_button(font, search));
+        const auto mode_button = interior_button(font, search);
+        draw_interior_button(font, mode_button);
         draw_npc_search(font, search);
-        draw_npc_tooltip(font, now);
-        draw_pin_interface(font);
+        const auto indices = pins_open ? pins_in_world() : std::vector<std::size_t>{};
+        const auto pins = pins_layout(font, int(indices.size()));
+        const bool on_control = mode_button.contains(cursor) || pins.covers(cursor) || search.button.contains(cursor) ||
+            std::ranges::any_of(search.filters, [](MapRect filter) { return filter.contains(cursor); }) ||
+            (npc_search.open && search.panel.contains(cursor));
+        if (!pin_dialog && !on_control) {
+            if (const auto index = pin_at(cursor)) {
+                if (!left_down && !right_down) draw_pin_tooltip(font, map_pins::current[*index]);
+            } else {
+                draw_npc_tooltip(font, now);
+            }
+        }
+        draw_pin_interface(font, pins, indices);
         if (MapRect{0, 0, double(psizex - 1), double(psizey - 1)}.contains(cursor)) {
             constexpr Point heading{-0.5, -0.8660254037844386};
             constexpr double offset = marker_size * (0.5 - minimap::arrow_tip_uv);
@@ -2095,20 +2169,10 @@ zCTexture* upload_search_icon() {
     return upload_world_map_argb(pixels, side);
 }
 
-zCTexture* upload_custom_pin_art() {
-    static_assert(pin_art::plate == map_pins::icon_count + 3);
-    std::vector<std::uint32_t> pixels;
-    pixels.reserve(pin_art::side * pin_art::side);
-    for (const auto& run : pin_art::data)
-        pixels.insert(pixels.end(), run.count, run.argb);
-    if (pixels.size() != pin_art::side * pin_art::side) return nullptr;
-    return upload_world_map_argb(pixels, pin_art::side);
-}
-
 void upload_map_art() {
     npc_marker = upload_map_npc_marker();
     search_icon = upload_search_icon();
-    custom_pin_art = upload_custom_pin_art();
+    custom_pin_art = map_pins::upload_art();
     constexpr int arrow_side = minimap::arrow_texture_size;
     std::array<std::uint32_t, arrow_side * arrow_side> arrow;
     const auto upload_arrow = [&](bool white_faces) {
@@ -2303,6 +2367,38 @@ bool init_world(oCWorld& world) {
     world_ready = true;
     return true;
 }
+}
+
+zCTexture* map_pins::upload_art() {
+    static_assert(pin_art::plate == icon_count + 3 && route_icon == pin_art::plate + 1);
+    constexpr int size = pin_art::side * pin_art::side;
+    static_assert([] {
+        int pixels{};
+        for (const auto& run : pin_art::data) pixels += run.count;
+        return pixels == size;
+    }());
+    const std::unique_ptr<std::uint32_t[]> pixels(new (std::nothrow) std::uint32_t[size]);
+    if (!pixels) return nullptr;
+    auto* out = pixels.get();
+    for (const auto& run : pin_art::data)
+        out = std::fill_n(out, run.count, run.argb);
+    return upload_world_map_argb({pixels.get(), size}, pin_art::side);
+}
+
+void map_pins::draw_icon(zCTexture* art, Point center, int icon, Rgb color, double size) {
+    if (!art) return;
+    constexpr int columns = pin_art::side / pin_art::cell;
+    constexpr double cell_uv = 1.0 / columns;
+    const double u = (icon % columns) * cell_uv;
+    const double v = (icon / columns) * cell_uv;
+    const double half = size / 2;
+    quad(art, {center.x - half, center.y - half, center.x + half, center.y + half},
+        {u, v, u + cell_uv, v + cell_uv}, color);
+}
+
+void map_pins::draw_marker(zCTexture* art, Point tip, int icon, double size) {
+    draw_icon(art, {tip.x, tip.y - size * (15.0 / 32)}, pin_art::plate, untinted, size);
+    draw_icon(art, {tip.x, tip.y - size * (18.0 / 32)}, icon, ivory, size * (20.0 / 32));
 }
 
 void set_world_map_key(int key) noexcept { toggle_key = key; }
