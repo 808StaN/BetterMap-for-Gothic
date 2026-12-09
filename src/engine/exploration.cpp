@@ -4,6 +4,7 @@
 
 #include "core/log.hpp"
 #include "engine/exploration.hpp"
+#include "engine/world_map_pins.hpp"
 #include "engine/tile_disk_cache.hpp"
 
 #include <filesystem>
@@ -110,6 +111,24 @@ bool write_progress(const fs::path& directory) {
     return false;
 }
 
+constexpr wchar_t pins_filename[] = L"BetterMap.pins";
+
+bool write_pins(const fs::path& directory) {
+    const auto path = directory / pins_filename;
+    if (map_pins::current.empty() && !fs::exists(path)) return true;
+    const auto fingerprint = save_fingerprint(directory);
+    if (!fingerprint) return false;
+    const auto temporary = directory / (std::wstring(pins_filename) + L"." +
+        std::to_wstring(GetCurrentProcessId()) + L".tmp");
+    std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+    const bool ready = map_pins::write(output, *fingerprint);
+    output.close();
+    if (ready && output && MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        return true;
+    DeleteFileW(temporary.c_str());
+    return false;
+}
+
 void __fastcall on_save(oCSavegameManager* manager, void*, int slot, oCSavegameInfo* info) {
     fs::path directory, metadata;
     std::optional<SaveStamp> before;
@@ -131,8 +150,10 @@ void __fastcall on_save(oCSavegameManager* manager, void*, int slot, oCSavegameI
         // The manager publishes slot metadata after the game archives. Hook
         // this step because Union and other plugins wrap WriteSavegame.
         const auto after = save_stamp(metadata);
-        if (after && after != before && !write_progress(directory))
-            log_line("exploration: could not save discoveries");
+        if (after && after != before) {
+            if (!write_pins(directory)) log_line("world-map: could not save custom pins");
+            if (!write_progress(directory)) log_line("exploration: could not save discoveries");
+        }
     } catch (...) {
         log_line("exploration: could not save discoveries");
     }
@@ -143,12 +164,20 @@ void __fastcall on_copy_to_current(oCSavegameManager* manager, void*, int slot) 
     if (!ogame || manager != ogame->savegameManager || slot < 0) return;
     save_load_pending = true;
     pending_progress.clear();
+    map_pins::pending.clear();
     try {
         const auto directory = slot_directory(*manager, slot);
         if (directory.empty()) return;
+        const auto fingerprint = save_fingerprint(directory);
+        std::ifstream pins(directory / pins_filename, std::ios::binary | std::ios::ate);
+        if (pins && fingerprint) {
+            const auto size = pins.tellg();
+            pins.seekg(0);
+            if (size < 0 || size > 1'048'576 || !map_pins::read(pins, *fingerprint))
+                log_line("world-map: ignored invalid or out-of-date custom pins");
+        }
         std::ifstream input(directory / exploration_filename, std::ios::binary);
         if (!input) return;
-        const auto fingerprint = save_fingerprint(directory);
         if (fingerprint && minimap::read_exploration(input, *fingerprint, pending_progress))
             log_line("exploration: loaded discoveries");
         else
@@ -192,6 +221,8 @@ void reset_exploration() noexcept {
     save_load_pending = false;
     progress.clear();
     pending_progress.clear();
+    map_pins::current.clear();
+    map_pins::pending.clear();
     current_world.reset();
     last_sample.reset();
     bands.clear();
@@ -229,6 +260,7 @@ bool exploration_enabled() noexcept { return enabled; }
 void update_exploration(std::uint64_t world, minimap::Vec3 position, bool playing) noexcept {
     if (save_load_pending) {
         progress = std::exchange(pending_progress, {});
+        map_pins::current = std::exchange(map_pins::pending, {});
         save_load_pending = false;
         current_world.reset();
     }
