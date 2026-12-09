@@ -1120,8 +1120,8 @@ void for_visible_tiles(const WorldMapCamera& viewpoint, int level, Visit visit) 
 
 bool layout(WorldMapCamera& viewpoint, int width, int height) {
     if (width < 160 || height < 140) return false;
-    const int margin = width < 800 ? 8 : 18;
-    viewpoint.viewport = {double(margin), 42, double(width - margin), double(height - 51)};
+    constexpr int margin = 6;
+    viewpoint.viewport = {margin, 42, double(width - margin), double(height - margin)};
     viewpoint.constrain();
     return true;
 }
@@ -1362,6 +1362,28 @@ void draw_text(zCFont* font, int x, int y, std::string_view text, Rgb color, int
     }
 }
 
+void draw_map_notice(zCFont* font, std::string_view notice) {
+    if (!font || notice.empty()) return;
+    constexpr int padding = 8;
+    const auto row = bottom_map_button_row(font);
+    const auto width = (std::min)(row.width(), double(text_width(font, notice) + 2 * padding));
+    const double left = std::floor((row.left + row.right - width) / 2);
+    const double bottom = row.top - 8;
+    const double top = bottom - font->GetFontY() - padding;
+    zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
+    fill({left, top, left + width, bottom}, ink);
+    zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
+    draw_text(font, int(left) + padding, int(top) + padding / 2, notice, gold, int(left + width) - padding);
+}
+
+void draw_map_toggle(MapRect button, bool highlighted) {
+    // Draw the solid button independently of the fading map layers beneath it.
+    zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
+    fill(button, highlighted ? search_highlight : shadow);
+    fill({button.left, button.bottom - 1, button.right, button.bottom}, brass);
+    zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
+}
+
 void draw_controls(zCFont* font, const ControlsLayout& layout) {
     if (!font) return;
     const auto& button = layout.button;
@@ -1369,8 +1391,7 @@ void draw_controls(zCFont* font, const ControlsLayout& layout) {
     const int label_y = int(button.top + (button.height() - font_height) / 2);
     const double arrow_x = button.right - 12, arrow_y = (button.top + button.bottom) / 2;
     const double direction = controls_open ? 1 : -1;
-    fill(button, controls_open || button.contains(cursor) ? search_highlight : shadow);
-    fill({button.left, button.bottom - 1, button.right, button.bottom}, brass);
+    draw_map_toggle(button, controls_open || button.contains(cursor));
     draw_text(font, int(button.left) + 10, label_y, controls_label, ivory, int(arrow_x) - 7);
     draw_triangle({arrow_x - 4, arrow_y - 2 * direction}, {arrow_x + 4, arrow_y - 2 * direction},
         {arrow_x, arrow_y + 3 * direction}, gold);
@@ -1434,8 +1455,7 @@ void draw_pin_interface(zCFont* font, const PinsLayout& layout, const std::vecto
         text({label_left, box.top, box.right - 5, box.bottom}, label, ivory);
     };
     const auto toggle = layout.button;
-    fill(toggle, pins_open || toggle.contains(cursor) ? search_highlight : shadow);
-    fill({toggle.left, toggle.bottom - 1, toggle.right, toggle.bottom}, brass);
+    draw_map_toggle(toggle, pins_open || toggle.contains(cursor));
     draw_pin_icon({toggle.left + 19, center_of(toggle).y}, 0, gold, 23);
     text({toggle.left + 36, toggle.top, toggle.right - 8, toggle.bottom}, "Pins", ivory);
     if (pins_open) {
@@ -1986,6 +2006,7 @@ public:
         auto& renderer = *zrenderer;
         const auto alpha = renderer.GetAlphaBlendFunc();
         const auto alpha_source = renderer.GetAlphaBlendSource();
+        const auto factor = renderer.GetAlphaBlendFactor();
         const auto depth_compare = renderer.GetZBufferCompare();
         const auto depth_write = renderer.GetZBufferWriteEnabled();
         const auto fog = renderer.GetFog();
@@ -1997,11 +2018,11 @@ public:
         renderer.SetBilerpFilterEnabled(true);
         renderer.SetTextureWrapEnabled(false);
         renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
+        renderer.SetAlphaBlendFactor(1.0f);
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
 
         fill({0, 0, double(psizex), double(psizey)}, ink);
         const auto now = GetTickCount64();
-        const auto factor = renderer.GetAlphaBlendFactor();
         const auto surface_color = !enclosed_world && surface_dimming && interior_overlay_available()
             ? minimap::hud_mix_rgb(untinted, {}, surface_dimming) : untinted;
         bool have_terrain = !enclosed_world && draw_surface_atlas(renderer, now, surface_color);
@@ -2046,6 +2067,9 @@ public:
             draw_arrow(hero_arrow, hero, heading, gold);
         }
 
+        // Start the interface pass with a fixed blend state even while terrain is fading in.
+        renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
+        renderer.SetAlphaBlendFactor(1.0f);
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
         fill({0, 0, double(psizex), port.top}, ink);
         fill({0, port.bottom, double(psizex), double(psizey)}, ink);
@@ -2063,18 +2087,10 @@ public:
         char progress[96];
         std::snprintf(progress, sizeof(progress), "Preparing world map: %d%%  (first visit only)", bake_percent);
         char npc_status[180]{};
-        char distance[44]{};
-        if (npc_destination) {
-            const auto* npc = selected_npc();
-            const char* text = !destination ? "Position unavailable: %s" : route.points.empty() ? "No route to %s" :
-                route.reaches_pin ? "Route to %s" : "Route stops short of %s";
-            std::snprintf(npc_status, sizeof(npc_status), text, npc_destination->name.c_str());
-            if (destination && npc) {
-                const double units = route.points.empty() ? minimap::world_map_route_distance(hero_position, npc->position) :
-                    minimap::world_map_remaining_distance(route.points, route_progress);
-                const char* measure = route.points.empty() ? "direct" : route.reaches_pin ? "on route" : "to route end";
-                std::snprintf(distance, sizeof(distance), "%.0f m %s", units / 100, measure);
-            }
+        if (npc_destination && (!destination || !route.reaches_pin)) {
+            std::snprintf(npc_status, sizeof(npc_status),
+                !destination ? "Position unavailable: %s" : route.points.empty() ? "No route to %s" :
+                    "Route stops short of %s", npc_destination->name.c_str());
         }
         const auto* plan = shown_interior();
         const char* status = autorun_start_failed ? "Autorun cannot start from here." :
@@ -2087,16 +2103,10 @@ public:
             !enclosed_world && bake_percent == world_map_generation_failed ? "Could not generate the world map." :
             !enclosed_world && bake_percent == -1 ? "Checking world map cache..." :
             !enclosed_world && bake_percent < 100 ? progress :
-            npc_destination ? npc_status :
             !have_terrain ? "Loading world map..." : pin_save_failed ? "Destination could not be saved." :
-            !destination ? "No destination selected." : route.points.empty() ? "No route to this pin." :
-            route.reaches_pin ? "Route to selected pin" : "The route stops short of the selected pin.";
-        const int distance_width = text_width(font, distance);
-        const int status_right = int(port.right) - (distance_width ? distance_width + 16 : 0);
-        const int status_y = int(port.bottom) + 3;
-        draw_text(font, int(port.left), status_y, status, gold, status_right);
-        if (distance_width)
-            draw_text(font, int(port.right) - distance_width, status_y, distance, gold, int(port.right));
+            npc_destination ? npc_status : !destination || route.reaches_pin ? "" :
+            route.points.empty() ? "No route to this pin." : "The route stops short of the selected pin.";
+        draw_map_notice(font, status);
         const auto mode_button = interior_button(font, search);
         draw_interior_button(font, mode_button);
         draw_npc_search(font, search);
