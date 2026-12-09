@@ -513,14 +513,21 @@ struct ControlsLayout {
     int input_width{}, line_height{};
 };
 
-ControlsLayout controls_layout(zCFont* font) {
+MapRect bottom_map_button_row(zCFont* font) {
     const auto& port = camera.viewport;
     const int font_height = font ? font->GetFontY() : 16;
-    const double height = std::clamp(font_height + 6, 22, 24);
+    const double bottom = port.bottom - 6;
+    const double height = (std::max)(30, font_height + 10);
+    return {port.left + 6, bottom - height, port.right - 6, bottom};
+}
+
+ControlsLayout controls_layout(zCFont* font) {
+    const auto& port = camera.viewport;
+    const auto row = bottom_map_button_row(font);
+    const int font_height = font ? font->GetFontY() : 16;
     const double width = text_width(font, controls_label) + 32;
-    const double bottom = port.bottom + 48;
     ControlsLayout layout{};
-    layout.button = {port.left, bottom - height, (std::min)(port.left + width, port.right), bottom};
+    layout.button = {row.left, row.top, (std::min)(row.left + width, row.right), row.bottom};
     if (!controls_open) return layout;
 
     layout.line_height = font_height + 3;
@@ -535,9 +542,9 @@ ControlsLayout controls_layout(zCFont* font) {
         panel_height += layout.line_height;
     }
     const double panel_width = 2 * layout.padding + layout.input_width + layout.column_gap + action_width;
-    const double panel_bottom = port.bottom - 4;
-    layout.panel = {port.left, (std::max)(0.0, panel_bottom - panel_height),
-        (std::min)(port.left + panel_width, port.right), panel_bottom};
+    const double panel_bottom = row.top - 8;
+    layout.panel = {row.left, (std::max)(port.top, panel_bottom - panel_height),
+        (std::min)(row.left + panel_width, row.right), panel_bottom};
     return layout;
 }
 
@@ -717,16 +724,15 @@ struct PinsLayout {
 
 PinsLayout pins_layout(zCFont* font, int count) {
     const auto& port = camera.viewport;
+    const auto row = bottom_map_button_row(font);
     const int font_height = font ? font->GetFontY() : 16;
     PinsLayout layout{};
-    layout.row_height = (std::max)(30, font_height + 10);
+    layout.row_height = int(row.height());
     layout.rows = std::clamp(count, 1, std::clamp(int((port.height() - 40) / layout.row_height) - 2, 1, 10));
-    const double right = port.right - 6;
-    const double button_top = port.bottom - 6 - layout.row_height;
     const double panel_width = (std::min)(336.0, port.width() - 12);
-    layout.button = {right - text_width(font, "Pins") - 52, button_top, right, port.bottom - 6};
-    layout.panel = {right - panel_width, button_top - 8 - 24 - layout.row_height * (layout.rows + 1),
-        right, button_top - 8};
+    layout.button = {row.right - text_width(font, "Pins") - 52, row.top, row.right, row.bottom};
+    layout.panel = {row.right - panel_width, row.top - 8 - 24 - layout.row_height * (layout.rows + 1),
+        row.right, row.top - 8};
 
     const bool compact = port.height() < 5 * font_height + 340;
     layout.padding = compact ? 12 : 20;
@@ -921,7 +927,8 @@ void read_pointer(int width, int height, const SearchLayout& search, MapRect mod
     const bool shift = GetAsyncKeyState(VK_SHIFT) < 0;
     const auto help = controls_layout(font);
     const auto controls = help.button;
-    if (left && !left_down && !pin_dialog && (controls_open || controls.contains(cursor))) {
+    const bool on_controls = controls.contains(cursor);
+    if (left && !left_down && !pin_dialog && (controls_open || on_controls)) {
         controls_press = true;
         press_origin = cursor;
         drag_from_map = dragging = false;
@@ -931,7 +938,7 @@ void read_pointer(int width, int height, const SearchLayout& search, MapRect mod
         if (controls_press && !left && left_down) {
             controls_press = false;
             if (std::hypot(cursor.x - press_origin.x, cursor.y - press_origin.y) < 5) {
-                if (controls.contains(press_origin) && controls.contains(cursor)) {
+                if (controls.contains(press_origin) && on_controls) {
                     controls_open = !controls_open;
                     if (controls_open) {
                         if (npc_search.open) toggle_npc_search();
@@ -965,7 +972,7 @@ void read_pointer(int width, int height, const SearchLayout& search, MapRect mod
         if (!pin_dialog && pins_open) pins_first = std::clamp(pins_first - wheel, 0, last);
     } else if (wheel && on_panel(cursor)) {
         move_search_selection(-wheel, search.rows);
-    } else if (wheel && filter < 0 && !on_mode_button && camera.viewport.contains(cursor)) {
+    } else if (wheel && filter < 0 && !on_mode_button && !on_controls && camera.viewport.contains(cursor)) {
         first_click.reset();
         camera.zoom_at(cursor, std::pow(wheel_zoom, wheel), camera.maximum_zoom(overview_level));
     }
@@ -984,7 +991,9 @@ void read_pointer(int width, int height, const SearchLayout& search, MapRect mod
             camera.pan({cursor.x - previous.x, cursor.y - previous.y});
         }
     } else if (!left && left_down && !dragging) {
-        if (on_pins(press_origin) || on_pins(cursor)) {
+        if (on_controls && !pin_dialog) {
+            first_click.reset();
+        } else if (on_pins(press_origin) || on_pins(cursor)) {
             first_click.reset();
             if (on_pins(press_origin) && on_pins(cursor) &&
                     std::hypot(cursor.x - press_origin.x, cursor.y - press_origin.y) < 5)
@@ -1019,7 +1028,7 @@ void read_pointer(int width, int height, const SearchLayout& search, MapRect mod
             first_click.reset();
         }
     }
-    if (right && !right_down && !left && filter < 0 && !on_mode_button &&
+    if (right && !right_down && !left && filter < 0 && !on_mode_button && !on_controls &&
             camera.viewport.contains(cursor) && !on_panel(cursor) && !on_pins(cursor)) {
         first_click.reset();
         if (shift) {
@@ -2093,7 +2102,9 @@ public:
         draw_npc_search(font, search);
         const auto indices = pins_open ? pins_in_world() : std::vector<std::size_t>{};
         const auto pins = pins_layout(font, int(indices.size()));
-        const bool on_control = controls_open || mode_button.contains(cursor) || pins.covers(cursor) ||
+        const auto controls = controls_layout(font);
+        const bool on_control = controls_open || controls.button.contains(cursor) ||
+            mode_button.contains(cursor) || pins.covers(cursor) ||
             search.button.contains(cursor) ||
             std::ranges::any_of(search.filters, [](MapRect filter) { return filter.contains(cursor); }) ||
             (npc_search.open && search.panel.contains(cursor));
@@ -2105,7 +2116,7 @@ public:
             }
         }
         draw_pin_interface(font, pins, indices);
-        if (!pin_dialog) draw_controls(font, controls_layout(font));
+        if (!pin_dialog) draw_controls(font, controls);
         if (MapRect{0, 0, double(psizex - 1), double(psizey - 1)}.contains(cursor)) {
             constexpr Point heading{-0.5, -0.8660254037844386};
             constexpr double offset = marker_size * (0.5 - minimap::arrow_tip_uv);
