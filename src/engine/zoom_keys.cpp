@@ -197,9 +197,11 @@ void install_zoom_key_menu_hook() noexcept {
     original_menu_render = reinterpret_cast<SettingsMenuRender>(SIGNATURE_OF(&zCMenu::Render));
     hook_installed = configure_hook(true);
     log_line(hook_installed ? "union-hud: zoom key menu hook installed" : "union-hud: zoom key menu hook failed");
+    if (hook_installed) install_settings_scrollbar_draw();
 }
 
 void remove_zoom_key_menu_hook() noexcept {
+    remove_settings_scrollbar_draw();
     if (hook_installed && configure_hook(false)) hook_installed = false;
 }
 
