@@ -31,7 +31,7 @@ struct Layout {
     int count{};
     zCMenuItem* back{};
     int back_y{};
-    int top{}, bottom{}, left{}, right{}, bar_width{};
+    int top{}, bottom{}, left{}, right{}, bar_left{}, bar_width{};
     int max_first{}, thumb_height{};
 
     int last_visible() const {
@@ -116,8 +116,8 @@ Layout measure(zCMenu& menu) {
 
     layout.left = layout.rows[0].label->pposx;
     layout.right = panel->pposx + panel->psizex - (std::max)(4, panel->psizex / 100);
-    layout.bar_width = (std::max)(6, panel->psizex / 65);
     int content_height{};
+    int control_right = layout.left;
     for (int i = 0; i < layout.count; ++i) {
         auto& row = layout.rows[i];
         const std::string name(row.label->GetName().ToChar());
@@ -133,6 +133,7 @@ Layout measure(zCMenu& menu) {
             }
         }
         if (!row.control) return {};
+        control_right = (std::max)(control_right, row.control->pposx + row.control->psizex);
         row.start = content_height;
         const int width = (std::max)(1, row.control->pposx - row.label->pposx - gap);
         row.wrapped_label = wrap_label(*row.label, width);
@@ -146,6 +147,9 @@ Layout measure(zCMenu& menu) {
     while (layout.max_first + 1 < layout.count &&
            content_height - layout.rows[layout.max_first].start > available) ++layout.max_first;
     if (layout.max_first) {
+        const int gutter = (std::max)(1, layout.right - control_right);
+        layout.bar_width = (std::max)(1, gutter / 2);
+        layout.bar_left = control_right + (gutter - layout.bar_width) / 2;
         layout.thumb_height = std::clamp(available * available / content_height,
                                          (std::min)(layout.bar_width, available - 1), available - 1);
     }
@@ -226,12 +230,19 @@ public:
     void DrawItems() override {
         zCView::DrawItems();
         if (!zrenderer || !layout_.max_first) return;
-        const int x = layout_.right - layout_.bar_width / 2;
+        const int left = layout_.bar_left;
+        const int right = left + layout_.bar_width;
         const int y = layout_.thumb_y();
-        zrenderer->DrawLine(float(x), float(layout_.top), float(x), float(layout_.bottom), zCOLOR(110, 83, 49, 255));
-        const zCOLOR thumb(218, 175, 101, 255);
-        for (int dx = -layout_.bar_width / 4; dx <= layout_.bar_width / 4; ++dx)
-            zrenderer->DrawLine(float(x + dx), float(y), float(x + dx), float(y + layout_.thumb_height), thumb);
+        const zCOLOR track(20, 15, 10, 255);
+        const zCOLOR edge(106, 80, 46, 255);
+        const zCOLOR thumb(235, 190, 113, 255);
+        const int inset = layout_.bar_width >= 4 ? 1 : 0;
+        for (int x = left; x < right; ++x) {
+            const auto color = x == left || x == right - 1 ? edge : track;
+            zrenderer->DrawLine(float(x), float(layout_.top), float(x), float(layout_.bottom - 1), color);
+        }
+        for (int x = left + inset; x < right - inset; ++x)
+            zrenderer->DrawLine(float(x), float(y), float(x), float(y + layout_.thumb_height - 1), thumb);
     }
 
 private:
@@ -260,7 +271,7 @@ bool scroll_settings_menu(zCMenu& menu, int key) {
 
     POINT cursor{};
     if (!cursor_position(cursor)) return false;
-    if (layout.max_first && cursor.x >= layout.right - layout.bar_width && cursor.x <= layout.right &&
+    if (layout.max_first && cursor.x >= layout.bar_left && cursor.x < layout.bar_left + layout.bar_width &&
         cursor.y >= layout.top && cursor.y < layout.bottom) {
         const int thumb = layout.thumb_y();
         drag_offset = cursor.y >= thumb && cursor.y < thumb + layout.thumb_height
@@ -286,6 +297,14 @@ bool scroll_settings_menu(zCMenu& menu, int key) {
 }
 
 void render_settings_menu(zCMenu& menu, SettingsMenuRender render) {
+    // Rebuilding the live minimap preview inserts a new screen child. Keep
+    // that child behind the settings window, even while changing size or side.
+    auto* window = menu.m_pWindow;
+    if (screen && window && window->owner == screen && !(window->flags & VIEW_STAYONTOP)) {
+        screen->RemoveItem(window);
+        screen->InsertItem(window, TRUE);
+    }
+
     const auto layout = measure(menu);
     if (!layout.count) {
         render(&menu);
