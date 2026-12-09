@@ -49,7 +49,6 @@ constexpr ULONGLONG npc_hover_delay_ms = 180;
 constexpr int tooltip_horizontal_padding = 16, tooltip_vertical_padding = 8, tooltip_portrait_gap = 8;
 constexpr Rgb ink{22, 24, 21}, shadow{40, 31, 23}, brass{168, 130, 77},
     gold{249, 203, 112}, ivory{255, 236, 194}, untinted{255, 255, 255};
-constexpr Rgb world_map_fog{26, 26, 26};
 constexpr Rgb search_highlight{79, 58, 34};
 constexpr Rgb search_icon_color{232, 198, 139}; // Match the visible ink of the font atlas.
 constexpr char search_label[] = "Find a character";
@@ -806,7 +805,7 @@ void draw_exploration_fog(zCRenderer& renderer, std::uint64_t now) {
         if (right <= left || bottom <= top) return;
         const auto first = camera.project({left, top});
         const auto last = camera.project({right, bottom});
-        fill({first.x, first.y, last.x, last.y}, world_map_fog);
+        fill({first.x, first.y, last.x, last.y}, ink);
     };
     constexpr double side = minimap::exploration_cell_side;
     double top = visible.top;
@@ -1423,11 +1422,11 @@ public:
             try {
                 draw_exploration_fog(renderer, now);
             } catch (...) {
-                fill(port, world_map_fog);
+                fill(port, ink);
             }
             renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
             for (const auto& [key, edge] : fog_textures)
-                if (edge.ready) draw_terrain_tile(edge.texture, minimap::hud_tile_region(key));
+                if (edge.ready) draw_terrain_tile(edge.texture, minimap::hud_tile_region(key), ink);
         }
         for (const auto& npc : map_npcs()) {
             Point point;
@@ -1559,8 +1558,6 @@ void prepare_fog_textures(MapRect visible, std::uint64_t now) {
 
     constexpr int side = 64;
     constexpr int cell = side / minimap::exploration_cells_per_tile;
-    constexpr auto color = (std::uint32_t(world_map_fog.r) << 16) |
-        (std::uint32_t(world_map_fog.g) << 8) | world_map_fog.b;
     int uploads_left = 8;
     bool complete = true;
     for (auto it = tiles->lower_bound({next.first.x, (std::numeric_limits<int>::min)()});
@@ -1593,7 +1590,8 @@ void prepare_fog_textures(MapRect visible, std::uint64_t now) {
                 // Keep the opaque side of the border opaque through bilinear texture filtering.
                 const auto alpha = fog.at(column, row) == 255 ? 255 :
                     fog.feather(column, row, (x % cell + 0.5) / cell, (y % cell + 0.5) / cell);
-                pixels[y * side + x] = (alpha << 24) | color;
+                // Tint the white opacity mask at draw time, like the opaque map background.
+                pixels[y * side + x] = (alpha << 24) | 0x00ffffffu;
             }
         }
         auto& target = fog_textures[key];
