@@ -1381,7 +1381,12 @@ void draw_map_toggle(MapRect button, bool highlighted) {
     zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
     fill(button, highlighted ? search_highlight : shadow);
     fill({button.left, button.bottom - 1, button.right, button.bottom}, brass);
-    zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
+}
+
+void draw_map_panel(MapRect panel) {
+    zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
+    fill(panel, shadow);
+    fill({panel.left, panel.top, panel.right, panel.top + 1}, brass);
 }
 
 void draw_controls(zCFont* font, const ControlsLayout& layout) {
@@ -1390,16 +1395,19 @@ void draw_controls(zCFont* font, const ControlsLayout& layout) {
     const int font_height = font->GetFontY();
     const int label_y = int(button.top + (button.height() - font_height) / 2);
     const double arrow_x = button.right - 12, arrow_y = (button.top + button.bottom) / 2;
-    const double direction = controls_open ? 1 : -1;
     draw_map_toggle(button, controls_open || button.contains(cursor));
+    // Keep the arrow in the same opaque pass as the button, before drawing glyphs.
+    if (controls_open) {
+        draw_triangle({arrow_x - 4, arrow_y - 2}, {arrow_x + 4, arrow_y - 2}, {arrow_x, arrow_y + 3}, gold);
+        draw_map_panel(layout.panel);
+    } else {
+        draw_triangle({arrow_x, arrow_y - 3}, {arrow_x + 4, arrow_y + 2}, {arrow_x - 4, arrow_y + 2}, gold);
+    }
+    zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
     draw_text(font, int(button.left) + 10, label_y, controls_label, ivory, int(arrow_x) - 7);
-    draw_triangle({arrow_x - 4, arrow_y - 2 * direction}, {arrow_x + 4, arrow_y - 2 * direction},
-        {arrow_x, arrow_y + 3 * direction}, gold);
     if (!controls_open) return;
 
     const auto& panel = layout.panel;
-    fill(panel, shadow);
-    fill({panel.left, panel.top, panel.right, panel.top + 1}, brass);
     const int left = int(panel.left) + layout.padding, text_right = int(panel.right) - layout.padding;
     const int action_left = left + layout.input_width + layout.column_gap;
     int y = int(panel.top) + layout.padding;
@@ -1456,12 +1464,11 @@ void draw_pin_interface(zCFont* font, const PinsLayout& layout, const std::vecto
     };
     const auto toggle = layout.button;
     draw_map_toggle(toggle, pins_open || toggle.contains(cursor));
+    if (pins_open) draw_map_panel(layout.panel);
+    zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
     draw_pin_icon({toggle.left + 19, center_of(toggle).y}, 0, gold, 23);
     text({toggle.left + 36, toggle.top, toggle.right - 8, toggle.bottom}, "Pins", ivory);
     if (pins_open) {
-        const auto panel = layout.panel;
-        fill(panel, shadow);
-        fill({panel.left, panel.top, panel.right, panel.top + 1}, brass);
         const auto first_row = layout.row(0);
         text({first_row.left + 4, first_row.top - layout.row_height, first_row.right, first_row.top}, "Pins", ivory);
         if (indices.empty())
@@ -1748,9 +1755,7 @@ void draw_npc_search(zCFont* font, const SearchLayout& layout) {
     const auto text_y = [&](const MapRect& rect) { return int(rect.top + (rect.height() - font_height) / 2); };
     const int count = int(npc_search.hits.size());
 
-    zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
-    fill(button, npc_search.open || button.contains(cursor) ? search_highlight : shadow);
-    fill({button.left, button.bottom - 1, button.right, button.bottom}, brass);
+    draw_map_toggle(button, npc_search.open || button.contains(cursor));
     for (std::size_t i = 0; i < layout.filters.size(); ++i) {
         const auto& rect = layout.filters[i];
         fill(rect, rect.contains(cursor) ? search_highlight : shadow);
@@ -1766,9 +1771,7 @@ void draw_npc_search(zCFont* font, const SearchLayout& layout) {
         }
     }
     if (npc_search.open) {
-        fill(panel, shadow);
-        fill({panel.left, panel.top, panel.right, panel.top + 1}, brass);
-        fill(field, ink);
+        draw_map_panel(panel);
         fill({field.left, field.bottom - 1, field.right, field.bottom}, brass);
         for (int i = 0; i < layout.rows && npc_search.first + i < count; ++i) {
             const auto row = layout.row(i);
