@@ -42,8 +42,8 @@ using minimap::WorldMapCamera;
 
 constexpr int legacy_pin_limit = 64;
 constexpr int atlas_tile_pixels = minimap::Preview::detail_size;
-constexpr std::size_t tile_limit = 128; // At 512px, RGB pixels plus GPU surfaces are up to 224 MiB.
-constexpr std::size_t interior_tile_limit = 96;
+constexpr std::size_t tile_limit = 256; // At 512px, RGB pixels plus GPU surfaces are up to 448 MiB.
+constexpr std::size_t interior_tile_limit = 128;
 constexpr double wheel_zoom = 1.25;
 constexpr ULONGLONG detail_fade_ms = 200;
 constexpr double marker_size = 27.0;
