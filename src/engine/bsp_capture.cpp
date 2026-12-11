@@ -1491,7 +1491,15 @@ void update_union_hud_probe() noexcept {
         log_line("world-map: C++ error while updating map");
     }
     update_union_hud_zoom_input(true);
-    if (!refresh_union_hud_presentation() || ogame->IsOnPause()) return;
+    const bool hud_visible = refresh_union_hud_presentation();
+    if (ogame->IsOnPause()) return;
+    constexpr auto atlas_background_budget = std::chrono::microseconds(650);
+    const bool enclosed_world = tree.bspTreeMode == zBSP_MODE_INDOOR;
+    if (!hud_visible) {
+        if (!union_hud_enabled() && !enclosed_world && !zrenderer->GetSurfaceLost())
+            prepare_atlas(*world, origin, Clock::now() + atlas_background_budget);
+        return;
+    }
 
     const auto capture_start = Clock::now();
     const auto center = minimap::hud_tile_at(origin.x, origin.z);
@@ -1603,12 +1611,11 @@ void update_union_hud_probe() noexcept {
         log_line("union-hud: C++ error while building tile");
     }
     const double capture_ms = std::chrono::duration<double, std::milli>(Clock::now() - capture_start).count();
-    const bool enclosed_world = tree.bspTreeMode == zBSP_MODE_INDOOR;
     redraw_union_hud(origin, heading, capture_ms, enclosed_world, exploration_world);
     if (!enclosed_world && union_hud_surface_ready() && has_union_hud_tile(center)) {
         // The small map gets its normal budget first. Disk work may still be
         // queued when there's no frame time left for engine geometry.
-        const auto background_deadline = (std::min)(deadline, Clock::now() + std::chrono::microseconds(650));
+        const auto background_deadline = (std::min)(deadline, Clock::now() + atlas_background_budget);
         prepare_atlas(*world, origin, background_deadline);
     }
 }

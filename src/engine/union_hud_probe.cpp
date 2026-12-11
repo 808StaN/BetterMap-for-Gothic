@@ -1219,6 +1219,7 @@ bool rebuild_panel(HudDimensions dimensions, minimap::Vec3 position) {
 } // namespace
 
 bool has_union_hud_tile(minimap::TileKey key) noexcept { return tiles.contains(key); }
+bool union_hud_enabled() noexcept { return hud_enabled; }
 bool union_hud_surface_ready() noexcept {
     return view && front_texture && parent == screen && texture_renderer == zrenderer;
 }
