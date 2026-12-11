@@ -147,7 +147,6 @@ std::optional<Point> destination;
 std::optional<float> destination_floor;
 struct NpcDestination {
     MapNpcId id;
-    std::string name;
     std::optional<Vec3> routed_position;
     bool routed_approximate{};
 };
@@ -181,7 +180,6 @@ bool route_dirty{};
 minimap::WorldMapRouteProgress route_progress;
 Vec3 last_route_search{};
 ULONGLONG next_route_search{};
-bool autorun_start_failed{};
 Vec3 hero_position{};
 Point hero_heading{}, cursor{}, press_origin{};
 bool left_down{}, right_down{}, drag_from_map{}, dragging{};
@@ -346,7 +344,6 @@ void set_destination(std::optional<Point> point, std::optional<float> floor = {}
     destination_floor = floor;
     set_world_map_autorun_input_enabled(destination.has_value());
     route_dirty = true;
-    autorun_start_failed = false;
     if (save) save_destination();
 }
 
@@ -359,18 +356,16 @@ void select_npc(const MapNpc& npc) {
     npc_search.open = false;
     if (npc_destination && npc_destination->id == npc.id) return;
 
-    NpcDestination selected{npc.id, npc.name};
     reset_world_map_autorun();
     if (!npc_destination && (destination || pin_save_failed)) {
         destination.reset();
         destination_floor.reset();
         save_destination();
     }
-    npc_destination = std::move(selected);
+    npc_destination = NpcDestination{npc.id};
     destination = point;
     set_world_map_autorun_input_enabled(true);
     route_dirty = true;
-    autorun_start_failed = false;
 }
 
 const MapNpc* selected_npc() {
@@ -387,7 +382,6 @@ void update_npc_destination() {
         if (!available) pause_world_map_autorun();
         set_world_map_autorun_input_enabled(available);
     }
-    if (npc && npc_destination->name != npc->name) npc_destination->name = npc->name;
     destination = available ? std::optional<Point>{npc->on_map()} : std::nullopt;
 }
 
@@ -1348,18 +1342,14 @@ void draw_text(zCFont* font, int x, int y, std::string_view text, Rgb color, int
     }
 }
 
-void draw_map_notice(zCFont* font, std::string_view notice) {
-    if (!font || notice.empty()) return;
-    constexpr int padding = 8;
+void draw_map_progress(zCFont* font) {
+    if (!font || enclosed_world || bake_percent < 0 || bake_percent >= 100) return;
+    char progress[64];
+    std::snprintf(progress, sizeof(progress), "Preparing world map: %d%%", bake_percent);
     const auto row = bottom_map_button_row(font);
-    const auto width = (std::min)(row.width(), double(text_width(font, notice) + 2 * padding));
-    const double left = std::floor((row.left + row.right - width) / 2);
-    const double bottom = row.top - 8;
-    const double top = bottom - font->GetFontY() - padding;
-    zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
-    fill({left, top, left + width, bottom}, ink);
-    zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
-    draw_text(font, int(left) + padding, int(top) + padding / 2, notice, gold, int(left + width) - padding);
+    const auto width = (std::min)(row.width(), double(text_width(font, progress)));
+    const int left = int(std::floor((row.left + row.right - width) / 2));
+    draw_text(font, left, int(row.top) - font->GetFontY() - 12, progress, gold, int(row.right));
 }
 
 void draw_map_toggle(MapRect button, bool highlighted) {
@@ -1886,22 +1876,20 @@ void draw_interior_button(zCFont* font, MapRect rect) {
     draw_text(font, x, y, interior_view ? "Surface" : "Interior", ivory, int(rect.right - 6));
 }
 
-bool draw_terrain_tile(zCTexture* texture, minimap::Region region, Rgb color = untinted) {
+void draw_terrain_tile(zCTexture* texture, minimap::Region region, Rgb color = untinted) {
     const auto top_left = camera.project({region.x - region.radius, -region.z - region.radius});
     const auto bottom_right = camera.project({region.x + region.radius, -region.z + region.radius});
     const auto& viewport = camera.viewport;
     const MapRect clipped{(std::max)(top_left.x, viewport.left), (std::max)(top_left.y, viewport.top),
         (std::min)(bottom_right.x, viewport.right), (std::min)(bottom_right.y, viewport.bottom)};
-    if (clipped.width() <= 0 || clipped.height() <= 0) return false;
+    if (clipped.width() <= 0 || clipped.height() <= 0) return;
     const auto side = bottom_right.x - top_left.x;
     const MapRect uv{(clipped.left - top_left.x) / side, (clipped.top - top_left.y) / side,
         (clipped.right - top_left.x) / side, (clipped.bottom - top_left.y) / side};
     quad(texture, clipped, uv, color);
-    return true;
 }
 
-bool draw_surface_atlas(zCRenderer& renderer, ULONGLONG now, Rgb color) {
-    bool have_terrain = false;
+void draw_surface_atlas(zCRenderer& renderer, ULONGLONG now, Rgb color) {
     const auto visible = camera.visible_world();
     // Draw resident tiles from coarsest to sharpest. Zoom controls what to
     // fetch, but never hides the detail we already have.
@@ -1914,13 +1902,12 @@ bool draw_surface_atlas(zCRenderer& renderer, ULONGLONG now, Rgb color) {
             renderer.SetAlphaBlendFactor(float(now - tile.fade_start) / detail_fade_ms);
             renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
         }
-        have_terrain |= draw_terrain_tile(tile.texture, minimap::world_map_tile_region(id.key, id.level), color);
+        draw_terrain_tile(tile.texture, minimap::world_map_tile_region(id.key, id.level), color);
         if (blend) {
             renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
             renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
         }
     }
-    return have_terrain;
 }
 
 std::optional<std::size_t> interior_tile_revision(const minimap::WorldMapInterior& plan, minimap::Region region) {
@@ -1943,15 +1930,14 @@ bool interior_overlay_available() {
     });
 }
 
-bool draw_interior_atlas(zCRenderer& renderer) {
+void draw_interior_atlas(zCRenderer& renderer) {
     const auto* plan = shown_interior();
-    if (!plan) return false;
-    bool have_terrain = false;
+    if (!plan) return;
     const auto& overview = previous_interior_overview ? *previous_interior_overview : interior_overview;
     renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
     for (const auto& [key, page] : overview.pages) {
         if (page.texture)
-            have_terrain |= draw_terrain_tile(page.texture, minimap::world_map_tile_region(key, overview.level));
+            draw_terrain_tile(page.texture, minimap::world_map_tile_region(key, overview.level));
     }
     for (auto it = interior_tiles.rbegin(); it != interior_tiles.rend(); ++it) {
         const auto& [id, tile] = *it;
@@ -1959,10 +1945,9 @@ bool draw_interior_atlas(zCRenderer& renderer) {
         const auto region = minimap::world_map_tile_region(id.key, id.level);
         // The overview can already show a different floor in this column.
         if (interior_tile_revision(*plan, region) == tile.revision)
-            have_terrain |= draw_terrain_tile(tile.texture, region);
+            draw_terrain_tile(tile.texture, region);
     }
     renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
-    return have_terrain;
 }
 
 bool interior_overview_ready(const minimap::WorldMapInterior& plan) {
@@ -2059,10 +2044,10 @@ public:
         const auto now = GetTickCount64();
         const auto surface_color = !enclosed_world && surface_dimming && interior_overlay_available()
             ? minimap::hud_mix_rgb(untinted, {}, surface_dimming) : untinted;
-        bool have_terrain = !enclosed_world && draw_surface_atlas(renderer, now, surface_color);
+        if (!enclosed_world) draw_surface_atlas(renderer, now, surface_color);
         renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
         renderer.SetAlphaBlendFactor(1.0f);
-        if (interior_view) have_terrain |= draw_interior_atlas(renderer);
+        if (interior_view) draw_interior_atlas(renderer);
 
         const auto& port = camera.viewport;
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
@@ -2115,29 +2100,7 @@ public:
         auto* font = GetFont();
         const auto search = search_layout(font);
         draw_text(font, int(port.left), 12, world_map_title.c_str(), gold, int(search.title_right));
-        char progress[96];
-        std::snprintf(progress, sizeof(progress), "Preparing world map: %d%%  (first visit only)", bake_percent);
-        char npc_status[180]{};
-        if (npc_destination && (!destination || !route.reaches_pin)) {
-            std::snprintf(npc_status, sizeof(npc_status),
-                !destination ? "Position unavailable: %s" : route.points.empty() ? "No route to %s" :
-                    "Route stops short of %s", npc_destination->name.c_str());
-        }
-        const auto* plan = shown_interior();
-        const char* status = autorun_start_failed ? "Autorun cannot start from here." :
-            enclosed_world && !plan ? "Surveying enclosed world..." :
-            plan && !plan->complete() ? "Surveying interior..." :
-            plan && !interior_overview_ready(*plan) ? "Preparing full interior map..." :
-            enclosed_world && !have_terrain ? "No surveyed floor in view." :
-            plan && !destination && plan->limited() ? "Showing surveyed part of this interior." :
-            !enclosed_world && bake_percent == world_map_cache_failed ? "Could not read or write the world map cache." :
-            !enclosed_world && bake_percent == world_map_generation_failed ? "Could not generate the world map." :
-            !enclosed_world && bake_percent == -1 ? "Checking world map cache..." :
-            !enclosed_world && bake_percent < 100 ? progress :
-            !have_terrain ? "Loading world map..." : pin_save_failed ? "Destination could not be saved." :
-            npc_destination ? npc_status : !destination || route.reaches_pin ? "" :
-            route.points.empty() ? "No route to this pin." : "The route stops short of the selected pin.";
-        draw_map_notice(font, status);
+        draw_map_progress(font);
         const auto mode_button = interior_button(font, search);
         draw_interior_button(font, mode_button);
         draw_npc_search(font, search);
@@ -2760,7 +2723,6 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
         view->SetEnableHandleEvent(1);
         view->SetHandleEventTop();
         route_dirty = true;
-        autorun_start_failed = false;
         left_down = GetAsyncKeyState(VK_LBUTTON) < 0;
         right_down = GetAsyncKeyState(VK_RBUTTON) < 0;
         drag_from_map = dragging = false;
@@ -2799,7 +2761,7 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
             close_world_map();
             return false;
         }
-        autorun_start_failed = true;
+        log_line("world-map: could not start autorun from the current position");
     }
     if (!prepare_textures()) {
         log_line("world-map: could not create map UI texture");
