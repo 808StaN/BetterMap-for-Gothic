@@ -164,6 +164,13 @@ struct NpcSearch {
     int selected{}, first{}, step{};
     bool open{}, confirm{}, dirty{};
 } npc_search;
+struct NpcMarker {
+    Point point;
+    MapNpcId id;
+    MapNpcAttitude attitude;
+    std::vector<MapNpcId> others;
+};
+std::vector<NpcMarker> npc_markers;
 std::optional<MapNpcId> hovered_npc;
 ULONGLONG npc_hover_since{};
 WorldMapRoute route;
@@ -1409,25 +1416,55 @@ bool visible_npc_marker(const MapNpc& npc, Point& point) {
     return camera.viewport.contains(point);
 }
 
-void trace_npc_markers() {
-    char message[320];
-    std::snprintf(message, sizeof(message), "npc-trace: markers zoom=%.4f enabled=%d interior=%d",
-        camera.scale(), show_npc_markers, interior_view);
-    log_line(message);
+void update_npc_markers() {
+    npc_markers.clear();
+    std::map<std::tuple<float, float, float>, std::size_t> approximate_positions;
     for (const auto& npc : map_npcs()) {
-        if (!is_npc_trace_target(npc.search_key)) continue;
-        const auto projected = camera.project(npc.on_map());
-        Point marker;
-        const bool visible = visible_npc_marker(npc, marker);
-        std::snprintf(message, sizeof(message),
-            "npc-trace: marker id=%llx instance=%d distance=%.1fm approximate=%d hostile=%d category-visible=%d "
-            "explored=%d floor-visible=%d selected=%d in-viewport=%d visible=%d screen=(%.0f,%.0f)",
-            static_cast<unsigned long long>(npc.id.token), npc.id.instance, npc_distance(npc), npc.approximate,
-            npc.hostile(), map_npc_category_visible(npc.hostile()), exploration_visible(npc.position.x, npc.position.z),
-            !interior_view || shown_on_map(npc.position), npc_destination && npc_destination->id == npc.id,
-            camera.viewport.contains(projected), visible, projected.x, projected.y);
-        log_line(message);
+        Point point;
+        if (!visible_npc_marker(npc, point)) continue;
+        if (npc.approximate) {
+            const auto& position = npc.position;
+            const auto [entry, added] = approximate_positions.try_emplace(
+                std::tuple{position.x, position.y, position.z}, npc_markers.size());
+            if (!added) {
+                npc_markers[entry->second].others.push_back(npc.id);
+                continue;
+            }
+        }
+        npc_markers.push_back({point, npc.id, npc.attitude, {}});
     }
+}
+
+MapRect npc_group_badge(zCFont* font, Point point, std::string_view count) {
+    const double half_width = (std::max)(12.0, text_width(font, count) / 2.0 + 5);
+    const double half_height = (std::max)(11.0, (font ? font->GetFontY() : 16) / 2.0 + 2);
+    const double left = std::floor(point.x - half_width), top = std::floor(point.y - half_height);
+    return {left, top, left + 2 * half_width, top + 2 * half_height};
+}
+
+void draw_npc_markers(zCRenderer& renderer, zCFont* font) {
+    for (const auto& marker : npc_markers) {
+        if (marker.others.empty())
+            draw_map_npc(renderer, *white, npc_marker, marker.point, npc_marker_radius, marker.attitude);
+    }
+    for (const auto& marker : npc_markers) {
+        if (marker.others.empty()) continue;
+        const auto count = std::to_string(marker.others.size() + 1);
+        const auto box = npc_group_badge(font, marker.point, count);
+        renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
+        fill(box, brass);
+        fill({box.left + 1, box.top + 1, box.right - 1, box.bottom - 1}, shadow);
+        renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
+        if (font)
+            draw_text(font, int((box.left + box.right - text_width(font, count)) / 2),
+                int((box.top + box.bottom - font->GetFontY()) / 2), count, gold, int(box.right));
+    }
+}
+
+const NpcMarker* hovered_npc_group() {
+    if (!hovered_npc) return nullptr;
+    const auto it = std::ranges::find(npc_markers, *hovered_npc, &NpcMarker::id);
+    return it != npc_markers.end() && !it->others.empty() ? &*it : nullptr;
 }
 
 Point center_of(MapRect rect) {
@@ -1580,20 +1617,24 @@ bool cursor_over_map_ui(const SearchLayout& search, MapRect mode_button,
         (npc_search.open && search.panel.contains(cursor));
 }
 
-void update_npc_hover(ULONGLONG now, bool over_ui) {
+void update_npc_hover(ULONGLONG now, bool over_ui, zCFont* font) {
     std::optional<MapNpcId> hit;
     const auto& port = camera.viewport;
     if (!over_ui && !left_down && !right_down && port.contains(cursor)) {
         double nearest = std::numeric_limits<double>::infinity();
-        for (const auto& npc : map_npcs()) {
-            Point point;
-            if (!visible_npc_marker(npc, point)) continue;
-            const auto dx = cursor.x - point.x, dy = cursor.y - point.y;
+        for (const auto& marker : npc_markers) {
+            if (!marker.others.empty()) continue;
+            const auto dx = cursor.x - marker.point.x, dy = cursor.y - marker.point.y;
             const auto distance = dx * dx + dy * dy;
             if (std::abs(dx) + std::abs(dy) <= npc_marker_radius + 3 && distance <= nearest) {
                 nearest = distance;
-                hit = npc.id;
+                hit = marker.id;
             }
+        }
+        for (const auto& marker : npc_markers) {
+            if (!marker.others.empty() &&
+                    npc_group_badge(font, marker.point, std::to_string(marker.others.size() + 1)).contains(cursor))
+                hit = marker.id;
         }
         if (npc_destination && show_destination_pin()) {
             const auto* npc = selected_npc();
@@ -1693,9 +1734,22 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     if (!npc) return;
 
     constexpr int distance_gap = 3;
-    char details[32];
-    std::snprintf(details, sizeof(details), "%.0f m", npc_distance(*npc));
-    const auto portrait = map_npc_portrait_texture(npc->id);
+    const auto* group = hovered_npc_group();
+    std::string group_names;
+    if (group) {
+        std::map<std::string_view, std::size_t> names{{npc->name, 1}};
+        for (const auto id : group->others)
+            if (const auto* member = find_map_npc(id)) ++names[member->name];
+        for (const auto& [name, count] : names) {
+            if (!group_names.empty()) group_names += ", ";
+            if (count > 1) group_names += std::to_string(count) + " x ";
+            group_names += name;
+        }
+    }
+    const std::string_view label = group ? std::string_view{group_names} : std::string_view{npc->name};
+    char details[48];
+    std::snprintf(details, sizeof(details), group ? "Approx. position - %.0f m" : "%.0f m", npc_distance(*npc));
+    const auto portrait = group ? std::nullopt : map_npc_portrait_texture(npc->id);
     const double width_ratio = portrait ? portrait->uv.width() : 0;
     int portrait_size = portrait ? npc_portrait_display_size(width_ratio) : 0;
     const auto& port = camera.viewport;
@@ -1708,12 +1762,12 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     const int image_width = (std::max)(1, int(std::lround(portrait_size * width_ratio)));
     int portrait_width = portrait_size ? image_width + tooltip_portrait_gap : 0;
     int text_limit = available_width - portrait_width;
-    auto lines = wrap_map_text(*font, npc->name, text_limit);
+    auto lines = wrap_map_text(*font, label, text_limit);
     const auto max_name_lines = std::size_t((available_height - font_height - distance_gap) / font_height);
     if (portrait_width && (text_limit < distance_width || lines.size() > max_name_lines)) {
         portrait_size = portrait_width = 0;
         text_limit = available_width;
-        lines = wrap_map_text(*font, npc->name, text_limit);
+        lines = wrap_map_text(*font, label, text_limit);
     }
     std::string overflow_line;
     if (lines.size() > max_name_lines) {
@@ -2051,11 +2105,8 @@ public:
             for (const auto& [key, edge] : fog_textures)
                 if (edge.ready) draw_terrain_tile(edge.texture, minimap::hud_tile_region(key), ink);
         }
-        for (const auto& npc : map_npcs()) {
-            Point point;
-            if (visible_npc_marker(npc, point))
-                draw_map_npc(renderer, *white, npc_marker, point, npc_marker_radius, npc.attitude);
-        }
+        auto* font = GetFont();
+        draw_npc_markers(renderer, font);
         const bool show_target = show_destination_pin();
         const auto active_pin = show_target && custom_pin_art ? destination_custom_pin() : std::nullopt;
         if (show_target && !active_pin) {
@@ -2088,7 +2139,6 @@ public:
         fill({port.right - 1, port.top + 1, port.right, port.bottom - 1}, brass);
 
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
-        auto* font = GetFont();
         const auto search = search_layout(font);
         draw_text(font, int(port.left), 12, world_map_title.c_str(), gold, int(search.title_right));
         char progress[96];
@@ -2626,6 +2676,7 @@ void close_world_map() noexcept {
     first_click.reset();
     npc_search = {};
     controls_open = false;
+    npc_markers.clear();
     pins_open = false;
     pins_first = 0;
     pin_dialog.reset();
@@ -2716,8 +2767,10 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
             return false;
         }
         if (!prepare_world_map(world)) return false;
-        roster_changed = refresh_map_npcs(world, *player, true);
-        if (roster_changed) update_npc_destination();
+        if (!roster_changed) {
+            roster_changed = refresh_map_npcs(world, *player, true);
+            if (roster_changed) update_npc_destination();
+        }
         pause_world_map_autorun();
         auto panel = std::make_unique<AtlasView>();
         parent = screen;
@@ -2763,7 +2816,6 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     if (npc_search.dirty) update_npc_search(false, search.rows);
     // Keep markers stable around the visibility threshold when zoom or screen size changes slightly.
     show_npc_markers = camera.scale() >= (show_npc_markers ? 0.040 : 0.045);
-    if (opening) trace_npc_markers();
     if (route_dirty) {
         release_route_textures();
         set_route(route_to_destination(world, *player, position), position);
@@ -2782,10 +2834,12 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     }
     const auto now = GetTickCount64();
     const auto pins = pins_layout(font, pins_open ? int(pins_in_world().size()) : 0);
-    update_npc_hover(now, cursor_over_map_ui(search, interior_button(font, search), pins, controls_layout(font)));
-    prepare_map_npc_portrait(world, hovered_npc);
-    if (hovered_npc && now - npc_hover_since >= npc_hover_delay_ms)
-        upload_map_npc_portrait(*hovered_npc);
+    update_npc_markers();
+    update_npc_hover(now, cursor_over_map_ui(search, interior_button(font, search), pins, controls_layout(font)), font);
+    const auto portrait_npc = hovered_npc_group() ? std::nullopt : hovered_npc;
+    prepare_map_npc_portrait(world, portrait_npc);
+    if (portrait_npc && now - npc_hover_since >= npc_hover_delay_ms)
+        upload_map_npc_portrait(*portrait_npc);
     return true;
 }
 

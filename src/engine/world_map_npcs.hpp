@@ -5,7 +5,6 @@
 #include <compare>
 #include <span>
 #include <string>
-#include <string_view>
 
 namespace Gothic_II_Addon {
 class oCWorld;
@@ -35,7 +34,6 @@ struct MapNpc {
 };
 
 bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force = false);
-bool is_npc_trace_target(std::string_view search_key) noexcept;
 void reset_map_npcs() noexcept;
 std::span<const MapNpc> map_npcs() noexcept;
 bool map_npc_category_visible(bool hostile) noexcept;
