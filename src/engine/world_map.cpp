@@ -1435,32 +1435,6 @@ void update_npc_markers() {
     }
 }
 
-MapRect npc_group_badge(zCFont* font, Point point, std::string_view count) {
-    const double half_width = (std::max)(12.0, text_width(font, count) / 2.0 + 5);
-    const double half_height = (std::max)(11.0, (font ? font->GetFontY() : 16) / 2.0 + 2);
-    const double left = std::floor(point.x - half_width), top = std::floor(point.y - half_height);
-    return {left, top, left + 2 * half_width, top + 2 * half_height};
-}
-
-void draw_npc_markers(zCRenderer& renderer, zCFont* font) {
-    for (const auto& marker : npc_markers) {
-        if (marker.others.empty())
-            draw_map_npc(renderer, *white, npc_marker, marker.point, npc_marker_radius, marker.attitude);
-    }
-    for (const auto& marker : npc_markers) {
-        if (marker.others.empty()) continue;
-        const auto count = std::to_string(marker.others.size() + 1);
-        const auto box = npc_group_badge(font, marker.point, count);
-        renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
-        fill(box, brass);
-        fill({box.left + 1, box.top + 1, box.right - 1, box.bottom - 1}, shadow);
-        renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
-        if (font)
-            draw_text(font, int((box.left + box.right - text_width(font, count)) / 2),
-                int((box.top + box.bottom - font->GetFontY()) / 2), count, gold, int(box.right));
-    }
-}
-
 const NpcMarker* hovered_npc_group() {
     if (!hovered_npc) return nullptr;
     const auto it = std::ranges::find(npc_markers, *hovered_npc, &NpcMarker::id);
@@ -1617,24 +1591,18 @@ bool cursor_over_map_ui(const SearchLayout& search, MapRect mode_button,
         (npc_search.open && search.panel.contains(cursor));
 }
 
-void update_npc_hover(ULONGLONG now, bool over_ui, zCFont* font) {
+void update_npc_hover(ULONGLONG now, bool over_ui) {
     std::optional<MapNpcId> hit;
     const auto& port = camera.viewport;
     if (!over_ui && !left_down && !right_down && port.contains(cursor)) {
         double nearest = std::numeric_limits<double>::infinity();
         for (const auto& marker : npc_markers) {
-            if (!marker.others.empty()) continue;
             const auto dx = cursor.x - marker.point.x, dy = cursor.y - marker.point.y;
             const auto distance = dx * dx + dy * dy;
             if (std::abs(dx) + std::abs(dy) <= npc_marker_radius + 3 && distance <= nearest) {
                 nearest = distance;
                 hit = marker.id;
             }
-        }
-        for (const auto& marker : npc_markers) {
-            if (!marker.others.empty() &&
-                    npc_group_badge(font, marker.point, std::to_string(marker.others.size() + 1)).contains(cursor))
-                hit = marker.id;
         }
         if (npc_destination && show_destination_pin()) {
             const auto* npc = selected_npc();
@@ -1737,18 +1705,18 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     const auto* group = hovered_npc_group();
     std::string group_names;
     if (group) {
-        std::map<std::string_view, std::size_t> names{{npc->name, 1}};
+        std::set<std::string_view> names{npc->name};
         for (const auto id : group->others)
-            if (const auto* member = find_map_npc(id)) ++names[member->name];
-        for (const auto& [name, count] : names) {
+            if (const auto* member = find_map_npc(id)) names.insert(member->name);
+        for (const auto name : names) {
             if (!group_names.empty()) group_names += ", ";
-            if (count > 1) group_names += std::to_string(count) + " x ";
             group_names += name;
         }
     }
     const std::string_view label = group ? std::string_view{group_names} : std::string_view{npc->name};
-    char details[48];
-    std::snprintf(details, sizeof(details), group ? "Approx. position - %.0f m" : "%.0f m", npc_distance(*npc));
+    const auto quantity = group ? "Quantity: " + std::to_string(group->others.size() + 1) : std::string{};
+    char details[32];
+    std::snprintf(details, sizeof(details), "%.0f m", npc_distance(*npc));
     const auto portrait = group ? std::nullopt : map_npc_portrait_texture(npc->id);
     const double width_ratio = portrait ? portrait->uv.width() : 0;
     int portrait_size = portrait ? npc_portrait_display_size(width_ratio) : 0;
@@ -1756,15 +1724,16 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     const int font_height = font->GetFontY();
     const int available_width = int(port.width()) - 2 - 2 * tooltip_horizontal_padding;
     const int available_height = int(port.height()) - 2 - 2 * tooltip_vertical_padding;
-    const int distance_width = text_width(font, details);
-    if (font_height <= 0 || available_width < distance_width || available_height < 2 * font_height + distance_gap) return;
+    const int details_width = (std::max)(text_width(font, details), text_width(font, quantity));
+    const int details_height = (group ? 2 : 1) * font_height + distance_gap;
+    if (font_height <= 0 || available_width < details_width || available_height < font_height + details_height) return;
 
     const int image_width = (std::max)(1, int(std::lround(portrait_size * width_ratio)));
     int portrait_width = portrait_size ? image_width + tooltip_portrait_gap : 0;
     int text_limit = available_width - portrait_width;
     auto lines = wrap_map_text(*font, label, text_limit);
-    const auto max_name_lines = std::size_t((available_height - font_height - distance_gap) / font_height);
-    if (portrait_width && (text_limit < distance_width || lines.size() > max_name_lines)) {
+    const auto max_name_lines = std::size_t((available_height - details_height) / font_height);
+    if (portrait_width && (text_limit < details_width || lines.size() > max_name_lines)) {
         portrait_size = portrait_width = 0;
         text_limit = available_width;
         lines = wrap_map_text(*font, label, text_limit);
@@ -1779,10 +1748,10 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
         overflow_line += "...";
         lines.back() = overflow_line;
     }
-    int content_width = distance_width;
+    int content_width = details_width;
     for (const auto line : lines) content_width = (std::max)(content_width, text_width(font, line));
     const int width = 2 * tooltip_horizontal_padding + portrait_width + (std::min)(content_width, text_limit);
-    const int text_height = (int(lines.size()) + 1) * font_height + distance_gap;
+    const int text_height = int(lines.size()) * font_height + details_height;
     const int height = 2 * tooltip_vertical_padding + (std::max)(text_height, portrait_size);
     constexpr int cursor_gap = 15;
     const int left = std::clamp(int(cursor.x) + cursor_gap + width < port.right ?
@@ -1803,6 +1772,10 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     int y = top + (height - text_height) / 2;
     for (const auto line : lines) {
         draw_text(font, x, y, line, gold, right);
+        y += font_height;
+    }
+    if (group) {
+        draw_text(font, x, y, quantity, ivory, right);
         y += font_height;
     }
     draw_text(font, x, y + distance_gap, details, ivory, right);
@@ -2105,8 +2078,8 @@ public:
             for (const auto& [key, edge] : fog_textures)
                 if (edge.ready) draw_terrain_tile(edge.texture, minimap::hud_tile_region(key), ink);
         }
-        auto* font = GetFont();
-        draw_npc_markers(renderer, font);
+        for (const auto& marker : npc_markers)
+            draw_map_npc(renderer, *white, npc_marker, marker.point, npc_marker_radius, marker.attitude);
         const bool show_target = show_destination_pin();
         const auto active_pin = show_target && custom_pin_art ? destination_custom_pin() : std::nullopt;
         if (show_target && !active_pin) {
@@ -2139,6 +2112,7 @@ public:
         fill({port.right - 1, port.top + 1, port.right, port.bottom - 1}, brass);
 
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
+        auto* font = GetFont();
         const auto search = search_layout(font);
         draw_text(font, int(port.left), 12, world_map_title.c_str(), gold, int(search.title_right));
         char progress[96];
@@ -2835,7 +2809,7 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     const auto now = GetTickCount64();
     const auto pins = pins_layout(font, pins_open ? int(pins_in_world().size()) : 0);
     update_npc_markers();
-    update_npc_hover(now, cursor_over_map_ui(search, interior_button(font, search), pins, controls_layout(font)), font);
+    update_npc_hover(now, cursor_over_map_ui(search, interior_button(font, search), pins, controls_layout(font)));
     const auto portrait_npc = hovered_npc_group() ? std::nullopt : hovered_npc;
     prepare_map_npc_portrait(world, portrait_npc);
     if (portrait_npc && now - npc_hover_since >= npc_hover_delay_ms)
