@@ -1717,7 +1717,7 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     const auto quantity = group ? "Quantity: " + std::to_string(group->others.size() + 1) : std::string{};
     char details[32];
     std::snprintf(details, sizeof(details), "%.0f m", npc_distance(*npc));
-    const auto portrait = group ? std::nullopt : map_npc_portrait_texture(npc->id);
+    const auto portrait = map_npc_portrait_texture(npc->id);
     const double width_ratio = portrait ? portrait->uv.width() : 0;
     int portrait_size = portrait ? npc_portrait_display_size(width_ratio) : 0;
     const auto& port = camera.viewport;
@@ -2810,10 +2810,9 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     const auto pins = pins_layout(font, pins_open ? int(pins_in_world().size()) : 0);
     update_npc_markers();
     update_npc_hover(now, cursor_over_map_ui(search, interior_button(font, search), pins, controls_layout(font)));
-    const auto portrait_npc = hovered_npc_group() ? std::nullopt : hovered_npc;
-    prepare_map_npc_portrait(world, portrait_npc);
-    if (portrait_npc && now - npc_hover_since >= npc_hover_delay_ms)
-        upload_map_npc_portrait(*portrait_npc);
+    prepare_map_npc_portrait(world, hovered_npc);
+    if (hovered_npc && now - npc_hover_since >= npc_hover_delay_ms)
+        upload_map_npc_portrait(*hovered_npc);
     return true;
 }
 
