@@ -113,7 +113,6 @@ Attitude attitude_to_hero(oCNpc& npc, oCNpc& hero, const NpcAttitudeScripts& scr
 struct NpcLocation {
     const oCRtnEntry* routine{};
     std::optional<Vec3> spawn;
-    bool has_routine{};
 };
 
 Vec3 copy_position(const zVEC3& position) { return {position[0], position[1], position[2]}; }
@@ -170,9 +169,7 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force) {
         for (auto* entry = rtnMan->rtnList.next; entry; entry = entry->next) {
             const auto* routine = entry->data;
             if (!routine || !routine->npc) continue;
-            auto& location = roster[routine->npc];
-            location.has_routine = true;
-            auto& current = location.routine;
+            auto& current = roster[routine->npc].routine;
             // Read only entries in the current world's schedule. rtnNow can still point to
             // the prior task when this NPC is disabled or the game clock has advanced.
             if (clock->IsTimeBetween(routine->hour1, routine->min1, routine->hour2, routine->min2) &&
@@ -201,10 +198,9 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force) {
         std::optional<Vec3> position;
         if (home) {
             position = copy_position(npc->GetPositionWorld());
-        } else if (location.has_routine || npc->state.hasRoutine) {
-            position = routine_position(world, location.routine);
         } else {
-            position = location.spawn;
+            position = routine_position(world, location.routine);
+            if (!position || !valid_location(*position)) position = location.spawn;
         }
         if (!position || !valid_location(*position)) continue;
         const auto engine_name = npc->GetName(0);
