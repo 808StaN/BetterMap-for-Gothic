@@ -179,7 +179,7 @@ Vec3 hero_position{};
 Point hero_heading{}, cursor{}, press_origin{};
 bool left_down{}, right_down{}, drag_from_map{}, dragging{};
 bool shift_click{}, pins_open{};
-bool controls_open{}, controls_press{};
+bool controls_open{};
 int pins_first{};
 struct PinDialog {
     map_pins::Pin draft;
@@ -511,6 +511,10 @@ struct ControlsLayout {
     static constexpr int padding = 12, column_gap = 16, section_gap = 6;
     MapRect button, panel;
     int input_width{}, line_height{};
+
+    bool covers(Point point) const {
+        return button.contains(point) || (controls_open && panel.contains(point));
+    }
 };
 
 MapRect bottom_map_button_row(zCFont* font) {
@@ -926,35 +930,7 @@ void read_pointer(int width, int height, const SearchLayout& search, MapRect mod
     const auto wheel = std::exchange(wheel_steps, 0);
     const bool shift = GetAsyncKeyState(VK_SHIFT) < 0;
     const auto help = controls_layout(font);
-    const auto controls = help.button;
-    const bool on_controls = controls.contains(cursor);
-    if (left && !left_down && !pin_dialog && (controls_open || on_controls)) {
-        controls_press = true;
-        press_origin = cursor;
-        drag_from_map = dragging = false;
-        first_click.reset();
-    }
-    if (controls_open || controls_press) {
-        if (controls_press && !left && left_down) {
-            controls_press = false;
-            if (std::hypot(cursor.x - press_origin.x, cursor.y - press_origin.y) < 5) {
-                if (controls.contains(press_origin) && on_controls) {
-                    controls_open = !controls_open;
-                    if (controls_open) {
-                        if (npc_search.open) toggle_npc_search();
-                        pins_open = false;
-                    }
-                } else if (!help.panel.contains(press_origin) && !help.panel.contains(cursor)) {
-                    controls_open = false;
-                }
-            }
-        } else if (right && !right_down && !left && !help.panel.contains(cursor)) {
-            controls_open = false;
-        }
-        left_down = left;
-        right_down = right;
-        return;
-    }
+    const bool on_controls = !pin_dialog && help.covers(cursor);
     const auto indices = pins_open ? pins_in_world() : std::vector<std::size_t>{};
     const auto pins = pins_layout(font, int(indices.size()));
     const int last = (std::max)(0, int(indices.size()) - pins.rows);
@@ -968,9 +944,9 @@ void read_pointer(int width, int height, const SearchLayout& search, MapRect mod
     };
     const int filter = filter_at(cursor);
     const bool on_mode_button = mode_button.contains(cursor);
-    if (wheel && on_pins(cursor)) {
+    if (wheel && !on_controls && on_pins(cursor)) {
         if (!pin_dialog && pins_open) pins_first = std::clamp(pins_first - wheel, 0, last);
-    } else if (wheel && on_panel(cursor)) {
+    } else if (wheel && !on_controls && on_panel(cursor)) {
         move_search_selection(-wheel, search.rows);
     } else if (wheel && filter < 0 && !on_mode_button && !on_controls && camera.viewport.contains(cursor)) {
         first_click.reset();
@@ -980,7 +956,7 @@ void read_pointer(int width, int height, const SearchLayout& search, MapRect mod
         press_origin = cursor;
         shift_click = shift;
         drag_from_map = filter < 0 && !on_mode_button && camera.viewport.contains(cursor) &&
-            !on_panel(cursor) && !on_pins(cursor);
+            !on_controls && !on_panel(cursor) && !on_pins(cursor);
         dragging = false;
     } else if (left && drag_from_map && !shift_click) {
         if (!dragging && std::hypot(cursor.x - press_origin.x, cursor.y - press_origin.y) >= 5) {
@@ -991,8 +967,11 @@ void read_pointer(int width, int height, const SearchLayout& search, MapRect mod
             camera.pan({cursor.x - previous.x, cursor.y - previous.y});
         }
     } else if (!left && left_down && !dragging) {
-        if (on_controls && !pin_dialog) {
+        if (!pin_dialog && (on_controls || help.covers(press_origin))) {
             first_click.reset();
+            if (help.button.contains(press_origin) && help.button.contains(cursor) &&
+                    std::hypot(cursor.x - press_origin.x, cursor.y - press_origin.y) < 5)
+                controls_open = !controls_open;
         } else if (on_pins(press_origin) || on_pins(cursor)) {
             first_click.reset();
             if (on_pins(press_origin) && on_pins(cursor) &&
@@ -1572,11 +1551,18 @@ bool show_destination_pin() {
     return enclosed_world ? covered : !covered;
 }
 
-void update_npc_hover(ULONGLONG now, MapRect mode_button) {
+bool cursor_over_map_ui(const SearchLayout& search, MapRect mode_button,
+        const PinsLayout& pins, const ControlsLayout& controls) {
+    return pin_dialog || controls.covers(cursor) || pins.covers(cursor) ||
+        mode_button.contains(cursor) || search.button.contains(cursor) ||
+        std::ranges::any_of(search.filters, [](MapRect filter) { return filter.contains(cursor); }) ||
+        (npc_search.open && search.panel.contains(cursor));
+}
+
+void update_npc_hover(ULONGLONG now, bool over_ui) {
     std::optional<MapNpcId> hit;
     const auto& port = camera.viewport;
-    if (!controls_open && !npc_search.open && !left_down && !right_down && port.contains(cursor) &&
-            !mode_button.contains(cursor)) {
+    if (!over_ui && !left_down && !right_down && port.contains(cursor)) {
         double nearest = std::numeric_limits<double>::infinity();
         for (const auto& npc : map_npcs()) {
             Point point;
@@ -1964,17 +1950,9 @@ public:
                 });
             }
         } else if (key == KEY_F && (GetAsyncKeyState(VK_CONTROL) < 0 && GetAsyncKeyState(VK_MENU) >= 0)) {
-            if (controls_open && controls_press) press_origin = {-1, -1};
-            controls_open = false;
             pins_open = false;
             toggle_npc_search();
             zinput->ResetRepeatKey(1);
-        } else if (controls_open) {
-            if (key == KEY_ESCAPE) {
-                controls_open = false;
-                if (controls_press) press_origin = {-1, -1};
-                zinput->ResetRepeatKey(1);
-            }
         } else if (npc_search.open) {
             switch (key) {
             case KEY_ESCAPE:
@@ -1996,7 +1974,11 @@ public:
             default: type_npc_search_key(key); break;
             }
         } else if (key == KEY_ESCAPE) {
-            if (pins_open) pins_open = false;
+            if (controls_open) {
+                if (left_down && controls_layout(GetFont()).covers(press_origin)) press_origin = {-1, -1};
+                controls_open = false;
+                zinput->ResetRepeatKey(1);
+            } else if (pins_open) pins_open = false;
             else close_requested = true;
         } else if (destination) {
             queue_world_map_autorun(key);
@@ -2117,12 +2099,7 @@ public:
         const auto indices = pins_open ? pins_in_world() : std::vector<std::size_t>{};
         const auto pins = pins_layout(font, int(indices.size()));
         const auto controls = controls_layout(font);
-        const bool on_control = controls_open || controls.button.contains(cursor) ||
-            mode_button.contains(cursor) || pins.covers(cursor) ||
-            search.button.contains(cursor) ||
-            std::ranges::any_of(search.filters, [](MapRect filter) { return filter.contains(cursor); }) ||
-            (npc_search.open && search.panel.contains(cursor));
-        if (!pin_dialog && !on_control) {
+        if (!cursor_over_map_ui(search, mode_button, pins, controls)) {
             if (const auto index = pin_at(cursor)) {
                 if (!left_down && !right_down) draw_pin_tooltip(font, map_pins::current[*index]);
             } else {
@@ -2627,7 +2604,7 @@ void close_world_map() noexcept {
     wheel_steps = 0;
     first_click.reset();
     npc_search = {};
-    controls_open = controls_press = false;
+    controls_open = false;
     pins_open = false;
     pins_first = 0;
     pin_dialog.reset();
@@ -2686,7 +2663,7 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     }
     bool roster_changed = !ogame->IsOnPause() && refresh_map_npcs(world, *player);
     if (roster_changed) update_npc_destination();
-    const bool autorun = take_world_map_autorun_request() && !controls_open && !npc_search.open && !pin_dialog;
+    const bool autorun = take_world_map_autorun_request() && !npc_search.open && !pin_dialog;
     const bool pressed = toggle_key && zinput && focused() && zinput->KeyPressed(toggle_key);
     const bool was_pressed = std::exchange(toggle_held, pressed);
     const bool toggle = pressed && !was_pressed;
@@ -2784,7 +2761,8 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
         return false;
     }
     const auto now = GetTickCount64();
-    update_npc_hover(now, mode_button);
+    const auto pins = pins_layout(font, pins_open ? int(pins_in_world().size()) : 0);
+    update_npc_hover(now, cursor_over_map_ui(search, interior_button(font, search), pins, controls_layout(font)));
     prepare_map_npc_portrait(world, hovered_npc);
     if (hovered_npc && now - npc_hover_since >= npc_hover_delay_ms)
         upload_map_npc_portrait(*hovered_npc);
