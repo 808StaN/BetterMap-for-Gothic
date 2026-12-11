@@ -1409,6 +1409,27 @@ bool visible_npc_marker(const MapNpc& npc, Point& point) {
     return camera.viewport.contains(point);
 }
 
+void trace_npc_markers() {
+    char message[320];
+    std::snprintf(message, sizeof(message), "npc-trace: markers zoom=%.4f enabled=%d interior=%d",
+        camera.scale(), show_npc_markers, interior_view);
+    log_line(message);
+    for (const auto& npc : map_npcs()) {
+        if (!is_npc_trace_target(npc.search_key)) continue;
+        const auto projected = camera.project(npc.on_map());
+        Point marker;
+        const bool visible = visible_npc_marker(npc, marker);
+        std::snprintf(message, sizeof(message),
+            "npc-trace: marker id=%llx instance=%d distance=%.1fm approximate=%d hostile=%d category-visible=%d "
+            "explored=%d floor-visible=%d selected=%d in-viewport=%d visible=%d screen=(%.0f,%.0f)",
+            static_cast<unsigned long long>(npc.id.token), npc.id.instance, npc_distance(npc), npc.approximate,
+            npc.hostile(), map_npc_category_visible(npc.hostile()), exploration_visible(npc.position.x, npc.position.z),
+            !interior_view || shown_on_map(npc.position), npc_destination && npc_destination->id == npc.id,
+            camera.viewport.contains(projected), visible, projected.x, projected.y);
+        log_line(message);
+    }
+}
+
 Point center_of(MapRect rect) {
     return {(rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2};
 }
@@ -2695,10 +2716,8 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
             return false;
         }
         if (!prepare_world_map(world)) return false;
-        if (!roster_changed) {
-            roster_changed = refresh_map_npcs(world, *player, true);
-            if (roster_changed) update_npc_destination();
-        }
+        roster_changed = refresh_map_npcs(world, *player, true);
+        if (roster_changed) update_npc_destination();
         pause_world_map_autorun();
         auto panel = std::make_unique<AtlasView>();
         parent = screen;
@@ -2744,6 +2763,7 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     if (npc_search.dirty) update_npc_search(false, search.rows);
     // Keep markers stable around the visibility threshold when zoom or screen size changes slightly.
     show_npc_markers = camera.scale() >= (show_npc_markers ? 0.040 : 0.045);
+    if (opening) trace_npc_markers();
     if (route_dirty) {
         release_route_textures();
         set_route(route_to_destination(world, *player, position), position);

@@ -113,6 +113,7 @@ Attitude attitude_to_hero(oCNpc& npc, oCNpc& hero, const NpcAttitudeScripts& scr
 struct NpcLocation {
     const oCRtnEntry* routine{};
     std::optional<Vec3> spawn;
+    bool in_world_list{}, in_routine_list{}, in_spawn_list{}, in_activation_index{};
 };
 
 Vec3 copy_position(const zVEC3& position) { return {position[0], position[1], position[2]}; }
@@ -148,6 +149,26 @@ std::optional<Vec3> engine_activation_position(oCNpc& npc, oCRtnManager* routine
         return {};
     return position;
 }
+
+void trace_npc_candidate(oCNpc& npc, const NpcLocation& location, std::optional<Vec3> position, const char* status) {
+    const auto name = npc.GetName(0);
+    const auto* text = name.ToChar();
+    if (!text || !is_npc_trace_target(minimap::npc_search_key(text))) return;
+
+    const auto point = position.value_or(Vec3{});
+    char message[320];
+    std::snprintf(message, sizeof(message),
+        "npc-trace: candidate id=%llx instance=%d world-list=%d routine-list=%d spawn-list=%d activation-index=%d "
+        "status=%s position=(%.0f,%.0f,%.0f) routine=%s",
+        static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(&npc)), npc.GetInstance(),
+        location.in_world_list, location.in_routine_list, location.in_spawn_list, location.in_activation_index,
+        status, point.x, point.y, point.z, location.routine ? location.routine->wpname.ToChar() : "-");
+    log_line(message);
+}
+}
+
+bool is_npc_trace_target(std::string_view search_key) noexcept {
+    return search_key == "bandyta" || search_key == "bandit";
 }
 
 bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force) {
@@ -174,7 +195,7 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force) {
     std::unordered_map<oCNpc*, NpcLocation> roster;
     if (const auto* list = world.voblist_npcs)
         for (auto* entry = list->next; entry; entry = entry->next)
-            if (entry->data) roster.try_emplace(entry->data);
+            if (entry->data) roster[entry->data].in_world_list = true;
 
     auto* routines = rtnMan && rtnMan->world == &world ? rtnMan : nullptr;
     std::size_t activation_only{};
@@ -183,7 +204,9 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force) {
         for (auto* entry = routines->rtnList.next; entry; entry = entry->next) {
             const auto* routine = entry->data;
             if (!routine || !routine->npc) continue;
-            auto& current = roster[routine->npc].routine;
+            auto& location = roster[routine->npc];
+            location.in_routine_list = true;
+            auto& current = location.routine;
             // Read only entries in the current world's schedule. rtnNow can still point to
             // the prior task when this NPC is disabled or the game clock has advanced.
             if (clock && clock->IsTimeBetween(routine->hour1, routine->min1, routine->hour2, routine->min2) &&
@@ -198,7 +221,15 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force) {
             const auto* node = spawn_manager->spawnList[i];
             if (!node || !node->npc) continue;
             const auto position = copy_position(node->spawnPos);
-            if (valid_location(position)) roster[node->npc].spawn = position;
+            if (valid_location(position)) {
+                auto& location = roster[node->npc];
+                location.in_spawn_list = true;
+                location.spawn = position;
+            } else if (force) {
+                NpcLocation invalid_spawn{};
+                invalid_spawn.in_spawn_list = true;
+                trace_npc_candidate(*node->npc, invalid_spawn, {}, "invalid-spawn-position");
+            }
         }
     }
 
@@ -208,27 +239,46 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force) {
         const auto& limits = routines->wayboxList[0];
         for (int i = 0; i < limits.GetNumInList(); ++i) {
             const auto* limit = limits[i];
-            if (limit && limit->begin && limit->npc && roster.try_emplace(limit->npc).second)
-                ++activation_only;
+            if (!limit || !limit->begin || !limit->npc) continue;
+            auto [entry, added] = roster.try_emplace(limit->npc);
+            entry->second.in_activation_index = true;
+            activation_only += added;
         }
+    }
+
+    if (force) {
+        const auto point = copy_position(hero.GetPositionWorld());
+        char message[200];
+        std::snprintf(message, sizeof(message),
+            "npc-trace: scan hero=(%.0f,%.0f,%.0f) candidates=%zu insert-range=%.0f remove-range=%.0f",
+            point.x, point.y, point.z, roster.size(), oCSpawnManager::GetInsertRange(), oCSpawnManager::GetRemoveRange());
+        log_line(message);
     }
 
     std::vector<MapNpc> next;
     next.reserve(roster.size());
     std::size_t estimated{};
     for (auto& [npc, location] : roster) {
-        if (npc == &hero || npc->IsDead()) continue;
+        if (npc == &hero) continue;
         const auto* home = npc->GetHomeWorld();
-        if (home && home != &world) continue;
-        std::optional<Vec3> position;
-        if (home) {
-            position = copy_position(npc->GetPositionWorld());
-        } else {
-            position = routine_position(world, location.routine);
-            if (!position || !valid_location(*position)) position = location.spawn;
-            if (!position) position = engine_activation_position(*npc, routines);
+        const bool dead = npc->IsDead();
+        if (dead || (home && home != &world)) {
+            if (force) trace_npc_candidate(*npc, location, {}, dead ? "dead" : "other-world");
+            continue;
         }
-        if (!position || !valid_location(*position)) continue;
+        auto position = home ? std::optional{copy_position(npc->GetPositionWorld())} : routine_position(world, location.routine);
+        const char* source = home ? "live" : "routine";
+        if (!home && (!position || !valid_location(*position))) {
+            position = location.spawn;
+            source = "spawn";
+        }
+        if (!home && !position) {
+            position = engine_activation_position(*npc, routines);
+            source = "engine-position";
+        }
+        const bool located = position && valid_location(*position);
+        if (force) trace_npc_candidate(*npc, location, position, located ? source : "no-position");
+        if (!located) continue;
         const auto engine_name = npc->GetName(0);
         const char* text = engine_name.ToChar();
         if (!text || !*text) continue;
