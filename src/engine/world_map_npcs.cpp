@@ -137,6 +137,17 @@ std::optional<Vec3> routine_position(oCWorld& world, const oCRtnEntry* routine) 
         return copy_position(point->GetPositionWorld());
     return {};
 }
+
+std::optional<Vec3> engine_activation_position(oCNpc& npc, oCRtnManager* routines) {
+    std::optional<Vec3> position;
+    if (!npc.state.hasRoutine)
+        position = copy_position(npc.state.GetAIStatePosition());
+    else if (routines)
+        position = copy_position(routines->GetRoutinePos(&npc));
+    if (!position || !valid_location(*position) || (position->x == 0 && position->y == 0 && position->z == 0))
+        return {};
+    return position;
+}
 }
 
 bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force) {
@@ -165,14 +176,17 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force) {
         for (auto* entry = list->next; entry; entry = entry->next)
             if (entry->data) roster.try_emplace(entry->data);
 
-    if (auto* clock = ogame->wldTimer; clock && rtnMan && rtnMan->world == &world) {
-        for (auto* entry = rtnMan->rtnList.next; entry; entry = entry->next) {
+    auto* routines = rtnMan && rtnMan->world == &world ? rtnMan : nullptr;
+    std::size_t activation_only{};
+    if (routines) {
+        auto* clock = ogame->wldTimer;
+        for (auto* entry = routines->rtnList.next; entry; entry = entry->next) {
             const auto* routine = entry->data;
             if (!routine || !routine->npc) continue;
             auto& current = roster[routine->npc].routine;
             // Read only entries in the current world's schedule. rtnNow can still point to
             // the prior task when this NPC is disabled or the game clock has advanced.
-            if (clock->IsTimeBetween(routine->hour1, routine->min1, routine->hour2, routine->min2) &&
+            if (clock && clock->IsTimeBetween(routine->hour1, routine->min1, routine->hour2, routine->min2) &&
                     (!current || routine->overlay > current->overlay ||
                         (routine->overlay == current->overlay && routine == routine->npc->state.rtnNow)))
                 current = routine;
@@ -185,6 +199,17 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force) {
             if (!node || !node->npc) continue;
             const auto position = copy_position(node->spawnPos);
             if (valid_location(position)) roster[node->npc].spawn = position;
+        }
+    }
+
+    if (routines) {
+        // CheckInsertNpc queries these activation bounds around the hero. Scan
+        // one axis directly so the map also knows about NPCs outside that query.
+        const auto& limits = routines->wayboxList[0];
+        for (int i = 0; i < limits.GetNumInList(); ++i) {
+            const auto* limit = limits[i];
+            if (limit && limit->begin && limit->npc && roster.try_emplace(limit->npc).second)
+                ++activation_only;
         }
     }
 
@@ -201,6 +226,7 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force) {
         } else {
             position = routine_position(world, location.routine);
             if (!position || !valid_location(*position)) position = location.spawn;
+            if (!position) position = engine_activation_position(*npc, routines);
         }
         if (!position || !valid_location(*position)) continue;
         const auto engine_name = npc->GetName(0);
@@ -221,9 +247,10 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force) {
     sampled_at = now;
     if (!roster_logged && !npcs.empty()) {
         const auto hostile = std::ranges::count(npcs, Attitude::hostile, &MapNpc::attitude);
-        char message[128];
-        std::snprintf(message, sizeof(message), "world-map: NPC positions ready (live=%zu, approximate=%zu, hostile=%zu)",
-            npcs.size() - estimated, estimated, std::size_t(hostile));
+        char message[160];
+        std::snprintf(message, sizeof(message),
+            "world-map: NPC positions ready (live=%zu, approximate=%zu, hostile=%zu, activation-only candidates=%zu)",
+            npcs.size() - estimated, estimated, std::size_t(hostile), activation_only);
         log_line(message);
         roster_logged = true;
     }
