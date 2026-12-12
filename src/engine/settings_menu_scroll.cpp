@@ -4,10 +4,13 @@
 
 #include "core/log.hpp"
 #include "engine/settings_menu_scroll.hpp"
+#include "engine/world_map.hpp"
+#include "engine/world_texture.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -22,8 +25,11 @@ using EndFrame = void (__thiscall*)(zCRnd_D3D*);
 EndFrame original_end_frame{};
 bool end_frame_hook{};
 const zCMenu* scrollbar_menu{};
-zCTexture* rail_texture{};
-zCTexture* grip_texture{};
+zCTexture* scrollbar_ink{};
+struct ScrollbarColors {
+    zCOLOR track, edge, thumb;
+};
+std::optional<ScrollbarColors> scrollbar_colors;
 struct Scrollbar {
     int left{}, right{}, top{}, bottom{}, thumb_y{}, thumb_height{};
 } scrollbar;
@@ -235,6 +241,63 @@ void keep_selection_visible(zCMenu& menu, const Layout& layout) {
     last_selection = menu.m_mainSel;
 }
 
+struct ColorSample {
+    int r{}, g{}, b{}, weight{};
+
+    void add(minimap::Texel pixel, bool accent = false) {
+        if (pixel.alpha < 32) return;
+        const auto [red, green, blue] = pixel.color;
+        // Favor colored accents over black outlines and white highlights.
+        const auto [low, high] = (std::minmax)({red, green, blue});
+        const int w = pixel.alpha * (accent ? 1 + (high - low) / 16 : 1);
+        r += red * w;
+        g += green * w;
+        b += blue * w;
+        weight += w;
+    }
+
+    zCOLOR color(int min_light, int max_light) const {
+        const int red = r / weight, green = g / weight, blue = b / weight;
+        const int light = (3 * red + 6 * green + blue) / 10;
+        const int target = std::clamp(light, min_light, max_light);
+        const auto channel = [&](int c) {
+            if (target == light) return c;
+            if (target < light) return c * target / light;
+            return c + (255 - c) * (target - light) / (255 - light);
+        };
+        return zCOLOR(channel(red), channel(green), channel(blue), 255);
+    }
+};
+
+ScrollbarColors sample_scrollbar_colors(const Layout& layout) {
+    const char* choice = nullptr;
+    const char* grip = nullptr;
+    for (int i = 0; i < layout.count && (!choice || !grip); ++i) {
+        auto& control = *layout.rows[i].control;
+        const auto type = control.GetType();
+        if (type == MENU_ITEM_CHOICEBOX) choice = control.m_parBackPic.ToChar();
+        if (type == MENU_ITEM_SLIDER) grip = control.m_parUserString[0].ToChar();
+    }
+    const auto button = read_compiled_world_texture(compiled_texture_name(choice), nullptr, true);
+    const auto handle = read_compiled_world_texture(compiled_texture_name(grip), nullptr, true);
+    ColorSample track, edge, thumb;
+    for (int y = 0; y < 32; ++y) {
+        for (int x = 0; x < 32; ++x) {
+            const double u = (x + 0.5) / 32, v = (y + 0.5) / 32;
+            thumb.add(handle.sample_repeat(u, v), true);
+            // Skip the decorative arrows at the ends of the choice box.
+            if (u < 0.2 || u > 0.8) continue;
+            if (v < 0.15 || v > 0.85) edge.add(button.sample_repeat(u, v), true);
+            if (v > 0.35 && v < 0.65) track.add(button.sample_repeat(u, v));
+        }
+    }
+    if (!edge.weight) edge = thumb;
+    if (!thumb.weight) thumb = edge;
+    return {track.weight ? track.color(0, 50) : zCOLOR(20, 15, 10, 255),
+            edge.weight ? edge.color(85, 145) : zCOLOR(106, 80, 46, 255),
+            thumb.weight ? thumb.color(145, 215) : zCOLOR(235, 190, 113, 255)};
+}
+
 class SettingsListOverlay final : public zCView {
 public:
     explicit SettingsListOverlay(const Layout& layout) : zCView(0, 0, 8192, 8192), layout_(layout) {}
@@ -262,7 +325,23 @@ public:
     void DrawItems() override {
         zCView::DrawItems();
         if (!zrenderer || !layout_.max_first) return;
-        draw_settings_scrollbar(*zrenderer);
+        if (end_frame_hook) {
+            draw_settings_scrollbar(*zrenderer);
+            return;
+        }
+        const int left = layout_.bar_left;
+        const int right = left + layout_.bar_width;
+        const int y = layout_.thumb_y();
+        const auto& [track, edge, thumb] = *scrollbar_colors;
+        const int inset = layout_.bar_width >= 4 ? 1 : 0;
+        for (int x = left; x < right; ++x) {
+            const auto color = x == left || x == right - 1 ? edge : track;
+            zrenderer->DrawLine(float(x), float(layout_.top), float(x), float(layout_.bottom - 1), color);
+        }
+        for (int x = left + inset; x < right - inset; ++x)
+            zrenderer->DrawLine(float(x), float(y), float(x), float(y + layout_.thumb_height - 1), thumb);
+        for (const int edge_y : {layout_.top, layout_.bottom - 1})
+            zrenderer->DrawLine(float(left), float(edge_y), float(right - 1), float(edge_y), edge);
     }
 
 private:
@@ -287,25 +366,16 @@ bool configure_end_frame(bool install) noexcept {
     DetourTransactionAbort();
     return false;
 }
-void load_scrollbar_skin(const Layout& layout) {
-    // Resolve the same VDFS resources as the menu, even when the slider is off-screen.
-    for (int i = 0; i < layout.count; ++i) {
-        auto& control = *layout.rows[i].control;
-        if (control.GetType() != MENU_ITEM_SLIDER) continue;
-        auto rail = control.m_parBackPic;
-        auto grip = control.m_parUserString[0];
-        if (!rail_texture && rail.Length()) rail_texture = zCTexture::Load(rail, 0);
-        if (!grip_texture && grip.Length()) grip_texture = zCTexture::Load(grip, 0);
-        break;
-    }
-}
-
 // GD3D11 can cover the menu pass while composing its frame. Repeat the draw
 // before presentation so the scrollbar stays above the live preview.
 void draw_settings_scrollbar(zCRenderer& renderer) {
-    if (!rail_texture && !grip_texture) return;
-    if (rail_texture) rail_texture->CacheIn(-1.0f);
-    if (grip_texture) grip_texture->CacheIn(-1.0f);
+    if (!scrollbar_ink) {
+        constexpr int side = 16;
+        std::array<minimap::Rgb, side * side> pixels;
+        pixels.fill({255, 255, 255});
+        scrollbar_ink = upload_world_map_rgb(pixels.data(), side);
+        if (!scrollbar_ink) return;
+    }
     const auto alpha = renderer.GetAlphaBlendFunc();
     const auto depth_compare = renderer.GetZBufferCompare();
     const auto depth_write = renderer.GetZBufferWriteEnabled();
@@ -313,25 +383,22 @@ void draw_settings_scrollbar(zCRenderer& renderer) {
     renderer.SetZBufferWriteEnabled(false);
     renderer.SetZBufferCompare(zRND_ZBUFFER_CMP_ALWAYS);
     renderer.SetFog(false);
-    renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
-    const auto [left, right, top, bottom, thumb_y, thumb_height] = scrollbar;
-    // Rotate the horizontal slider clockwise. Keep the end caps on each segment.
-    const auto draw = [&](zCTexture* texture, int y1, int y2, int opacity) {
-        if (!texture || y1 >= y2) return;
-        const auto vertex = [&](int x, int y, float u, float v) {
-            return zTRndSimpleVertex{zVEC2(float(x), float(y)), 1.0f, zVEC2(u, v),
-                                    zCOLOR(255, 255, 255, opacity)};
+    renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
+    const auto fill = [&](int x1, int y1, int x2, int y2, zCOLOR color) {
+        if (x1 >= x2 || y1 >= y2) return;
+        const auto vertex = [&](int x, int y) {
+            return zTRndSimpleVertex{zVEC2(float(x), float(y)), 1.0f, zVEC2(0.5f, 0.5f), color};
         };
-        zTRndSimpleVertex quad[]{vertex(left, y1, 0, 1), vertex(right, y1, 0, 0),
-                                 vertex(right, y2, 1, 0), vertex(left, y2, 1, 1)};
-        renderer.DrawPolySimple(texture, quad, int(std::size(quad)));
+        zTRndSimpleVertex quad[]{vertex(x1, y1), vertex(x2, y1), vertex(x2, y2), vertex(x1, y2)};
+        renderer.DrawPolySimple(scrollbar_ink, quad, int(std::size(quad)));
     };
-    draw(rail_texture, top, thumb_y, 90);
-    draw(rail_texture, thumb_y, thumb_y + thumb_height, 255);
-    draw(rail_texture, thumb_y + thumb_height, bottom, 90);
-    const int size = (std::min)(right - left, thumb_height);
-    const int y = thumb_y + (thumb_height - size) / 2;
-    draw(grip_texture, y, y + size, 255);
+    const auto [left, right, top, bottom, thumb_y, thumb_height] = scrollbar;
+    const int inset = (std::max)(1, (right - left) / 8);
+    const auto& [track, edge, thumb] = *scrollbar_colors;
+    fill(left, top, right, bottom, edge);
+    fill(left + inset, top + inset, right - inset, bottom - inset, track);
+    fill(left + inset, (std::max)(thumb_y, top + inset), right - inset,
+         (std::min)(thumb_y + thumb_height, bottom - inset), thumb);
     renderer.SetAlphaBlendFunc(alpha);
     renderer.SetFog(fog);
     renderer.SetZBufferCompare(depth_compare);
@@ -365,9 +432,9 @@ void reset_settings_menu_scroll() noexcept {
     last_selection = -1;
     drag_offset = -1;
     scrollbar_menu = nullptr;
+    scrollbar_colors.reset();
     scrollbar = {};
-    if (auto* texture = std::exchange(rail_texture, nullptr)) texture->Release();
-    if (auto* texture = std::exchange(grip_texture, nullptr)) texture->Release();
+    if (auto* texture = std::exchange(scrollbar_ink, nullptr)) texture->Release();
 }
 
 bool scroll_settings_menu(zCMenu& menu, int key) {
@@ -448,7 +515,7 @@ void render_settings_menu(zCMenu& menu, SettingsMenuRender render) {
     scrollbar_menu = &menu;
     scrollbar = {};
     if (layout.max_first) {
-        if (!rail_texture || !grip_texture) load_scrollbar_skin(layout);
+        if (!scrollbar_colors) scrollbar_colors = sample_scrollbar_colors(layout);
         scrollbar = {layout.bar_left, layout.bar_left + layout.bar_width, layout.top, layout.bottom,
                      layout.thumb_y(), layout.thumb_height};
     }

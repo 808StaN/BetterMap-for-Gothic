@@ -8,7 +8,10 @@
 namespace BETTERMAP_ENGINE_NAMESPACE {
 
 std::string compiled_world_texture_name(const zCTexture& source) {
-    const auto* name = source.GetObjectName().ToChar();
+    return compiled_texture_name(source.GetObjectName().ToChar());
+}
+
+std::string compiled_texture_name(const char* name) {
     if (!name || !*name) return {};
     std::string compiled(name);
     const auto separator = compiled.find_last_of("/\\");
