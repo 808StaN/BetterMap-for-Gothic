@@ -1,8 +1,6 @@
 #include <Windows.h>
-#include <detours.h>
 #include <ZenGin/zGothicAPI.h>
 
-#include "core/log.hpp"
 #include "engine/settings_menu_scroll.hpp"
 #include "engine/world_map.hpp"
 #include "engine/world_texture.hpp"
@@ -21,20 +19,11 @@ namespace {
 int first_row{};
 int last_selection = -1;
 int drag_offset = -1;
-using EndFrame = void (__thiscall*)(zCRnd_D3D*);
-EndFrame original_end_frame{};
-bool end_frame_hook{};
-const zCMenu* scrollbar_menu{};
 zCTexture* scrollbar_ink{};
 struct ScrollbarColors {
     zCOLOR track, edge, thumb;
 };
 std::optional<ScrollbarColors> scrollbar_colors;
-struct Scrollbar {
-    int left{}, right{}, top{}, bottom{}, thumb_y{}, thumb_height{};
-} scrollbar;
-
-void draw_settings_scrollbar(zCRenderer& renderer);
 
 struct Row {
     zCMenuItem* label{};
@@ -298,6 +287,8 @@ ScrollbarColors sample_scrollbar_colors(const Layout& layout) {
             thumb.weight ? thumb.color(145, 215) : zCOLOR(235, 190, 113, 255)};
 }
 
+void draw_scrollbar(zCRenderer& renderer, const Layout& layout);
+
 class SettingsListOverlay final : public zCView {
 public:
     explicit SettingsListOverlay(const Layout& layout) : zCView(0, 0, 8192, 8192), layout_(layout) {}
@@ -324,58 +315,15 @@ public:
 
     void DrawItems() override {
         zCView::DrawItems();
-        if (!zrenderer || !layout_.max_first) return;
-        if (end_frame_hook) {
-            draw_settings_scrollbar(*zrenderer);
-            return;
-        }
-        const int left = layout_.bar_left;
-        const int right = left + layout_.bar_width;
-        const int y = layout_.thumb_y();
-        const auto& [track, edge, thumb] = *scrollbar_colors;
-        const int inset = layout_.bar_width >= 4 ? 1 : 0;
-        for (int x = left; x < right; ++x) {
-            const auto color = x == left || x == right - 1 ? edge : track;
-            zrenderer->DrawLine(float(x), float(layout_.top), float(x), float(layout_.bottom - 1), color);
-        }
-        for (int x = left + inset; x < right - inset; ++x)
-            zrenderer->DrawLine(float(x), float(y), float(x), float(y + layout_.thumb_height - 1), thumb);
-        for (const int edge_y : {layout_.top, layout_.bottom - 1})
-            zrenderer->DrawLine(float(left), float(edge_y), float(right - 1), float(edge_y), edge);
+        if (zrenderer && layout_.max_first && scrollbar_colors) draw_scrollbar(*zrenderer, layout_);
     }
 
 private:
     const Layout& layout_;
 };
 
-void __fastcall on_end_frame(zCRnd_D3D* renderer, void*) {
-    if (renderer == zrenderer && scrollbar_menu && scrollbar_menu == zCMenu::GetActive() &&
-        scrollbar.top < scrollbar.bottom) draw_settings_scrollbar(*renderer);
-    original_end_frame(renderer);
-}
-
-bool configure_end_frame(bool install) noexcept {
-    if (DetourTransactionBegin() != NO_ERROR) return false;
-    auto error = DetourUpdateThread(GetCurrentThread());
-    if (error == NO_ERROR) {
-        auto* target = reinterpret_cast<void**>(&original_end_frame);
-        auto* replacement = reinterpret_cast<void*>(&on_end_frame);
-        error = install ? DetourAttach(target, replacement) : DetourDetach(target, replacement);
-    }
-    if (error == NO_ERROR) return DetourTransactionCommit() == NO_ERROR;
-    DetourTransactionAbort();
-    return false;
-}
-// GD3D11 can cover the menu pass while composing its frame. Repeat the draw
-// before presentation so the scrollbar stays above the live preview.
-void draw_settings_scrollbar(zCRenderer& renderer) {
-    if (!scrollbar_ink) {
-        constexpr int side = 16;
-        std::array<minimap::Rgb, side * side> pixels;
-        pixels.fill({255, 255, 255});
-        scrollbar_ink = upload_world_map_rgb(pixels.data(), side);
-        if (!scrollbar_ink) return;
-    }
+// Draw in the existing label overlay without changing the menu's child list.
+void draw_scrollbar(zCRenderer& renderer, const Layout& layout) {
     const auto alpha = renderer.GetAlphaBlendFunc();
     const auto depth_compare = renderer.GetZBufferCompare();
     const auto depth_write = renderer.GetZBufferWriteEnabled();
@@ -384,21 +332,27 @@ void draw_settings_scrollbar(zCRenderer& renderer) {
     renderer.SetZBufferCompare(zRND_ZBUFFER_CMP_ALWAYS);
     renderer.SetFog(false);
     renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
-    const auto fill = [&](int x1, int y1, int x2, int y2, zCOLOR color) {
-        if (x1 >= x2 || y1 >= y2) return;
-        const auto vertex = [&](int x, int y) {
-            return zTRndSimpleVertex{zVEC2(float(x), float(y)), 1.0f, zVEC2(0.5f, 0.5f), color};
+    const auto fill = [&](int x, int y, int w, int h, zCOLOR color) {
+        if (!scrollbar_ink) {
+            for (int i = x; i < x + w; ++i)
+                renderer.DrawLine(float(i), float(y), float(i), float(y + h - 1), color);
+            return;
+        }
+        const auto vertex = [&](int px, int py) {
+            return zTRndSimpleVertex{zVEC2(float(px), float(py)), 1.0f, zVEC2(0.5f, 0.5f), color};
         };
-        zTRndSimpleVertex quad[]{vertex(x1, y1), vertex(x2, y1), vertex(x2, y2), vertex(x1, y2)};
+        zTRndSimpleVertex quad[]{vertex(x, y), vertex(x + w, y), vertex(x + w, y + h), vertex(x, y + h)};
         renderer.DrawPolySimple(scrollbar_ink, quad, int(std::size(quad)));
     };
-    const auto [left, right, top, bottom, thumb_y, thumb_height] = scrollbar;
-    const int inset = (std::max)(1, (right - left) / 8);
-    const auto& [track, edge, thumb] = *scrollbar_colors;
-    fill(left, top, right, bottom, edge);
-    fill(left + inset, top + inset, right - inset, bottom - inset, track);
-    fill(left + inset, (std::max)(thumb_y, top + inset), right - inset,
-         (std::min)(thumb_y + thumb_height, bottom - inset), thumb);
+    const auto& colors = *scrollbar_colors;
+    const int width = layout.bar_width, height = layout.bottom - layout.top;
+    const int inset = (std::min)({(std::max)(1, width / 8), (width - 1) / 2, (height - 1) / 2});
+    const int inner_width = width - 2 * inset, inner_height = height - 2 * inset;
+    const int thumb_height = std::clamp(layout.thumb_height, 1, inner_height);
+    const int thumb_y = std::clamp(layout.thumb_y() - layout.top - inset, 0, inner_height - thumb_height);
+    fill(layout.bar_left, layout.top, width, height, colors.edge);
+    fill(layout.bar_left + inset, layout.top + inset, inner_width, inner_height, colors.track);
+    fill(layout.bar_left + inset, layout.top + inset + thumb_y, inner_width, thumb_height, colors.thumb);
     renderer.SetAlphaBlendFunc(alpha);
     renderer.SetFog(fog);
     renderer.SetZBufferCompare(depth_compare);
@@ -406,34 +360,11 @@ void draw_settings_scrollbar(zCRenderer& renderer) {
 }
 }
 
-void install_settings_scrollbar_draw() noexcept {
-    if (end_frame_hook) return;
-    // The native renderer paints the control in SettingsListOverlay. Only
-    // install the presentation workaround when GD3D11's G2A module is loaded.
-    if (!GetModuleHandleW(L"g2a.dll") && !GetModuleHandleW(L"g2a_avx.dll") &&
-        !GetModuleHandleW(L"g2a_avx2.dll")) {
-        log_line("union-hud: scrollbar uses menu draw pass");
-        return;
-    }
-
-    original_end_frame = reinterpret_cast<EndFrame>(SIGNATURE_OF(&zCRnd_D3D::EndFrame));
-    end_frame_hook = configure_end_frame(true);
-    log_line(end_frame_hook ? "union-hud: scrollbar presentation hook installed"
-                            : "union-hud: scrollbar presentation hook failed");
-}
-
-void remove_settings_scrollbar_draw() noexcept {
-    if (end_frame_hook && configure_end_frame(false)) end_frame_hook = false;
-    reset_settings_menu_scroll();
-}
-
 void reset_settings_menu_scroll() noexcept {
     first_row = 0;
     last_selection = -1;
     drag_offset = -1;
-    scrollbar_menu = nullptr;
     scrollbar_colors.reset();
-    scrollbar = {};
     if (auto* texture = std::exchange(scrollbar_ink, nullptr)) texture->Release();
 }
 
@@ -488,7 +419,6 @@ void render_settings_menu(zCMenu& menu, SettingsMenuRender render) {
 
     const auto layout = measure(menu);
     if (!layout.count) {
-        scrollbar = {};
         render(&menu);
         return;
     }
@@ -512,12 +442,12 @@ void render_settings_menu(zCMenu& menu, SettingsMenuRender render) {
         }
     }
 
-    scrollbar_menu = &menu;
-    scrollbar = {};
-    if (layout.max_first) {
-        if (!scrollbar_colors) scrollbar_colors = sample_scrollbar_colors(layout);
-        scrollbar = {layout.bar_left, layout.bar_left + layout.bar_width, layout.top, layout.bottom,
-                     layout.thumb_y(), layout.thumb_height};
+    if (layout.max_first && zrenderer && !scrollbar_colors) {
+        scrollbar_colors = sample_scrollbar_colors(layout);
+        constexpr int side = 16;
+        std::array<minimap::Rgb, side * side> pixels;
+        pixels.fill({255, 255, 255});
+        scrollbar_ink = upload_world_map_rgb(pixels.data(), side);
     }
     std::array<ItemPlacement, MAX_ITEMS> labels, controls, headings;
     ItemPlacement back;
