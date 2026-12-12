@@ -275,10 +275,8 @@ using minimap::HudRotation;
 using minimap::Point;
 
 float hud_depth() noexcept {
-#ifndef __G1
-    // Match G2A zCView::Blit for foreground views, including the no-camera fallback.
+    // Use G2A's foreground depth on both engines. G1's native views use 1.0.
     if (const auto* camera = zCCamera::activeCam) return camera->nearClipZ + 1.0f;
-#endif
     return 1.0f;
 }
 
