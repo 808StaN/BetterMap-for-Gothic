@@ -1,5 +1,9 @@
 # Better Map – World Map & Minimap
 
+Click **World Map: …** at the top left of the full-screen map to browse worlds from the loaded save. The current world comes first. The gold diamond marks the displayed map. Reopening the map returns to the player. On another map, search centers on the last known NPC position; routing and autorun are available only in the current world.
+
+The list comes from world `.SAV` archives in that slot and new visits during play. `BetterMap.worlds` stores per-save snapshots, including NPC positions and a terrain preview. Older saves can use matching cached atlases. If no exploration data exists for a previously visited world, the browser shows terrain only, without marking it explored. **Revisit** means the plugin needs another visit to capture terrain.
+
 Native Union plugin for Gothic II: Night of the Raven 2.6 (fix) and The Chronicles of Myrtana, built with MSVC Win32. It provides a minimap and world map based on the loaded world's geometry.
 
 ## Installation and upgrades

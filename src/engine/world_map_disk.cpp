@@ -33,6 +33,7 @@ struct Command {
     HudTilePixels pixels;
     std::vector<std::size_t> requested;
     minimap::WorldMapTileId detail{};
+    bool read_only{};
 };
 
 struct DetailHeader {
@@ -58,12 +59,17 @@ class Archive {
         staging_.clear();
     }
 
-    bool open_existing() {
+    bool open_existing(bool historical = false) {
         std::error_code error;
         if (fs::file_size(path_, error) != sizeof(Header) + header_.slots * record_size || error) return false;
         input_.open(path_, std::ios::binary);
         Header actual{};
-        if (input_.read(reinterpret_cast<char*>(&actual), sizeof(actual)) && actual == header_) return true;
+        if (input_.read(reinterpret_cast<char*>(&actual), sizeof(actual))) {
+            // Browsing can use an older rendering of this exact world geometry
+            // even after an unrelated VDF changes. Live baking stays strict.
+            if (historical) header_.assets = actual.assets;
+            if (actual == header_) return true;
+        }
         input_.close();
         input_.clear();
         return false;
@@ -74,13 +80,14 @@ class Archive {
         wchar_t directory[32768];
         if (!system_path(directory, ARRAYSIZE(directory), L"GothicMinimapAtlas")) return {command.operation};
         const fs::path cache(directory);
-        fs::create_directory(cache);
+        if (!command.read_only) fs::create_directory(cache);
         const auto flags = GetFileAttributesW(directory);
         if (flags == INVALID_FILE_ATTRIBUTES || (flags & FILE_ATTRIBUTE_REPARSE_POINT)) return {command.operation};
-        if (!assets_) assets_ = map_installation_fingerprint(cache.parent_path(), true);
+        if (!command.read_only && !assets_) assets_ = map_installation_fingerprint(cache.parent_path(), true);
         path_ = cache / (std::to_wstring(command.world) + L".atlas");
-        header_ = {archive_version, std::uint32_t(command.slots), command.world, *assets_, command.revision};
-        if (!command.rebuild && open_existing()) return {command.operation, true, true};
+        header_ = {archive_version, std::uint32_t(command.slots), command.world, assets_.value_or(0), command.revision};
+        if (!command.rebuild && open_existing(command.read_only)) return {command.operation, true, true};
+        if (command.read_only) return {command.operation};
         staging_ = path_;
         staging_ += L"-" + std::to_wstring(GetCurrentProcessId()) + L".tmp";
         output_.open(staging_, std::ios::binary | std::ios::trunc);
@@ -276,6 +283,7 @@ public:
 };
 
 AtlasDisk* disk{};
+AtlasDisk* browser{};
 }
 
 void open_atlas_archive(std::uint64_t world, std::uint64_t revision, std::size_t slots, bool rebuild) {
@@ -311,5 +319,22 @@ void write_atlas_detail(minimap::WorldMapTileId id, HudTilePixels pixels) {
 }
 std::optional<AtlasDiskResult> take_atlas_disk_result() { return disk ? disk->take() : std::nullopt; }
 void discard_atlas_disk_work() noexcept { if (disk) disk->discard(); }
-void stop_atlas_disk() noexcept { delete std::exchange(disk, nullptr); }
+void open_visited_atlas(std::uint64_t world, std::uint64_t revision, std::size_t slots) {
+    if (!browser) browser = new AtlasDisk;
+    browser->discard();
+    Command command{AtlasDiskOperation::open, world, revision, slots};
+    command.read_only = true;
+    browser->submit(std::move(command));
+}
+void read_visited_tiles(std::vector<std::size_t> slots) {
+    Command command{AtlasDiskOperation::read};
+    command.requested = std::move(slots);
+    browser->submit(std::move(command));
+}
+std::optional<AtlasDiskResult> take_visited_result() { return browser ? browser->take() : std::nullopt; }
+void discard_visited_atlas() noexcept { if (browser) browser->discard(); }
+void stop_atlas_disk() noexcept {
+    delete std::exchange(browser, nullptr);
+    delete std::exchange(disk, nullptr);
+}
 }

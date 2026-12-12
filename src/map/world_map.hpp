@@ -126,6 +126,23 @@ struct WorldMapPyramid {
 
     int finest_level() const { return overview_level - level_count + 1; }
 
+    // Archive slots are post-order: all four children precede their parent.
+    std::vector<WorldMapTileId> archive_order() const {
+        std::vector<WorldMapTileId> order;
+        const auto append = [&](auto& self, WorldMapTileId id) -> void {
+            if (!contains(id)) return;
+            if (id.level > finest_level())
+                for (int x = 0; x < 2; ++x)
+                    for (int z = 0; z < 2; ++z)
+                        self(self, {id.level - 1, {2 * id.key.x + x, 2 * id.key.z + z}});
+            order.push_back(id);
+        };
+        const auto& [first, last] = bounds.front();
+        for (int x = first.x; x <= last.x; ++x)
+            for (int z = first.z; z <= last.z; ++z) append(append, {overview_level, {x, z}});
+        return order;
+    }
+
     bool contains(WorldMapTileId tile) const {
         if (tile.level > overview_level || tile.level < finest_level()) return false;
         const auto& [first, last] = bounds[overview_level - tile.level];

@@ -5,6 +5,7 @@
 #include "core/log.hpp"
 #include "engine/exploration.hpp"
 #include "engine/world_map_pins.hpp"
+#include "engine/visited_worlds.hpp"
 #include "engine/tile_disk_cache.hpp"
 
 #include <filesystem>
@@ -22,6 +23,7 @@ bool installed{}, enabled{true}, animations{true}, save_load_pending{};
 int radius_meters = minimap::exploration_default_meters;
 minimap::ExplorationProgress progress, pending_progress;
 std::optional<std::uint64_t> current_world;
+std::optional<std::uint64_t> browsed_world;
 std::optional<minimap::Vec3> last_sample;
 std::uint64_t revision{}, bands_revision{};
 std::vector<minimap::ExplorationBand> bands;
@@ -29,7 +31,7 @@ std::deque<ExplorationFade> fades;
 
 const minimap::ExplorationTiles* current_tiles() noexcept {
     if (!current_world) return nullptr;
-    const auto found = progress.find(*current_world);
+    const auto found = progress.find(browsed_world.value_or(*current_world));
     return found == progress.end() ? nullptr : &found->second;
 }
 
@@ -94,14 +96,12 @@ std::optional<std::uint64_t> save_fingerprint(const fs::path& directory) {
 
 constexpr auto exploration_filename = L"BetterMap.exploration";
 
-bool write_progress(const fs::path& directory) {
+bool write_progress(const fs::path& directory, std::uint64_t fingerprint) {
     const auto path = directory / exploration_filename;
     if (progress.empty() && !fs::exists(path)) return true;
-    const auto fingerprint = save_fingerprint(directory);
-    if (!fingerprint) return false;
     const auto temporary = directory / (L"BetterMap.exploration." + std::to_wstring(GetCurrentProcessId()) + L".tmp");
     std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-    const bool ready = minimap::write_exploration(output, *fingerprint, progress);
+    const bool ready = minimap::write_exploration(output, fingerprint, progress);
     output.close();
     if (ready && output && MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         log_line("exploration: saved discoveries");
@@ -113,15 +113,14 @@ bool write_progress(const fs::path& directory) {
 
 constexpr wchar_t pins_filename[] = L"BetterMap.pins";
 
-bool write_pins(const fs::path& directory) {
-    const auto path = directory / pins_filename;
-    if (map_pins::current.empty() && !fs::exists(path)) return true;
-    const auto fingerprint = save_fingerprint(directory);
-    if (!fingerprint) return false;
-    const auto temporary = directory / (std::wstring(pins_filename) + L"." +
+constexpr wchar_t worlds_filename[] = L"BetterMap.worlds";
+
+bool write_sidecar(const fs::path& directory, const wchar_t* filename, auto write) {
+    const auto path = directory / filename;
+    const auto temporary = directory / (std::wstring(filename) + L"." +
         std::to_wstring(GetCurrentProcessId()) + L".tmp");
     std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-    const bool ready = map_pins::write(output, *fingerprint);
+    const bool ready = write(output);
     output.close();
     if (ready && output && MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
         return true;
@@ -151,8 +150,16 @@ void __fastcall on_save(oCSavegameManager* manager, void*, int slot, oCSavegameI
         // this step because Union and other plugins wrap WriteSavegame.
         const auto after = save_stamp(metadata);
         if (after && after != before) {
-            if (!write_pins(directory)) log_line("world-map: could not save custom pins");
-            if (!write_progress(directory)) log_line("exploration: could not save discoveries");
+            const auto stamp = save_fingerprint(directory);
+            if (!stamp) return;
+            if (!write_sidecar(directory, pins_filename, [&](auto& out) { return map_pins::write(out, *stamp); }))
+                log_line("world-map: could not save custom pins");
+            if (!write_progress(directory, *stamp)) log_line("exploration: could not save discoveries");
+            if (current_world && visits::current.contains(*current_world))
+                visits::snapshot(visits::current.at(*current_world), map_npcs());
+            if (!write_sidecar(directory, worlds_filename, [&](auto& out) {
+                    return visits::write(out, *stamp, visits::current);
+                })) log_line("world-map: could not save visited worlds");
         }
     } catch (...) {
         log_line("exploration: could not save discoveries");
@@ -164,11 +171,20 @@ void __fastcall on_copy_to_current(oCSavegameManager* manager, void*, int slot) 
     if (!ogame || manager != ogame->savegameManager || slot < 0) return;
     save_load_pending = true;
     pending_progress.clear();
+    visits::pending.clear();
     map_pins::pending.clear();
     try {
         const auto directory = slot_directory(*manager, slot);
         if (directory.empty()) return;
         const auto fingerprint = save_fingerprint(directory);
+        std::ifstream worlds(directory / worlds_filename, std::ios::binary | std::ios::ate);
+        if (worlds && fingerprint) {
+            const auto size = worlds.tellg();
+            worlds.seekg(0);
+            if (size < 0 || size > 64 * 1024 * 1024 || !visits::read(worlds, *fingerprint, visits::pending))
+                log_line("world-map: ignored invalid or out-of-date visited worlds");
+        }
+        visits::import_save_worlds(directory);
         std::ifstream pins(directory / pins_filename, std::ios::binary | std::ios::ate);
         if (pins && fingerprint) {
             const auto size = pins.tellg();
@@ -220,6 +236,9 @@ void remove_exploration_hooks() noexcept {
 void reset_exploration() noexcept {
     save_load_pending = false;
     progress.clear();
+    visits::current.clear();
+    visits::pending.clear();
+    browsed_world.reset();
     pending_progress.clear();
     map_pins::current.clear();
     map_pins::pending.clear();
@@ -257,9 +276,18 @@ int read_exploration_radius() {
 
 bool exploration_enabled() noexcept { return enabled; }
 
+void browse_exploration(std::optional<std::uint64_t> world) noexcept {
+    if (browsed_world == world) return;
+    browsed_world = world;
+    fades.clear();
+    ++revision;
+}
+
 void update_exploration(std::uint64_t world, minimap::Vec3 position, bool playing) noexcept {
     if (save_load_pending) {
         progress = std::exchange(pending_progress, {});
+        visits::current = std::exchange(visits::pending, {});
+        browsed_world.reset();
         map_pins::current = std::exchange(map_pins::pending, {});
         save_load_pending = false;
         current_world.reset();

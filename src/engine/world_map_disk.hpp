@@ -21,5 +21,9 @@ void read_atlas_detail(minimap::WorldMapTileId id);
 void write_atlas_detail(minimap::WorldMapTileId id, HudTilePixels pixels);
 std::optional<AtlasDiskResult> take_atlas_disk_result();
 void discard_atlas_disk_work() noexcept;
+void open_visited_atlas(std::uint64_t world, std::uint64_t revision, std::size_t slots);
+void read_visited_tiles(std::vector<std::size_t> slots);
+std::optional<AtlasDiskResult> take_visited_result();
+void discard_visited_atlas() noexcept;
 void stop_atlas_disk() noexcept;
 }

@@ -160,7 +160,28 @@ int main() try {
     stop_atlas_disk();
     open_atlas_archive(world, geometry, 2);
     check(await_atlas(AtlasDiskOperation::open).ready, "completed bake was lost on restart");
+    const auto browser_result = [] {
+        std::optional<AtlasDiskResult> result;
+        wait_until([&] {
+            result = take_visited_result();
+            return result.has_value();
+        }, "world browser worker did not answer");
+        return std::move(*result);
+    };
+    open_visited_atlas(world, geometry + 1, 2);
+    check(!browser_result().ok, "visited map accepted the wrong geometry");
+    open_visited_atlas(world, geometry, 2);
+    check(browser_result().ready, "visited map failed to open");
+    read_visited_tiles({0, 1});
+    discard_visited_atlas();
+    open_visited_atlas(world, geometry, 2);
+    check(browser_result().ready, "stale tiles leaked across world switches");
+    read_visited_tiles({0});
     read_atlas_tiles({1});
+    const auto visited = browser_result();
+    check(visited.ok && visited.tiles.size() == 1 && visited.tiles.front().first == 0 &&
+        *visited.tiles.front().second == *atlas_pixels, "browser did not load independent tiles");
+    discard_visited_atlas();
     const auto loaded = await_atlas(AtlasDiskOperation::read);
     check(loaded.tiles.size() == 1 && loaded.tiles.front().first == 1 && *loaded.tiles.front().second == *atlas_pixels,
         "visible atlas tile did not round-trip");

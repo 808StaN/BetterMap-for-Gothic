@@ -2,6 +2,7 @@
 
 #include "map/exploration.hpp"
 
+#include <optional>
 #include <span>
 #include <deque>
 
@@ -15,6 +16,7 @@ void set_exploration_radius(int meters) noexcept;
 void set_exploration_animations(bool enabled) noexcept;
 int read_exploration_radius();
 bool exploration_enabled() noexcept;
+void browse_exploration(std::optional<std::uint64_t> world) noexcept;
 void update_exploration(std::uint64_t world, minimap::Vec3 position, bool playing) noexcept;
 std::uint64_t exploration_revision() noexcept;
 const minimap::ExplorationTiles* exploration_tiles() noexcept;

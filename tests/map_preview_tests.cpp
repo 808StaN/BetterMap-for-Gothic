@@ -8,6 +8,8 @@
 #include "map/world_map.hpp"
 #include "map/world_map_interior.hpp"
 #include "map/world_map_walk.hpp"
+#include "engine/visited_worlds.hpp"
+#include "engine/world_archive.hpp"
 
 #include <array>
 #include <cmath>
@@ -22,6 +24,47 @@ int main() {
         if (!condition) { std::cerr << message << '\n'; ++failures; }
     };
 
+    {
+        using namespace Gothic_II_Addon;
+        check(is_world_save("ZenGin Archive\nsaveGame 1\nEND\noCWorld:zCWorld") &&
+            !is_world_save("ZenGin Archive\nsaveGame 1\nEND\noCTrigger:zCVob") &&
+            !is_world_save("ZenGin Archive\nsaveGame 0\nEND\noCWorld:zCWorld"), "recognize only saved worlds");
+        std::string zen = "ZenGin Archive\n[MeshAndBsp % 0 0]";
+        zen.resize(zen.size() + 8);
+        const auto append = [&](auto value) { zen.append(reinterpret_cast<const char*>(&value), sizeof(value)); };
+        append(std::uint16_t(0xb000)); append(600u);
+        zen.resize(zen.size() + 600);
+        append(std::uint16_t(0xc010)); append(4u); append(123u);
+        append(std::uint16_t(0xc040)); append(32u); append(20u); append(10u);
+        append(Vec3{-5000, -100, -7000}); append(Vec3{9000, 1000, 3000});
+        const auto read_at = [&](int offset, void* data, int length) {
+            if (offset < 0 || offset + length > int(zen.size())) return false;
+            std::memcpy(data, zen.data() + offset, length);
+            return true;
+        };
+        const auto geometry = read_world_geometry(int(zen.size()), read_at);
+        check(geometry && geometry->polygons == 123 && geometry->leaves == 10 && geometry->level() == 3 &&
+            geometry->bounds().top == -3252 && geometry->bounds().bottom == 7252, "recover archived projection");
+        check(!read_world_geometry(int(zen.size()) - 1, read_at), "reject truncated BSP bounds");
+        visits::Registry worlds, loaded;
+        auto& world = worlds[1];
+        world.name = "ONE";
+        world.bounds = {-2000, -3000, 1000, 0};
+        world.preview.resize(visits::preview_size, {13, 30, 55});
+        const MapNpc npc{{1234, 42}, "Mercenary", {}, {1, 2, 3}, {}, true, MapNpcAttitude::hostile};
+        visits::snapshot(world, std::span{&npc, 1});
+        worlds[2].name = "TWO";
+        worlds[2].bounds = world.bounds;
+        worlds[2].revision = 55;
+        std::stringstream save;
+        check(visits::write(save, 33, worlds) && visits::read(save, 33, loaded) && loaded.size() == 2 &&
+            loaded[2].revision == 55 && loaded[2].npcs.empty() && loaded[1].preview == world.preview &&
+            loaded[1].npcs.size() == 1 && loaded[1].npcs[0].id.token == 1 && loaded[1].npcs[0].hostile() &&
+            loaded[1].npcs[0].search_key == "mercenary", "restore world-specific snapshots without engine identities");
+        std::istringstream wrong(save.str()), truncated(save.str().substr(0, 200));
+        check(!visits::read(wrong, 34, loaded) && !visits::read(truncated, 33, loaded) && loaded.size() == 2,
+            "wrong save and truncated previews cannot replace a registry");
+    }
     const Region region{1000, -2000, 100};
     const auto p = region.project({1025, 800, -1950}, Preview::size);
     check(p.x == 160 && p.y == 64, "+X right, +Z up, Y ignored; translated origin");

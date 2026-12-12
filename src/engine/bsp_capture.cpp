@@ -19,6 +19,8 @@
 #include "engine/world_map.hpp"
 #include "engine/world_map_autorun.hpp"
 #include "engine/world_map_disk.hpp"
+#include "engine/visited_worlds.hpp"
+#include "engine/world_archive.hpp"
 #include "map/hud_layout.hpp"
 #include "map/interior_plan.hpp"
 #include "map/world_map_interior.hpp"
@@ -996,36 +998,13 @@ struct AtlasBake {
     State state = State::checking;
     bool disk_busy = true, rebuilding{}, detail_write_failed{};
 
-    void add_subtree(Id id) {
-        if (!plan.contains(id)) return;
-        if (id.level > plan.finest_level()) {
-            for (int x = 0; x < 2; ++x)
-                for (int z = 0; z < 2; ++z) add_subtree({id.level - 1, {2 * id.key.x + x, 2 * id.key.z + z}});
-        }
-        slots.emplace(id, order.size());
-        order.push_back(id);
-    }
-
-    AtlasBake(const zCBspTree& tree, std::uint64_t world) : identity(world) {
-        const auto& [first, last] = plan.bounds.front();
-        for (int x = first.x; x <= last.x; ++x)
-            for (int z = first.z; z <= last.z; ++z) add_subtree({plan.overview_level, {x, z}});
-        TileFingerprint hash;
-        // Include the decoration rendering revision in the atlas and detail tile keys.
-        hash.add(2); // Cull the large tree's underside canopy faces in models and the world mesh.
-        hash.add(tree.numPolys);
-        hash.add(tree.numLeafs);
-        hash.add(zFILE_VDFS::s_physical_first != 0);
-        for (int axis = 0; axis < 3; ++axis) {
-            hash.add(std::bit_cast<std::uint32_t>(tree.bspRoot->bbox3D.mins[axis]));
-            hash.add(std::bit_cast<std::uint32_t>(tree.bspRoot->bbox3D.maxs[axis]));
-        }
-        for (const auto& id : order) {
-            hash.add(id.level);
-            hash.add(id.key.x);
-            hash.add(id.key.z);
-        }
-        revision = hash.value;
+    AtlasBake(const zCBspTree& tree, std::uint64_t world) : order(plan.archive_order()), identity(world) {
+        for (std::size_t i = 0; i < order.size(); ++i) slots.emplace(order[i], i);
+        const auto& box = tree.bspRoot->bbox3D;
+        const WorldGeometry geometry{unsigned(tree.numPolys), unsigned(tree.numLeafs),
+            copy_vector(box.mins), copy_vector(box.maxs)};
+        revision = geometry.revision(zFILE_VDFS::s_physical_first != 0, order);
+        visits::current.at(identity).revision = revision;
         open_atlas_archive(identity, revision, order.size());
     }
 
@@ -1201,6 +1180,24 @@ struct AtlasBake {
 };
 
 std::optional<AtlasBake> atlas_bake;
+std::optional<Capture> visit_preview;
+
+// Keep a small, portable fallback for indoor worlds and unfinished or evicted archives.
+void prepare_visit_preview(const zCBspTree& tree, std::uint64_t id) {
+    auto it = visits::current.find(id);
+    if (it == visits::current.end() || !it->second.preview.empty()) return;
+    auto& visit = it->second;
+    if (!visit_preview) {
+        const auto region = visit.region();
+        visit_preview.emplace(Vec3{float(region.x), 0, float(region.z)}, Vec3{}, false, region.radius, true);
+        visit_preview->detailed = false; // Use small texture mips for the single-page fallback.
+        visit_preview->fingerprint = false;
+    }
+    if (visit_preview->step_tile(tree, Clock::now() + std::chrono::microseconds(200), true)) {
+        visit.preview = std::move(visit_preview->preview).take_pixels();
+        visit_preview.reset();
+    }
+}
 bool atlas_start_failed{};
 
 void prepare_atlas(oCWorld& world, Vec3 origin, Clock::time_point deadline) noexcept {
@@ -1344,6 +1341,7 @@ void reset_tile_capture() noexcept {
     world_interior_job.reset();
     reset_world_map_interiors();
     atlas_bake.reset();
+    visit_preview.reset();
     atlas_start_failed = false;
     discard_atlas_disk_work();
     tile_job.reset();
@@ -1478,6 +1476,7 @@ void update_union_hud_probe() noexcept {
         }
         if (update_world_map(*world, origin, heading)) {
             update_union_hud_zoom_input(false);
+            if (browsing_world()) return;
             const auto start = Clock::now();
             const bool surface = tree.bspTreeMode != zBSP_MODE_INDOOR;
             if (world_map_shows_interior())
@@ -1485,6 +1484,7 @@ void update_union_hud_probe() noexcept {
             if (surface) prepare_atlas(*world, origin, start + std::chrono::milliseconds(4));
             return;
         }
+        if (!ogame->IsOnPause() && !zrenderer->GetSurfaceLost()) prepare_visit_preview(tree, exploration_world);
     } catch (...) {
         close_world_map();
         pause_world_map_autorun();
