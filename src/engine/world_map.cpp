@@ -64,6 +64,7 @@ constexpr Rgb search_icon_color{232, 198, 139}; // Match the visible ink of the 
 constexpr char search_label[] = "Find a character";
 constexpr int search_icon_size = 16, search_icon_gap = 7, search_button_padding = 11;
 constexpr std::array npc_filter_labels{"Non-enemies", "Enemies"};
+constexpr int filter_padding = 8, filter_text_offset = filter_padding + 12 + 6;
 
 struct AtlasTile {
     HudTilePixels pixels;
@@ -609,20 +610,25 @@ SearchLayout search_layout(zCFont* font) {
     const auto field_height = (std::max)(24, font_height + 4);
     const int preferred_button_width = 2 * search_button_padding + search_icon_size + search_icon_gap +
         text_width(font, tr(search_label));
-    const auto button_width = (std::min)(port.width(), double(preferred_button_width));
+    const auto button_width = (std::min)(port.width() - 12, double(preferred_button_width));
     const MapRect button{port.right - button_width - 6, 6, port.right - 6, double(6 + field_height)};
     constexpr double filter_gap = 4;
-    const double non_hostile_width = text_width(font, tr(npc_filter_labels[0])) + 31;
-    const double hostile_width = text_width(font, tr(npc_filter_labels[1])) + 31;
+    const auto filter_width = [&](int index) {
+        return double(filter_text_offset + text_width(font, tr(npc_filter_labels[index])) + filter_padding);
+    };
+    const double non_hostile_width = filter_width(0);
+    const double hostile_width = filter_width(1);
     const auto filters_width = non_hostile_width + filter_gap + hostile_width;
     const bool filters_in_header = button.left - port.left >= filters_width + 300;
     const double filter_right = filters_in_header ? button.left - 10 : port.right - 6;
     const double filter_top = filters_in_header ? button.top : button.bottom + 5;
-    const double filter_left = (std::max)(port.left + 6, filter_right - filters_width);
-    const double second_filter = filter_right - (std::min)(hostile_width, (filter_right - filter_left) * 0.45);
+    const bool stacked = filters_width > port.width() - 12;
+    const double first_right = stacked ? filter_right : filter_right - hostile_width - filter_gap;
+    const double filter_left = first_right - non_hostile_width;
+    const double second_top = stacked ? filter_top + field_height + filter_gap : filter_top;
     const std::array filters{
-        MapRect{filter_left, filter_top, second_filter - filter_gap, filter_top + field_height},
-        MapRect{second_filter, filter_top, filter_right, filter_top + field_height},
+        MapRect{filter_left, filter_top, first_right, filter_top + field_height},
+        MapRect{filter_right - hostile_width, second_top, filter_right, second_top + field_height},
     };
     const double title_right = (filters_in_header ? filter_left : button.left) - 8;
     const auto panel_top = filters.back().bottom + 6;
@@ -666,7 +672,8 @@ MapRect interior_button(zCFont* font, const SearchLayout& search) {
     const double height = bottom_map_button_row(font).height();
     double y = port.top + 11 + height;
     const double width = (std::max)(text_width(font, tr("Surface")), text_width(font, tr("Interior"))) + 22;
-    if (search.filters.front().bottom > y && x + width > search.filters.front().left - 4) y += height + 4;
+    for (const auto& filter : search.filters)
+        if (filter.bottom > y && x + width > filter.left - 4) y = filter.bottom + 4;
     return {x, y, (std::min)(x + width, port.right - 6), y + height};
 }
 
@@ -1914,7 +1921,7 @@ void draw_npc_search(zCFont* font, const SearchLayout& layout) {
     for (std::size_t i = 0; i < layout.filters.size(); ++i) {
         const auto& rect = layout.filters[i];
         fill(rect, rect.contains(cursor) ? search_highlight : shadow);
-        const double x = rect.left + 7, y = std::floor((rect.top + rect.bottom - 12) / 2);
+        const double x = rect.left + filter_padding, y = std::floor((rect.top + rect.bottom - 12) / 2);
         fill({x, y, x + 12, y + 12}, brass);
         fill({x + 1, y + 1, x + 11, y + 11}, ink);
         if (map_npc_category_visible(i == 1)) {
@@ -1946,7 +1953,8 @@ void draw_npc_search(zCFont* font, const SearchLayout& layout) {
         ivory, int(button.right) - search_button_padding);
     for (std::size_t i = 0; i < layout.filters.size(); ++i) {
         const auto& rect = layout.filters[i];
-        draw_text(font, int(rect.left) + 25, text_y(rect), tr(npc_filter_labels[i]), ivory, int(rect.right) - 4);
+        draw_text(font, int(rect.left) + filter_text_offset, text_y(rect), tr(npc_filter_labels[i]),
+            ivory, int(rect.right) - filter_padding);
     }
     if (!npc_search.open) return;
 

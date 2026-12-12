@@ -5,9 +5,10 @@
 int main() {
     using namespace bettermap::language;
     using namespace std::literals;
-    initialize("POL", "auto");
-    if (display_name() != "Auto (Polski)" || tr("Language") != "J\xEAzyk"sv) return 1;
-    if (cycle(-1) != "hu"sv || cycle(1) != "auto"sv || tr("Enemies") != "Wrogowie"sv) return 2;
+    const auto saved = initialize("POL", "");
+    if (saved != "pl"sv || display_name() != "Polski" || tr("Language") != "J\xEAzyk"sv) return 1;
+    if (initialize("ENG", saved) != "pl"sv || tr("Enemies") != "Wrodzy"sv || tr("Non-enemies") != "Niewrodzy"sv) return 2;
+    if (initialize("POL", "auto") != "pl"sv || cycle(-1) != "en"sv || cycle(-1) != "hu"sv) return 9;
     for (auto code : {"en", "pl", "de", "ru", "uk", "cs", "es", "it", "fr", "hu"}) {
         if (cycle(1) != std::string_view(code)) return 3;
         const auto name = display_name();
@@ -20,8 +21,7 @@ int main() {
         }
     }
     for (auto code : {"", "xyz", "pt-BR"}) {
-        initialize(code, "auto");
-        if (display_name() != "Auto (English)" || tr("Language") != "Language"sv) return 5;
+        if (initialize(code, "") != "en"sv || display_name() != "English" || tr("Language") != "Language"sv) return 5;
     }
     initialize("RUS", "auto");
     if (tr("Map") != "\xCA\xE0\xF0\xF2\xE0"sv) return 6;

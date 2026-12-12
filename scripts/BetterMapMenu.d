@@ -86,7 +86,7 @@ instance MenuItem_Settings_Language(BetterMapOptionLabel)
 
 instance MenuItem_Settings_LanguageValue(MinimapKeyValue)
 {
-    text[0] = "Auto";
+    text[0] = "English";
     posy = 680;
 };
 

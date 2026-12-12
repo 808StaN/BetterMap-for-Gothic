@@ -24,8 +24,7 @@ constexpr std::wstring_view catalog[]{
 #include "catalog.inc"
 };
 constexpr int count = int(std::size(languages));
-constexpr int automatic = -1;
-int detected{}, selected = automatic;
+int detected{}, selected{};
 std::string label;
 std::map<std::string, std::string, std::less<>> translations;
 
@@ -103,28 +102,28 @@ std::string encode(std::wstring_view text) {
 }
 
 void refresh() {
-    const int active = selected == automatic ? detected : selected;
-    label = encode(languages[active].name);
-    if (selected == automatic) label = "Auto (" + label + ")";
+    label = encode(languages[selected].name);
     translations.clear();
     for (auto row : catalog) {
         const auto key = field(row, 0);
-        const auto value = field(row, active);
+        const auto value = field(row, selected);
         if (!value.empty()) translations.emplace(encode(key), encode(value));
     }
 }
 }
 
-void initialize(std::string_view game, std::string_view preference) {
+const char* initialize(std::string_view game, std::string_view preference) {
+    // The installed font's code page still matters after a manual selection.
     detected = identify(game);
-    selected = preference.empty() || preference == "auto" ? automatic : identify(preference);
+    selected = preference.empty() || preference == "auto" ? detected : identify(preference);
     refresh();
+    return languages[selected].code;
 }
 
 const char* cycle(int direction) {
-    selected = (selected + 1 + direction + count + 1) % (count + 1) - 1;
+    selected = (selected + direction + count) % count;
     refresh();
-    return selected == automatic ? "auto" : languages[selected].code;
+    return languages[selected].code;
 }
 
 const std::string& display_name() { return label; }

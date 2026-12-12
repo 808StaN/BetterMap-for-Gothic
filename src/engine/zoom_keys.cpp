@@ -280,8 +280,12 @@ void install_zoom_key_menu_hook() noexcept {
         GetPrivateProfileStringW(L"CORE", L"Language", L"", value, 32, path);
         WideCharToMultiByte(CP_UTF8, 0, value, -1, game, sizeof(game), nullptr, nullptr);
     }
-    const auto preference = zoptions ? zoptions->ReadString(zSTRING("BetterMap"), "Language", "auto") : zSTRING("auto");
-    language::initialize(game, preference.Length() ? preference.ToChar() : "auto");
+    const zSTRING section("BetterMap");
+    const auto preference = zoptions && zoptions->EntryExists(section, "Language")
+        ? zoptions->ReadString(section, "Language", "") : zSTRING("");
+    const std::string_view saved = preference.Length() ? preference.ToChar() : "";
+    const auto code = language::initialize(game, saved);
+    if (zoptions && saved != code) zoptions->WriteString(section, "Language", zSTRING(code), 0);
     original_menu_event = reinterpret_cast<MenuEvent>(SIGNATURE_OF(&zCMenu::HandleEvent));
     original_menu_render = reinterpret_cast<SettingsMenuRender>(SIGNATURE_OF(&zCMenu::Render));
     hook_installed = configure_hook(true);
