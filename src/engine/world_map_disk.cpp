@@ -34,6 +34,7 @@ struct Command {
     std::vector<std::size_t> requested;
     minimap::WorldMapTileId detail{};
     bool read_only{};
+    std::vector<minimap::WorldMapTileId> details;
 };
 
 struct DetailHeader {
@@ -51,6 +52,7 @@ class Archive {
     Header header_{};
 
     void close() {
+        path_.clear();
         input_.close();
         input_.clear();
         output_.close();
@@ -120,6 +122,7 @@ class Archive {
     }
 
     fs::path detail_path(minimap::WorldMapTileId id, bool create) const {
+        if (path_.empty()) return {};
         auto directory = path_;
         directory.replace_extension(L".detail");
         if (create) fs::create_directory(directory);
@@ -129,17 +132,18 @@ class Archive {
             std::to_wstring(id.key.z) + L".tile");
     }
 
-    HudTilePixels read_detail(minimap::WorldMapTileId id) const {
+    HudTilePixels read_detail(minimap::WorldMapTileId id, bool historical = false) const {
         const auto file = detail_path(id, false);
         if (file.empty()) return {};
         std::ifstream input(file, std::ios::binary);
         DetailHeader header{};
         if (!input.read(reinterpret_cast<char*>(&header), sizeof(header)) || header.version != detail_version ||
-                header.assets != header_.assets || header.revision != header_.revision ||
+                (!historical && header.assets != header_.assets) || header.revision != header_.revision ||
                 header.level != id.level || header.x != id.key.x || header.z != id.key.z) return {};
         auto pixels = std::make_shared<std::vector<minimap::Rgb>>(tile_pixels);
         if (!input.read(reinterpret_cast<char*>(pixels->data()), tile_bytes) ||
                 header.checksum != map_tile_checksum(*pixels)) return {};
+        if (historical) return pixels;
         input.close();
         std::error_code error;
         fs::last_write_time(file, fs::file_time_type::clock::now(), error);
@@ -211,7 +215,9 @@ public:
             return {command.operation, open_existing(), true};
         case AtlasDiskOperation::read_detail: {
             AtlasDiskResult result{command.operation, true};
-            result.detail = read_detail(command.detail);
+            if (command.read_only) {
+                for (auto id : command.details) result.details.emplace_back(id, read_detail(id, true));
+            } else result.detail = read_detail(command.detail);
             return result;
         }
         case AtlasDiskOperation::write_detail:
@@ -284,7 +290,54 @@ public:
 
 AtlasDisk* disk{};
 AtlasDisk* browser{};
+
+constexpr auto portrait_count = npc_portrait_size * npc_portrait_size;
+constexpr auto portrait_bytes = portrait_count * sizeof(std::uint32_t);
+
+std::uint64_t portrait_hash(std::span<const std::uint32_t> pixels) {
+    TileFingerprint hash;
+    for (auto pixel : pixels) hash.add(pixel);
+    return hash.value;
 }
+
+fs::path portrait_path(std::uint64_t key, bool create) {
+    wchar_t directory[32768];
+    if (!system_path(directory, ARRAYSIZE(directory), L"BetterMapPortraits")) return {};
+    if (create) fs::create_directory(directory);
+    const auto flags = GetFileAttributesW(directory);
+    if (flags == INVALID_FILE_ATTRIBUTES || (flags & FILE_ATTRIBUTE_REPARSE_POINT)) return {};
+    return fs::path(directory) / (std::to_wstring(key) + L".argb");
+}
+}
+
+std::vector<std::uint32_t> read_cached_portrait(std::uint64_t key) noexcept try {
+    if (!key) return {};
+    std::ifstream input(portrait_path(key, false), std::ios::binary | std::ios::ate);
+    if (!input || input.tellg() != portrait_bytes) return {};
+    input.seekg(0);
+    std::vector<std::uint32_t> pixels(portrait_count);
+    if (!input.read(reinterpret_cast<char*>(pixels.data()), portrait_bytes) || portrait_hash(pixels) != key)
+        return {};
+    return pixels;
+} catch (...) { return {}; }
+
+std::uint64_t cache_portrait(std::span<const std::uint32_t> pixels) noexcept try {
+    if (pixels.size() != portrait_count) return 0;
+    const auto key = portrait_hash(pixels);
+    const auto file = portrait_path(key, true);
+    if (file.empty()) return 0;
+    if (fs::exists(file) && !read_cached_portrait(key).empty()) return key;
+    const auto temporary = file.parent_path() / (std::to_wstring(GetCurrentProcessId()) + L".tmp");
+    const auto out = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (out == INVALID_HANDLE_VALUE) return 0;
+    DWORD written{};
+    const bool ok = WriteFile(out, pixels.data(), portrait_bytes, &written, nullptr) && written == portrait_bytes;
+    CloseHandle(out);
+    if (ok && MoveFileExW(temporary.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING)) return key;
+    DeleteFileW(temporary.c_str());
+    return 0;
+} catch (...) { return 0; }
 
 void open_atlas_archive(std::uint64_t world, std::uint64_t revision, std::size_t slots, bool rebuild) {
     if (!disk) disk = new AtlasDisk;
@@ -329,6 +382,12 @@ void open_visited_atlas(std::uint64_t world, std::uint64_t revision, std::size_t
 void read_visited_tiles(std::vector<std::size_t> slots) {
     Command command{AtlasDiskOperation::read};
     command.requested = std::move(slots);
+    browser->submit(std::move(command));
+}
+void read_visited_details(std::vector<minimap::WorldMapTileId> ids) {
+    Command command{AtlasDiskOperation::read_detail};
+    command.read_only = true;
+    command.details = std::move(ids);
     browser->submit(std::move(command));
 }
 std::optional<AtlasDiskResult> take_visited_result() { return browser ? browser->take() : std::nullopt; }

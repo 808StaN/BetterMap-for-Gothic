@@ -6,6 +6,7 @@
 #include "engine/exploration.hpp"
 #include "engine/world_map_pins.hpp"
 #include "engine/visited_worlds.hpp"
+#include "engine/world_map_portrait.hpp"
 #include "engine/tile_disk_cache.hpp"
 
 #include <filesystem>
@@ -156,7 +157,7 @@ void __fastcall on_save(oCSavegameManager* manager, void*, int slot, oCSavegameI
                 log_line("world-map: could not save custom pins");
             if (!write_progress(directory, *stamp)) log_line("exploration: could not save discoveries");
             if (current_world && visits::current.contains(*current_world))
-                visits::snapshot(visits::current.at(*current_world), map_npcs());
+                visits::snapshot(visits::current.at(*current_world), map_npcs(), map_npc_portrait_key);
             if (!write_sidecar(directory, worlds_filename, [&](auto& out) {
                     return visits::write(out, *stamp, visits::current);
                 })) log_line("world-map: could not save visited worlds");

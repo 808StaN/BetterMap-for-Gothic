@@ -92,6 +92,16 @@ void log_line(const char* line) noexcept { std::fprintf(stderr, "%s\n", line); }
 
 int main() try {
     TestInstallation installation;
+    std::vector<std::uint32_t> face(npc_portrait_size * npc_portrait_size, 0xffaa1100u);
+    const auto key = cache_portrait(face);
+    check(key && read_cached_portrait(key) == face && cache_portrait(face) == key,
+        "portrait did not survive a disk round trip or share its content key");
+    const auto portrait_path = system_directory / L"BetterMapPortraits" / (std::to_wstring(key) + L".argb");
+    std::fstream(portrait_path, std::ios::in | std::ios::out | std::ios::binary).put('x');
+    check(read_cached_portrait(key).empty() && cache_portrait(face) == key && read_cached_portrait(key) == face,
+        "corrupted portrait was accepted or not repaired");
+    face[0] = 0;
+    check(cache_portrait(face) != key, "different appearances shared a portrait");
     constexpr std::uint64_t world = 4567;
     constexpr std::uint64_t geometry = 9876;
     constexpr minimap::TileKey original{-4, 17};
@@ -196,10 +206,26 @@ int main() try {
     read_atlas_detail(zoom_detail);
     const auto detail = await_atlas(AtlasDiskOperation::read_detail).detail;
     check(detail && *detail == *atlas_pixels, "local detail did not survive a worker restart");
+    open_visited_atlas(world, geometry, 2);
+    check(browser_result().ready, "browser could not open world with saved detail");
+    read_visited_details({{-3, original}, zoom_detail});
+    const auto finer = browser_result();
+    check(finer.ok && finer.details.size() == 2 && !finer.details[0].second &&
+        finer.details[1].first == zoom_detail && finer.details[1].second &&
+        *finer.details[1].second == *atlas_pixels, "a missing detail level blocked another visited zoom level");
+    discard_visited_atlas();
     open_atlas_archive(world, geometry + 1, 2);
     check(!await_atlas(AtlasDiskOperation::open).ready, "atlas from a different world revision was accepted");
     read_atlas_detail(zoom_detail);
     check(!await_atlas(AtlasDiskOperation::read_detail).detail, "stale local detail was accepted for a different revision");
+    stop_atlas_disk();
+    fs::remove(system_directory / L"GothicMinimapAtlas" / (std::to_wstring(world) + L".atlas"));
+    open_visited_atlas(world, geometry, 2);
+    check(!browser_result().ready, "missing base archive should use the saved preview");
+    read_visited_details({zoom_detail});
+    const auto fallback = browser_result();
+    check(fallback.details.size() == 1 && fallback.details.front().second &&
+        *fallback.details.front().second == *atlas_pixels, "missing base atlas blocked cached detail over a preview");
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());

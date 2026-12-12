@@ -4,6 +4,8 @@ Click **World Map: …** at the top left of the full-screen map to browse worlds
 
 The list comes from world `.SAV` archives in that slot and new visits during play. `BetterMap.worlds` stores per-save snapshots, including NPC positions and a terrain preview. Older saves can use matching cached atlases. If no exploration data exists for a previously visited world, the browser shows terrain only, without marking it explored. **Revisit** means the plugin needs another visit to capture terrain.
 
+Zooming into a visited map loads previously cached detail tiles. New detail can only be captured in the active world. Generated NPC portraits are shared by image content in `System/BetterMapPortraits`; each saved NPC references its last available portrait. Snapshots from before portrait caching need another visit to populate those references.
+
 Native Union plugin for Gothic II: Night of the Raven 2.6 (fix) and The Chronicles of Myrtana, built with MSVC Win32. It provides a minimap and world map based on the loaded world's geometry.
 
 ## Installation and upgrades

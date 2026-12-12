@@ -218,6 +218,7 @@ std::set<std::uint64_t> unavailable_worlds;
 std::vector<AtlasKey> visit_order;
 std::map<AtlasKey, std::size_t> visit_slots;
 bool visit_busy{};
+bool visit_preview_only{};
 zCTexture* visit_texture{};
 
 std::span<const MapNpc> displayed_npcs() {
@@ -1104,7 +1105,6 @@ void read_pointer(int width, int height, const SearchLayout& search, MapRect mod
 }
 
 int finest_level() {
-    if (live) return pyramid->finest_level();
     return (std::min)(pyramid->finest_level(), minimap::world_map_local_finest_level);
 }
 
@@ -1515,6 +1515,16 @@ const NpcMarker* hovered_npc_group() {
     return it != npc_markers.end() && !it->others.empty() ? &*it : nullptr;
 }
 
+std::uint64_t hovered_portrait_key() {
+    if (!hovered_npc) return 0;
+    const auto* npc = displayed_npc(*hovered_npc);
+    if (npc && npc->portrait_key) return npc->portrait_key;
+    if (const auto* group = hovered_npc_group())
+        for (const auto id : group->others)
+            if (const auto* member = displayed_npc(id); member && member->portrait_key) return member->portrait_key;
+    return 0;
+}
+
 Point center_of(MapRect rect) {
     return {(rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2};
 }
@@ -1792,7 +1802,7 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     char details[32];
     std::snprintf(details, sizeof(details), "%.0f m", npc_distance(*npc));
     if (live) std::snprintf(details, sizeof(details), "Last seen");
-    const auto portrait = live ? std::nullopt : map_npc_portrait_texture(npc->id);
+    const auto portrait = live ? saved_portrait_texture(hovered_portrait_key()) : map_npc_portrait_texture(npc->id);
     const double width_ratio = portrait ? portrait->uv.width() : 0;
     int portrait_size = portrait ? npc_portrait_display_size(width_ratio) : 0;
     const auto& port = camera.viewport;
@@ -2651,6 +2661,7 @@ bool init_world(oCWorld& world) {
 void reset_browser_tiles() noexcept {
     discard_visited_atlas();
     visit_busy = false;
+    visit_preview_only = false;
     visit_slots.clear();
     visit_order.clear();
     release_texture(visit_texture);
@@ -2725,16 +2736,34 @@ void stream_visited_map() {
                 log_line("world-map: missing visited atlas; revisit required");
                 return;
             }
+            visit_preview_only = result->operation != AtlasDiskOperation::read_detail;
             log_line("world-map: visited atlas unavailable, using saved preview");
         }
         for (auto& [slot, pixels] : result->tiles) {
             const auto& id = visit_order.at(slot);
             set_world_map_tile(id.level, {id.key, std::move(pixels)});
         }
+        for (auto& [id, pixels] : result->details) {
+            if (pixels) set_world_map_tile(id.level, {id.key, std::move(pixels)});
+            else skip_world_map_detail(id);
+        }
     }
-    if (visit_slots.empty()) return;
-    const auto request = world_map_tile_request({});
+    if (visit_slots.empty() && !visit_preview_only) return;
+    auto request = world_map_tile_request({});
     if (!request) return;
+    std::ranges::stable_sort(request->keys, {}, [&](TileKey key) {
+        return std::abs(key.x - request->nearest.x) + std::abs(key.z - request->nearest.z);
+    });
+    if (request->level < pyramid->finest_level()) {
+        std::vector<AtlasKey> details;
+        for (const auto key : request->keys) {
+            details.push_back({request->level, key});
+            if (details.size() == 8) break;
+        }
+        read_visited_details(std::move(details));
+        visit_busy = true;
+        return;
+    }
     std::vector<std::size_t> slots;
     for (const auto key : request->keys) {
         const auto it = visit_slots.find({request->level, key});
@@ -2909,7 +2938,7 @@ void reset_world_map() noexcept {
     close_world_map();
     unavailable_worlds.clear();
     if (world_ready && visits::current.contains(world_identity)) {
-        try { visits::snapshot(visits::current.at(world_identity), map_npcs()); }
+        try { visits::snapshot(visits::current.at(world_identity), map_npcs(), map_npc_portrait_key); }
         catch (...) { log_line("world-map: could not remember NPCs"); }
     }
     release_textures();
@@ -3072,10 +3101,11 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     update_npc_markers();
     update_npc_hover(now, worlds_open || world_menu(font, search).covers(cursor) ||
         cursor_over_map_ui(search, interior_button(font, search), pins, controls_layout(font)));
-    if (live) return true;
-    prepare_map_npc_portrait(world, hovered_npc);
-    if (hovered_npc && now - npc_hover_since >= npc_hover_delay_ms)
-        upload_map_npc_portrait(*hovered_npc);
+    if (!live) prepare_map_npc_portrait(world, hovered_npc);
+    if (hovered_npc && now - npc_hover_since >= npc_hover_delay_ms) {
+        if (live) upload_saved_portrait(hovered_portrait_key());
+        else upload_map_npc_portrait(*hovered_npc);
+    }
     return true;
 }
 
@@ -3211,7 +3241,7 @@ std::optional<WorldMapTileRequest> world_map_tile_request(Vec3 hero) {
     for (int x = first.x; x <= last.x; ++x)
         for (int z = first.z; z <= last.z; ++z)
             if (!tiles.contains({overview_level, {x, z}})) overview.keys.push_back({x, z});
-    if (!overview.keys.empty()) return overview;
+    if (!visit_preview_only && !overview.keys.empty()) return overview;
     if (!view && camera_started) return {};
 
     const auto now = GetTickCount64();
@@ -3228,20 +3258,28 @@ std::optional<WorldMapTileRequest> world_map_tile_request(Vec3 hero) {
     };
 
     const int desired = detail_level(viewpoint), baseline = baseline_level(viewpoint);
-    if (baseline != overview_level && (tiles.size() < tile_limit || eviction_candidate(true) != tiles.end())) {
+    if (!visit_preview_only && baseline != overview_level && (tiles.size() < tile_limit || eviction_candidate(true) != tiles.end())) {
         if (auto request = missing(viewpoint, baseline, true)) return request;
     }
     if (tiles.size() >= tile_limit && eviction_candidate(false) == tiles.end()) return {};
 
-    if (view && viewpoint.zoom > 1) {
+    if (!visit_preview_only && view && viewpoint.zoom > 1) {
         const auto wider = wider_view(viewpoint);
         if (auto request = missing(wider, baseline_level(wider), true)) return request;
     }
     if (desired != baseline) {
         if (auto request = missing(viewpoint, desired, false)) return request;
+        // A visited world cannot generate a missing tile. Fill gaps from
+        // previously cached intermediate zoom levels before prefetching.
+        if (live)
+            for (int level = desired + 1; level < baseline; ++level)
+                if (auto request = missing(viewpoint, level, false)) return request;
     }
     if (view) {
-        if (const auto preview = zoom_preview()) return missing(*preview, detail_level(*preview), false);
+        if (const auto preview = zoom_preview()) {
+            const auto level = detail_level(*preview);
+            if (!visit_preview_only || level < pyramid->finest_level()) return missing(*preview, level, false);
+        }
     }
     return {};
 }

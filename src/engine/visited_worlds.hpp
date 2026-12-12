@@ -31,10 +31,11 @@ inline constexpr unsigned preview_size = minimap::Preview::detail_size * minimap
 inline constexpr unsigned max_worlds = 512, max_npcs = 100000;
 
 // Snapshot only values. The synthetic IDs index this visit, never live engine objects.
-inline void snapshot(World& world, std::span<const MapNpc> roster) {
+inline void snapshot(World& world, std::span<const MapNpc> roster, auto portrait_key) {
     world.npcs.assign(roster.begin(), roster.end());
     std::uintptr_t index = 0;
     for (auto& npc : world.npcs) {
+        npc.portrait_key = portrait_key(npc.id);
         npc.id = {++index, 0};
         npc.previous_position = npc.position;
     }
@@ -48,7 +49,7 @@ inline bool write(std::ostream& out, std::uint64_t fingerprint, const Registry& 
         put(std::uint32_t(value.size()));
         out.write(value.data(), value.size());
     };
-    put(0x31574d42u); // BMW1
+    put(0x32574d42u); // BMW2: per-NPC portrait content keys.
     put(fingerprint);
     // Unresolved legacy entries are rediscovered from the slot's native SAV files.
     put(std::uint32_t(std::ranges::count_if(worlds, [](const auto& pair) { return pair.second.bounds.width() > 0; })));
@@ -77,6 +78,7 @@ inline bool write(std::ostream& out, std::uint64_t fingerprint, const Registry& 
             put(npc.position);
             put(unsigned(npc.approximate));
             put(int(npc.attitude));
+            put(npc.portrait_key);
         }
     }
     return bool(out);
@@ -94,7 +96,7 @@ inline bool read(std::istream& in, std::uint64_t fingerprint, Registry& result) 
     };
     unsigned magic{}, count{}, remaining = max_npcs;
     std::uint64_t stamp{};
-    if (!get(magic) || magic != 0x31574d42u || !get(stamp) || stamp != fingerprint ||
+    if (!get(magic) || (magic != 0x31574d42u && magic != 0x32574d42u) || !get(stamp) || stamp != fingerprint ||
             !get(count) || count > max_worlds) return false;
     Registry loaded;
     for (unsigned i = 0; i < count; ++i) {
@@ -121,6 +123,7 @@ inline bool read(std::istream& in, std::uint64_t fingerprint, Registry& result) 
             if (!text(npc.name) || !get(p) || !get(approximate) || approximate > 1 || !get(attitude) ||
                     attitude > unsigned(MapNpcAttitude::hostile) || !(std::abs(p.x) < 1e8 &&
                     std::abs(p.y) < 1e8 && std::abs(p.z) < 1e8)) return false;
+            if (magic == 0x32574d42u && !get(npc.portrait_key)) return false;
             npc.id = {j + 1, 0};
             npc.search_key = minimap::npc_search_key(npc.name);
             npc.previous_position = p;

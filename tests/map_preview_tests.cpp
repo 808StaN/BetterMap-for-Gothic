@@ -52,7 +52,9 @@ int main() {
         world.bounds = {-2000, -3000, 1000, 0};
         world.preview.resize(visits::preview_size, {13, 30, 55});
         const MapNpc npc{{1234, 42}, "Mercenary", {}, {1, 2, 3}, {}, true, MapNpcAttitude::hostile};
-        visits::snapshot(world, std::span{&npc, 1});
+        visits::snapshot(world, std::span{&npc, 1}, [](MapNpcId id) {
+            return id.token == 1234 ? 0xfedcba9876543210ull : 0ull;
+        });
         worlds[2].name = "TWO";
         worlds[2].bounds = world.bounds;
         worlds[2].revision = 55;
@@ -60,7 +62,15 @@ int main() {
         check(visits::write(save, 33, worlds) && visits::read(save, 33, loaded) && loaded.size() == 2 &&
             loaded[2].revision == 55 && loaded[2].npcs.empty() && loaded[1].preview == world.preview &&
             loaded[1].npcs.size() == 1 && loaded[1].npcs[0].id.token == 1 && loaded[1].npcs[0].hostile() &&
+            loaded[1].npcs[0].portrait_key == 0xfedcba9876543210ull &&
             loaded[1].npcs[0].search_key == "mercenary", "restore world-specific snapshots without engine identities");
+        auto legacy = save.str();
+        legacy[3] = '1';
+        const auto key_offset = legacy.find("\x10\x32\x54\x76\x98\xba\xdc\xfe");
+        if (key_offset != legacy.npos) legacy.erase(key_offset, 8);
+        std::istringstream prior(legacy);
+        check(visits::read(prior, 33, loaded) && loaded.at(1).npcs.at(0).portrait_key == 0 &&
+            loaded.at(2).revision == 55, "older rosters remain readable without portrait keys");
         std::istringstream wrong(save.str()), truncated(save.str().substr(0, 200));
         check(!visits::read(wrong, 34, loaded) && !visits::read(truncated, 33, loaded) && loaded.size() == 2,
             "wrong save and truncated previews cannot replace a registry");

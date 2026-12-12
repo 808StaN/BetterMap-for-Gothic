@@ -31,6 +31,7 @@ constexpr std::size_t portrait_limit = 8192;
 struct Pixels {
     std::vector<std::uint32_t> argb;
     int first_column = npc_portrait_size, end_column{};
+    std::uint64_t key{};
 };
 struct CreatureAppearance {
     int instance;
@@ -585,6 +586,7 @@ void prepare_map_npc_portrait(oCWorld& world, std::optional<MapNpcId> preferred)
                 log_portrait_status(id, *npc, failure);
                 return;
             }
+            pixels.key = cache_portrait(pixels.argb);
             portrait.pixels = std::make_shared<const Pixels>(std::move(pixels));
             if (shared_portraits.size() >= portrait_limit)
                 std::erase_if(shared_portraits, [](const auto& entry) { return entry.second.expired(); });
@@ -598,15 +600,27 @@ void prepare_map_npc_portrait(oCWorld& world, std::optional<MapNpcId> preferred)
     }
 }
 
-std::optional<NpcPortraitTexture> map_npc_portrait_texture(MapNpcId id) noexcept {
-    if (!uploaded_texture || !uploaded_pixels || portrait_pixels(id) != uploaded_pixels) return {};
+std::uint64_t map_npc_portrait_key(MapNpcId id) noexcept {
+    const auto pixels = portrait_pixels(id);
+    return pixels ? pixels->key : 0;
+}
+
+static std::optional<NpcPortraitTexture> uploaded_portrait() noexcept {
+    if (!uploaded_texture || !uploaded_pixels) return {};
     constexpr double side = npc_portrait_size;
     return NpcPortraitTexture{uploaded_texture, {uploaded_pixels->first_column / side, 0,
         uploaded_pixels->end_column / side, 1}};
 }
 
-void upload_map_npc_portrait(MapNpcId id) {
-    const auto pixels = portrait_pixels(id);
+std::optional<NpcPortraitTexture> map_npc_portrait_texture(MapNpcId id) noexcept {
+    return portrait_pixels(id) == uploaded_pixels ? uploaded_portrait() : std::nullopt;
+}
+
+std::optional<NpcPortraitTexture> saved_portrait_texture(std::uint64_t key) noexcept {
+    return key && uploaded_pixels && uploaded_pixels->key == key ? uploaded_portrait() : std::nullopt;
+}
+
+static void upload_pixels(const std::shared_ptr<const Pixels>& pixels) {
     const auto now = GetTickCount64();
     if (!pixels || pixels == uploaded_pixels || now < next_upload || zrenderer->GetSurfaceLost()) return;
     // The uploader consumes the reusable texture if locking or uploading fails.
@@ -618,6 +632,26 @@ void upload_map_npc_portrait(MapNpcId id) {
         release_map_npc_portrait_texture();
         next_upload = now + 500;
     }
+}
+
+void upload_map_npc_portrait(MapNpcId id) { upload_pixels(portrait_pixels(id)); }
+
+void upload_saved_portrait(std::uint64_t key) {
+    if (!key || saved_portrait_texture(key) || GetTickCount64() < next_upload || zrenderer->GetSurfaceLost()) return;
+    Pixels pixels{read_cached_portrait(key)};
+    if (pixels.argb.empty()) {
+        next_upload = GetTickCount64() + 500;
+        return;
+    }
+    pixels.key = key;
+    for (std::size_t i = 0; i < pixels.argb.size(); ++i) {
+        if (!(pixels.argb[i] >> 24)) continue;
+        const int x = int(i % npc_portrait_size);
+        pixels.first_column = (std::min)(pixels.first_column, x);
+        pixels.end_column = (std::max)(pixels.end_column, x + 1);
+    }
+    if (pixels.end_column > pixels.first_column)
+        upload_pixels(std::make_shared<const Pixels>(std::move(pixels)));
 }
 
 void release_map_npc_portrait_texture() noexcept {

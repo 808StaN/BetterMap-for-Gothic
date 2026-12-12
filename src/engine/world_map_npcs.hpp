@@ -27,6 +27,7 @@ struct MapNpc {
     minimap::Vec3 position, previous_position;
     bool approximate;
     MapNpcAttitude attitude = MapNpcAttitude::neutral;
+    std::uint64_t portrait_key{}; // Content key in a saved roster; never an engine address.
 
     bool hostile() const noexcept { return attitude == MapNpcAttitude::hostile; }
     minimap::Point on_map() const { return {position.x, -position.z}; }
