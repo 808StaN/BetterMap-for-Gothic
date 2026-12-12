@@ -2253,6 +2253,10 @@ public:
         // A pre-plugin slot can have a baked atlas but no discoveries at all.
         // Show its terrain without manufacturing exploration or revealing NPCs.
         if (exploration_enabled() && (!live || exploration_tiles())) {
+            // Feather tiles also contain opaque texels. Draw them first so their
+            // vertex tint cannot replace the RGB565 background in hidden cells.
+            for (const auto& [key, edge] : fog_textures)
+                if (edge.ready) draw_terrain_tile(edge.texture, minimap::hud_tile_region(key), map_background);
             renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
             try {
                 draw_exploration_fog(renderer, now);
@@ -2260,8 +2264,6 @@ public:
                 fill_map_background(port);
             }
             renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
-            for (const auto& [key, edge] : fog_textures)
-                if (edge.ready) draw_terrain_tile(edge.texture, minimap::hud_tile_region(key), map_background);
         }
         for (const auto& marker : npc_markers)
             draw_map_npc(renderer, *white, npc_marker, marker.point, npc_marker_radius, marker.attitude);
@@ -2391,7 +2393,7 @@ void prepare_fog_textures(MapRect visible, std::uint64_t now) {
                 // Keep the opaque side of the border opaque through bilinear texture filtering.
                 const auto alpha = fog.at(column, row) == 255 ? 255 :
                     fog.feather(column, row, (x % cell + 0.5) / cell, (y % cell + 0.5) / cell);
-                // Tint the white opacity mask at draw time, like the opaque map background.
+                // Tint the white opacity mask at draw time to avoid quantizing RGB to four bits.
                 pixels[y * side + x] = (alpha << 24) | 0x00ffffffu;
             }
         }
