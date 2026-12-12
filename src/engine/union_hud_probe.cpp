@@ -274,8 +274,16 @@ void save_zoom_option() noexcept {
 using minimap::HudRotation;
 using minimap::Point;
 
+float hud_depth() noexcept {
+#ifndef __G1
+    // Match G2A zCView::Blit for foreground views, including the no-camera fallback.
+    if (const auto* camera = zCCamera::activeCam) return camera->nearClipZ + 1.0f;
+#endif
+    return 1.0f;
+}
+
 zTRndSimpleVertex hud_vertex(Point position, Point uv, zCOLOR color = zCOLOR(255, 255, 255, 255)) {
-    return {zVEC2(float(position.x), float(position.y)), 1.0f, zVEC2(float(uv.x), float(uv.y)), color};
+    return {zVEC2(float(position.x), float(position.y)), hud_depth(), zVEC2(float(uv.x), float(uv.y)), color};
 }
 
 void draw_hud_quad(zCRenderer& renderer, zCTexture* texture, Point center, double half, HudRotation rotation) {
@@ -350,7 +358,7 @@ void draw_compass_labels(zCRenderer& renderer, zCFont* font, Point center, doubl
         const double x = center.x + direction.x * radius - width / 2.0;
         const double y = center.y + direction.y * radius - font_height / 2.0;
         renderer.DrawTile(texture, zVEC2(float(x), float(y)),
-            zVEC2(float(x + width), float(y + font_height)), 1.0f, uv1, uv2, zCOLOR(255, 242, 207, 255));
+            zVEC2(float(x + width), float(y + font_height)), hud_depth(), uv1, uv2, zCOLOR(255, 242, 207, 255));
     }
 }
 
@@ -495,7 +503,7 @@ public:
                 if (dx * dx + dy * dy > reach * reach) continue;
                 const auto offset = rotation.to_screen({dx * pixels_per_unit, dy * pixels_per_unit});
                 draw_map_npc(renderer, *navigation_ink, npc_marker, {center.x + offset.x, center.y + offset.y}, radius,
-                    npc.attitude);
+                    npc.attitude, hud_depth());
             }
         }
         draw_minimap_pins(center, edge, pixels_per_unit, rotation, navigation.custom_pin);

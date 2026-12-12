@@ -43,5 +43,5 @@ double map_npc_marker_fraction() noexcept;
 const MapNpc* find_map_npc(MapNpcId id) noexcept;
 zCTexture* upload_map_npc_marker();
 void draw_map_npc(zCRenderer& renderer, zCTexture& white, zCTexture* marker, minimap::Point center, float radius,
-    MapNpcAttitude attitude);
+    MapNpcAttitude attitude, float depth = 1.0f);
 }

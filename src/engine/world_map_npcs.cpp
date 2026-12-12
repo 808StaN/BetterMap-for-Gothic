@@ -308,27 +308,27 @@ zCTexture* upload_map_npc_marker() {
 }
 
 void draw_map_npc(zCRenderer& renderer, zCTexture& white, zCTexture* marker, minimap::Point center, float radius,
-        MapNpcAttitude attitude) {
+        MapNpcAttitude attitude, float depth) {
     const float x = float(center.x), y = float(center.y);
     const auto [r, g, b] = marker_colors[static_cast<std::size_t>(attitude)];
     const zCOLOR color(r, g, b, 255);
     if (marker) {
         const auto half = radius * (marker_side / (2.f * marker_radius));
         zTRndSimpleVertex vertices[]{
-            {zVEC2(x - half, y - half), 1.0f, zVEC2(0, 0), color},
-            {zVEC2(x + half, y - half), 1.0f, zVEC2(1, 0), color},
-            {zVEC2(x + half, y + half), 1.0f, zVEC2(1, 1), color},
-            {zVEC2(x - half, y + half), 1.0f, zVEC2(0, 1), color},
+            {zVEC2(x - half, y - half), depth, zVEC2(0, 0), color},
+            {zVEC2(x + half, y - half), depth, zVEC2(1, 0), color},
+            {zVEC2(x + half, y + half), depth, zVEC2(1, 1), color},
+            {zVEC2(x - half, y + half), depth, zVEC2(0, 1), color},
         };
         renderer.DrawPolySimple(marker, vertices, int(std::size(vertices)));
         return;
     }
     const auto diamond = [&](float size, zCOLOR color) {
         zTRndSimpleVertex vertices[]{
-            {zVEC2(x, y - size), 1.0f, zVEC2(0.5f, 0.5f), color},
-            {zVEC2(x + size, y), 1.0f, zVEC2(0.5f, 0.5f), color},
-            {zVEC2(x, y + size), 1.0f, zVEC2(0.5f, 0.5f), color},
-            {zVEC2(x - size, y), 1.0f, zVEC2(0.5f, 0.5f), color},
+            {zVEC2(x, y - size), depth, zVEC2(0.5f, 0.5f), color},
+            {zVEC2(x + size, y), depth, zVEC2(0.5f, 0.5f), color},
+            {zVEC2(x, y + size), depth, zVEC2(0.5f, 0.5f), color},
+            {zVEC2(x - size, y), depth, zVEC2(0.5f, 0.5f), color},
         };
         renderer.DrawPolySimple(&white, vertices, int(std::size(vertices)));
     };
