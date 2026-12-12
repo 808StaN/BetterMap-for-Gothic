@@ -7,6 +7,7 @@ param(
     [Parameter(ParameterSetName='UnionBmp')][switch]$UnionBmp,
     [Parameter(ParameterSetName='UnionPair')][switch]$UnionPair,
     [Parameter(ParameterSetName='UnionHud')][switch]$UnionHud,
+    [Parameter(ParameterSetName='G2AHud')][switch]$G2AHud,
     [Parameter(ParameterSetName='G1Diagnostic')][switch]$G1Diagnostic,
     [Parameter(ParameterSetName='G1Hud')][switch]$G1Hud
 )
@@ -39,12 +40,18 @@ if ($G1Diagnostic -or $G1Hud) {
 } elseif ($UnionPair) {
     $PluginPath = Join-Path $BuildRoot "union-pair\Release\$PluginName"
     $volumeName = 'BetterMap-UnionPair.vdf'
+} elseif ($G2AHud) {
+    $PluginPath = Join-Path $BuildRoot "union-hud\Release\$PluginName"
+    $volumeName = 'BetterMap-G2A.vdf'
 } elseif ($UnionHud) {
+    $BuildRoot = Join-Path $RepoRoot 'build\mp-x86'
     $PluginPath = Join-Path $BuildRoot "union-hud\Release\$PluginName"
     $volumeName = 'BetterMap.vdf'
 }
 if (-not (Test-Path -LiteralPath $PluginPath -PathType Leaf)) {
-    $build = if ($G1Diagnostic -or $G1Hud) { 'build.ps1 -Game G1' } else { 'build.ps1' }
+    $build = if ($UnionHud) { 'build.ps1 -Game MP' }
+        elseif ($G1Diagnostic -or $G1Hud) { 'build.ps1 -Game G1' }
+        else { 'build.ps1' }
     throw "Missing '$PluginPath'. Run $build first."
 }
 
@@ -52,7 +59,7 @@ $stage = Join-Path $BuildRoot ('vdf-' + [guid]::NewGuid().ToString('N'))
 try {
     $autorun = [IO.Directory]::CreateDirectory((Join-Path $stage 'System\Autorun'))
     [IO.File]::Copy($PluginPath, (Join-Path $autorun.FullName $PluginName))
-    if ($UnionHud -or $G1Hud) {
+    if ($UnionHud -or $G1Hud -or $G2AHud) {
         [IO.File]::Copy((Join-Path $PSScriptRoot 'BetterMapMenu.d'),
             (Join-Path $autorun.FullName 'BetterMapMenu.d'))
     }

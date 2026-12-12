@@ -42,17 +42,11 @@ public:
 
 namespace {
 
-#ifdef __G1
-constexpr auto target_engine = Engine_G1;
-
-#ifndef GOTHIC_MINIMAP_UNION_HUD
+#if defined(__G1) && !defined(GOTHIC_MINIMAP_UNION_HUD)
 void __cdecl on_g1_init() { log_line("union-loop: Game_Init (G1)"); }
 void __cdecl on_g1_new_game() { log_line("union-loop: Game_LoadEnd_NewGame (G1)"); }
 void __cdecl on_g1_load_save() { log_line("union-loop: Game_LoadEnd_SaveGame (G1)"); }
 void __cdecl on_g1_change_level() { log_line("union-loop: Game_LoadEnd_ChangeLevel (G1)"); }
-#endif
-#else
-constexpr auto target_engine = Engine_G2A;
 #endif
 
 #ifdef GOTHIC_MINIMAP_UNION_BSP
@@ -93,15 +87,6 @@ void sample_bsp_once() {
     std::snprintf(message, sizeof(message), "union-bsp: sample %s; leaves=%d/%d references=%d valid_polygon_refs=%d",
         valid_polygons ? "readable" : "inconclusive", leaves, tree.numLeafs, references, valid_polygons);
     log_line(message);
-}
-#endif
-
-#if defined(GOTHIC_MINIMAP_UNION_BSP) || defined(GOTHIC_MINIMAP_UNION_BMP)
-bool uses_preferred_base() noexcept {
-    const auto* base = reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
-    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
-    const auto* pe = reinterpret_cast<const IMAGE_NT_HEADERS32*>(base + dos->e_lfanew);
-    return reinterpret_cast<ULONG_PTR>(base) == pe->OptionalHeader.ImageBase;
 }
 #endif
 
@@ -165,14 +150,11 @@ void __cdecl on_game_loop() {
 #endif
 }
 
-// The Union SDK template registers its application during DLL CRT initialization.
-const bool recognized_engine = GetGameVersion() == target_engine;
-#if defined(GOTHIC_MINIMAP_UNION_BSP) || defined(GOTHIC_MINIMAP_UNION_BMP)
-const bool can_register = recognized_engine && uses_preferred_base();
-#else
-const bool can_register = recognized_engine;
-#endif
-auto* const application = can_register ? UnionCore::CApplication::CreateRefApplication(
+} // namespace
+
+namespace BETTERMAP_ENGINE_NAMESPACE {
+bool register_better_map() {
+    return UnionCore::CApplication::CreateRefApplication(
 #if defined(GOTHIC_MINIMAP_UNION_HUD)
     nullptr, &on_game_init, &on_game_exit,
     nullptr, &on_game_loop, nullptr, &on_menu_loop,
@@ -196,17 +178,6 @@ auto* const application = can_register ? UnionCore::CApplication::CreateRefAppli
     nullptr, nullptr,
 #endif
     nullptr, nullptr,
-    nullptr, nullptr, nullptr, nullptr) : nullptr;
-
-} // namespace
-
-BOOL WINAPI DllMain(HMODULE, DWORD reason, LPVOID) {
-    if (reason == DLL_PROCESS_ATTACH) {
-        log_line("union-loop: DLL_PROCESS_ATTACH; no plugin detours installed");
-        if (!recognized_engine) log_line("union-loop: registration skipped; executable does not match the target engine");
-        else if (!can_register) log_line("union-loop: registration skipped; executable relocated");
-        else log_line(application ? "union-loop: registration returned an application"
-                                  : "union-loop: registration returned null");
-    }
-    return TRUE;
+    nullptr, nullptr, nullptr, nullptr) != nullptr;
+}
 }

@@ -68,6 +68,7 @@ $pluginsDir = Join-Path $data 'Plugins'
 $autorun = Join-Path $root 'System\Autorun'
 $destination = if ($Plugins) { $pluginsDir } else { $data }
 $variant = if ($UnionHud) { 'UnionHud' } else { 'UnionPair' }
+if ($UnionHud) { $BuildRoot = Join-Path $RepoRoot 'build\mp-x86' }
 $name = if ($UnionHud) { 'BetterMap.vdf' } else { 'BetterMap-UnionPair.vdf' }
 $target = Join-Path $destination $name
 $artifact = Join-Path $RepoRoot "dist\$name"
@@ -89,7 +90,8 @@ if (-not (Get-Command -Name $package).Parameters.ContainsKey($variant)) {
 }
 $tool = Get-Item -LiteralPath $VdfsTool
 if ($tool -isnot [IO.FileInfo]) { throw "Expected a VDFS tool file: '$VdfsTool'." }
-& "$PSScriptRoot\build.ps1"
+$game = if ($UnionHud) { 'MP' } else { 'G2A' }
+& "$PSScriptRoot\build.ps1" -Game $game
 $packageArgs = @{ VdfsTool = $tool.FullName }
 $packageArgs[$variant] = $true
 & $package @packageArgs

@@ -18,7 +18,15 @@ FetchContent_Declare(union_api
     GIT_REPOSITORY https://gitlab.com/union-framework/union-api.git
     GIT_TAG 167c5573653a8d89c1fee01865b1ac4502935e3f)
 option(BETTERMAP_G1 "Build for Gothic I Classic" OFF)
-set(GOTHIC_API_G1 ${BETTERMAP_G1})
+option(BETTERMAP_MP "Build one Union HUD DLL for Gothic I and Gothic II NotR" OFF)
+if(BETTERMAP_MP AND BETTERMAP_G1)
+    message(FATAL_ERROR "Choose either mp-x86 or g1-x86.")
+endif()
+if(BETTERMAP_G1 OR BETTERMAP_MP)
+    set(GOTHIC_API_G1 ON)
+else()
+    set(GOTHIC_API_G1 OFF)
+endif()
 if(BETTERMAP_G1)
     set(GOTHIC_API_G2A OFF)
 else()
@@ -43,11 +51,13 @@ string(SUBSTRING "${gothic_binding}" 0 ${rtti_offset} gothic_binding)
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gothic_binding.cpp" CONTENT "${gothic_binding}" @ONLY)
 set_property(TARGET gothic_api PROPERTY INTERFACE_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/gothic_binding.cpp")
 
-if(BETTERMAP_G1)
-    add_compile_definitions(BETTERMAP_ENGINE_NAMESPACE=Gothic_I_Classic BETTERMAP_G1)
-else()
-    add_compile_definitions(BETTERMAP_ENGINE_NAMESPACE=Gothic_II_Addon)
-endif()
+function(select_engine target classic)
+    if(classic)
+        target_compile_definitions(${target} PRIVATE BETTERMAP_ENGINE_NAMESPACE=Gothic_I_Classic BETTERMAP_G1)
+    else()
+        target_compile_definitions(${target} PRIVATE BETTERMAP_ENGINE_NAMESPACE=Gothic_II_Addon)
+    endif()
+endfunction()
 
 add_library(map_preview STATIC src/map/preview.cpp src/map/hud_layout.cpp src/map/texture.cpp
     src/map/interior_plan.cpp src/map/world_map_interior.cpp src/map/exploration.cpp)
@@ -59,6 +69,7 @@ function(add_minimap target)
     add_library(${target} SHARED
         src/engine/plugin.cpp src/engine/bsp_capture.cpp src/engine/hud.cpp src/engine/world_texture.cpp src/core/log.cpp)
     target_link_libraries(${target} PRIVATE gothic_api detours map_preview)
+    select_engine(${target} OFF)
     target_include_directories(${target} PRIVATE src "${gothic_api_SOURCE_DIR}/ZenGin")
     target_compile_features(${target} PRIVATE cxx_std_20)
     target_compile_definitions(${target} PRIVATE GOTHIC_MINIMAP_VERSION="${PROJECT_VERSION}")
@@ -66,7 +77,11 @@ function(add_minimap target)
 endfunction()
 
 function(add_union_probe target directory)
-    add_library(${target} SHARED src/engine/union_loop_probe.cpp src/core/log.cpp)
+    add_library(${target} SHARED src/engine/union_entry.cpp src/core/log.cpp)
+    if(NOT BETTERMAP_MP)
+        target_sources(${target} PRIVATE src/engine/union_loop_probe.cpp)
+        select_engine(${target} ${BETTERMAP_G1})
+    endif()
     target_link_libraries(${target} PRIVATE gothic_api)
     target_include_directories(${target} PRIVATE src "${gothic_api_SOURCE_DIR}/ZenGin")
     target_compile_features(${target} PRIVATE cxx_std_20)
@@ -77,22 +92,34 @@ function(add_union_probe target directory)
         ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${directory}")
 endfunction()
 
-add_union_probe(GothicMinimapUnionBsp union-bsp GOTHIC_MINIMAP_UNION_BSP)
-if(BUILD_TESTING)
+if(NOT BETTERMAP_MP)
+    add_union_probe(GothicMinimapUnionBsp union-bsp GOTHIC_MINIMAP_UNION_BSP)
+endif()
+if(BUILD_TESTING AND NOT BETTERMAP_MP)
     add_test(NAME union_bsp.pe32_x86 COMMAND "${CMAKE_COMMAND}"
         "-DDLL=$<TARGET_FILE:GothicMinimapUnionBsp>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_pe.cmake")
+endif()
 
+if(BUILD_TESTING)
     add_executable(map_preview_tests tests/map_preview_tests.cpp)
+    select_engine(map_preview_tests ${BETTERMAP_G1})
     target_link_libraries(map_preview_tests PRIVATE map_preview)
     add_test(NAME map.preview COMMAND map_preview_tests)
 
-    add_executable(tile_disk_cache_tests tests/tile_disk_cache_tests.cpp src/engine/tile_disk_cache.cpp
-        src/engine/world_map_disk.cpp)
-    target_link_libraries(tile_disk_cache_tests PRIVATE map_preview)
-    add_test(NAME hud.tile_disk_cache COMMAND tile_disk_cache_tests)
+    function(add_cache_test target classic test_name)
+        add_executable(${target} tests/tile_disk_cache_tests.cpp src/engine/tile_disk_cache.cpp
+            src/engine/world_map_disk.cpp)
+        select_engine(${target} ${classic})
+        target_link_libraries(${target} PRIVATE map_preview)
+        add_test(NAME ${test_name} COMMAND ${target})
+    endfunction()
+    add_cache_test(tile_disk_cache_tests ${BETTERMAP_G1} hud.tile_disk_cache)
+    if(BETTERMAP_MP)
+        add_cache_test(tile_disk_cache_tests_g1 ON hud.tile_disk_cache_g1)
+    endif()
 endif()
 
-if(NOT BETTERMAP_G1)
+if(NOT BETTERMAP_G1 AND NOT BETTERMAP_MP)
     add_minimap(GothicMinimap)
     set_target_properties(GothicMinimap PROPERTIES OUTPUT_NAME BetterMap)
     add_minimap(GothicMinimapDiag)
@@ -110,16 +137,36 @@ if(NOT BETTERMAP_G1)
     target_link_libraries(GothicMinimapUnionPair PRIVATE map_preview)
 endif()
 
-add_union_probe(GothicMinimapUnionHud union-hud GOTHIC_MINIMAP_UNION_BMP GOTHIC_MINIMAP_UNION_PAIR GOTHIC_MINIMAP_UNION_HUD)
-target_sources(GothicMinimapUnionHud PRIVATE
+set(hud_definitions GOTHIC_MINIMAP_UNION_BMP GOTHIC_MINIMAP_UNION_PAIR GOTHIC_MINIMAP_UNION_HUD)
+add_union_probe(GothicMinimapUnionHud union-hud ${hud_definitions})
+set(hud_sources
     src/engine/bsp_capture.cpp src/engine/world_texture.cpp src/engine/union_hud_probe.cpp
     src/engine/tile_disk_cache.cpp src/engine/interior_map.cpp src/engine/zoom_keys.cpp
     src/engine/settings_menu_scroll.cpp src/engine/exploration.cpp
     src/engine/world_map.cpp src/engine/world_map_autorun.cpp src/engine/world_map_route.cpp
     src/engine/world_map_disk.cpp src/engine/world_map_npcs.cpp src/engine/world_map_portrait.cpp)
 target_link_libraries(GothicMinimapUnionHud PRIVATE detours map_preview)
+if(BETTERMAP_MP)
+    # Compile each adapter against only its own SDK headers. The final target
+    # links gothic_api once, providing both bindings and one GetGameVersion().
+    function(add_hud_adapter target classic sdk_flag)
+        add_library(${target} OBJECT src/engine/union_loop_probe.cpp ${hud_sources})
+        select_engine(${target} ${classic})
+        target_compile_definitions(${target} PRIVATE ${sdk_flag} UNION_MULTIPLATFORM
+            GOTHIC_MINIMAP_UNION_LOOP ${hud_definitions})
+        target_include_directories(${target} PRIVATE "${gothic_api_SOURCE_DIR}/ZenGin"
+            "$<TARGET_PROPERTY:gothic_api,INTERFACE_INCLUDE_DIRECTORIES>")
+        target_link_libraries(${target} PRIVATE detours map_preview)
+        target_compile_options(${target} PRIVATE /W3)
+        target_sources(GothicMinimapUnionHud PRIVATE $<TARGET_OBJECTS:${target}>)
+    endfunction()
+    add_hud_adapter(BetterMapG1 ON __G1)
+    add_hud_adapter(BetterMapG2A OFF __G2A)
+else()
+    target_sources(GothicMinimapUnionHud PRIVATE ${hud_sources})
+endif()
 
-if(BUILD_TESTING AND NOT BETTERMAP_G1)
+if(BUILD_TESTING AND NOT BETTERMAP_G1 AND NOT BETTERMAP_MP)
     add_test(NAME plugin.pe32_x86 COMMAND "${CMAKE_COMMAND}"
         "-DDLL=$<TARGET_FILE:GothicMinimap>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_pe.cmake")
     add_test(NAME diagnostic.pe32_x86 COMMAND "${CMAKE_COMMAND}"
@@ -133,5 +180,6 @@ if(BUILD_TESTING AND NOT BETTERMAP_G1)
 endif()
 if(BUILD_TESTING)
     add_test(NAME union_hud.pe32_x86 COMMAND "${CMAKE_COMMAND}"
-        "-DDLL=$<TARGET_FILE:GothicMinimapUnionHud>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_pe.cmake")
+        "-DDLL=$<TARGET_FILE:GothicMinimapUnionHud>" "-DMP=${BETTERMAP_MP}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_pe.cmake")
 endif()

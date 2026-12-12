@@ -6,11 +6,11 @@ The list comes from world `.SAV` archives in that slot and new visits during pla
 
 Zooming into a visited map loads previously cached detail tiles. New detail can only be captured in the active world. Generated NPC portraits are shared by image content in `System/BetterMapPortraits`; each saved NPC references its last available portrait. Snapshots from before portrait caching need another visit to populate those references.
 
-Native Union plugin for Gothic II: Night of the Raven 2.6 (fix) and The Chronicles of Myrtana, built with MSVC Win32. It provides a minimap and world map based on the loaded world's geometry.
+Native Union plugin for Gothic I Classic (1.08k_mod) and Gothic II: Night of the Raven 2.6 (fix), including The Chronicles of Myrtana. The MP x2 build contains both engine adapters in one MSVC Win32 DLL. At startup only the matching adapter registers with Union. Check `System/BetterMap.log` for `registered G1` or `registered G2A`.
 
 ## Installation and upgrades
 
-With Union installed, put `dist/BetterMap.vdf` in the game's `Data/Plugins` directory. When upgrading, close the game and move `GothicMinimap-UnionHud.vdf` out of `Data` or `Data/Plugins`. Move any loose `System/Autorun/GothicMinimap.dll` out of the game directory as well. Keep just one plugin variant installed.
+With Union installed, put the same `dist/BetterMap.vdf` in either game's `Data/Plugins` directory. On Steam, launch Gothic I through the Workshop launcher with Union enabled. When upgrading, close the game and move older variants (`BetterMap-G1.vdf`, `BetterMap-G2A.vdf`, `GothicMinimap-UnionHud.vdf` or diagnostics) out of `Data` and `Data/Plugins`. Move any loose `System/Autorun/GothicMinimap.dll` or `BetterMap.dll` out of the game directory as well. Keep just one plugin variant installed.
 
 Open **Better Map** in the Union menu. The plugin stores settings and key bindings in `[BetterMap]`. To uninstall, close the game and remove `BetterMap.vdf`.
 
@@ -24,13 +24,16 @@ Requires Git, CMake 3.21+, Visual Studio 2022 or Build Tools 2022 with x86 C++ t
 
 ```powershell
 .\scripts\setup.ps1
-.\scripts\build.ps1
+.\scripts\build.ps1 -Game MP
 .\scripts\package-vdf.ps1 -UnionHud -VdfsTool 'C:\path\to\GothicVDFS.exe'
 ```
 
-For the standalone geometry proof, use:
+The release DLL is `build/mp-x86/union-hud/Release/BetterMap.dll`. The `MP` preset checks the PE architecture, map logic and both games' disk caches. Verify registration and rendering in each game separately. For single-engine troubleshooting, build with `-Game G1` or `-Game G2A` and package with `-G1Hud` or `-G2AHud` respectively.
+
+For the Gothic II standalone geometry proof, use:
 
 ```powershell
+.\scripts\build.ps1 -Game G2A
 .\scripts\deploy.ps1 -WhatIf
 .\scripts\deploy.ps1
 .\scripts\run.ps1

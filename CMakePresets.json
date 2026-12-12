@@ -14,11 +14,19 @@
       "inherits": "g2a-x86",
       "binaryDir": "${sourceDir}/build/g1-x86",
       "cacheVariables": { "BETTERMAP_G1": true }
+    },
+    {
+      "name": "mp-x86",
+      "displayName": "Union MP x2 (Gothic I + Gothic II NotR)",
+      "inherits": "g2a-x86",
+      "binaryDir": "${sourceDir}/build/mp-x86",
+      "cacheVariables": { "BETTERMAP_MP": true }
     }
   ],
   "buildPresets": [
     { "name": "g2a-x86", "configurePreset": "g2a-x86", "configuration": "Release" },
-    { "name": "g1-x86", "configurePreset": "g1-x86", "configuration": "Release" }
+    { "name": "g1-x86", "configurePreset": "g1-x86", "configuration": "Release" },
+    { "name": "mp-x86", "configurePreset": "mp-x86", "configuration": "Release" }
   ],
   "testPresets": [
     {
@@ -27,6 +35,10 @@
     },
     {
       "name": "g1-x86", "configurePreset": "g1-x86", "configuration": "Release",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "mp-x86", "configurePreset": "mp-x86", "configuration": "Release",
       "output": { "outputOnFailure": true }
     }
   ]
