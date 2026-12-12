@@ -114,17 +114,40 @@ inline void world_map_reduce(std::span<const Rgb> child, std::span<Rgb> parent, 
 }
 
 struct WorldMapPyramid {
-    static constexpr int level_count = 5; // Up to 16 fine tiles along the longest world axis, plus edge tiles.
+    static constexpr int base_levels = 5;
+    static constexpr int max_extra = 2;
     int overview_level{};
-    std::array<HudTileBounds, level_count> bounds{};
+    std::vector<HudTileBounds> bounds;
 
-    explicit WorldMapPyramid(MapRect world, int overview) : overview_level(overview) {
+    explicit WorldMapPyramid(MapRect world, int overview, int extra = 0)
+        : overview_level(overview), bounds(base_levels + std::clamp(extra, 0, max_extra)) {
         for (int level = overview; level >= finest_level(); --level)
             bounds[overview - level] = {world_map_tile_at(world.left, -world.bottom, level),
                 world_map_tile_at(world.right, -world.top, level)};
     }
 
-    int finest_level() const { return overview_level - level_count + 1; }
+    int finest_level() const { return overview_level - int(bounds.size()) + 1; }
+    int extra_levels() const { return int(bounds.size()) - base_levels; }
+
+    int tile_count() const {
+        int total = 0;
+        for (const auto& [first, last] : bounds)
+            total += (last.x - first.x + 1) * (last.z - first.z + 1);
+        return total;
+    }
+
+    // Bake one uniform resolution across the world. Bound both the extra
+    // passes and disk use (~1.5 GiB at 512x512 RGB per record).
+    static WorldMapPyramid for_opening_scale(MapRect world, int overview, double scale) {
+        WorldMapPyramid plan(world, overview);
+        for (int extra = 1; extra <= max_extra; ++extra) {
+            if (world_map_tile_side(plan.finest_level()) * scale <= 1.5 * Preview::detail_size) break;
+            WorldMapPyramid candidate(world, overview, extra);
+            if (candidate.tile_count() > 2048) break;
+            plan = std::move(candidate);
+        }
+        return plan;
+    }
 
     // Archive slots are post-order: all four children precede their parent.
     std::vector<WorldMapTileId> archive_order() const {

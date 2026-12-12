@@ -12,6 +12,7 @@
 #include "map/world_map_walk.hpp"
 #include "engine/visited_worlds.hpp"
 #include "engine/world_archive.hpp"
+#include "engine/ocean_crop.hpp"
 
 #include <array>
 #include <cmath>
@@ -25,6 +26,43 @@ int main() {
     const auto check = [&failures](bool condition, const char* message) {
         if (!condition) { std::cerr << message << '\n'; ++failures; }
     };
+
+    {
+        using namespace BETTERMAP_ENGINE_NAMESPACE;
+        const WorldGeometry full{0, 0, {-100000, -5000, -100000}, {100000, 5000, 100000}};
+        OceanCrop inland(full);
+        inland.add_water({0, 0, 0}, {10000, 0, 0}, {0, 0, 10000});
+        inland.include({-5000, 100, -5000});
+        inland.include({5000, 100, 5000});
+        check(inland.result().span() == full.span(), "small lake leaves world bounds intact");
+
+        OceanCrop sea(full);
+        const Vec3 a{-100000, 0, -100000}, b{100000, 0, -100000},
+            c{100000, 0, 100000}, d{-100000, 0, 100000};
+        check(sea.add_water(a, b, c) && sea.add_water(d, c, a), "survey water in either winding");
+        check(sea.add_land(a, {100000, -4000, -100000}, c) &&
+            sea.add_land(a, c, {-100000, -4000, 100000}), "seabed vertices on waterline do not set bounds");
+        check(sea.result().span() == full.span(), "no exposed terrain falls back to original extent");
+        sea.include({-10000, 500, -5000});
+        sea.include({10000, 500, 5000});
+        const auto coast = sea.result();
+        check(coast.low.x == -25000 && coast.high.x == 25000 && coast.low.z == -20000 &&
+            coast.high.z == 20000, "ignore seabed and keep 150 m of sea around coast");
+        const int level = cropped_level(full, coast);
+        check(WorldMapPyramid(coast.bounds(), level).archive_order().size() <
+            WorldMapPyramid(full.bounds(), full.level()).archive_order().size(), "crop reduces atlas work");
+        sea.add_land({78999, 1, -90001}, {79001, 1, -90001}, {79000, 1, -89998});
+        check(sea.result().high.x == 94000 && sea.result().low.z == full.low.z,
+            "retain distant tiny island and avoid trimming short water strips");
+        sea.include({80000, 1, -90000});
+        check(sea.result().high.x == full.high.x, "keep exactly 200 m at the threshold");
+        OceanCrop lake(full);
+        lake.add_water({-70000, 0, -70000}, {70000, 0, -70000}, {70000, 0, 70000});
+        lake.add_water({-70000, 0, -70000}, {-70000, 0, 70000}, {70000, 0, 70000});
+        lake.include({-20000, 100, -20000});
+        lake.include({20000, 100, 20000});
+        check(lake.substantial_water() && lake.result().span() == full.span(), "large inland lake is not an ocean");
+    }
 
     {
         using namespace BETTERMAP_ENGINE_NAMESPACE;
@@ -76,6 +114,12 @@ int main() {
         std::istringstream wrong(save.str()), truncated(save.str().substr(0, 200));
         check(!visits::read(wrong, 34, loaded) && !visits::read(truncated, 33, loaded) && loaded.size() == 2,
             "wrong save and truncated previews cannot replace a registry");
+        world.extra_levels = 2;
+        std::stringstream adaptive;
+        check(visits::write(adaptive, 33, worlds) && visits::read(adaptive, 33, loaded) &&
+            loaded[1].extra_levels == 2 && loaded[2].extra_levels == 0 &&
+            loaded[1].npcs[0].portrait_key == 0xfedcba9876543210ull,
+            "restore different atlas depths and portrait keys for visited worlds");
     }
     const Region region{1000, -2000, 100};
     const auto p = region.project({1025, 800, -1950}, Preview::size);
@@ -610,6 +654,12 @@ int main() {
         0x00, 0xf8, 0xe0, 0x07, 0xca, 0xfe, 0x1f, 0x00, 0xff, 0xff, 0xca, 0xfe};
     const auto texture = Texture::decode(TextureFormat::rgb565, 2, 2, 6, rgb565);
     check(!texture.has_transparency(), "opaque mips do not need cutout sampling");
+    std::array<std::uint8_t, 16> barrier{};
+    check(Texture::decode(TextureFormat::dxt3, 4, 4, 16, barrier).fully_transparent(),
+        "fully transparent ocean helper can be omitted from bounds");
+    barrier[7] = 0xf0;
+    check(!Texture::decode(TextureFormat::dxt3, 4, 4, 16, barrier).fully_transparent() &&
+        !Texture{}.fully_transparent(), "preserve partially visible and missing helper textures");
     check(texture.sample_repeat(-0.75, 1.25).color == Rgb{255, 0, 0}, "repeat UV wraps negative coordinates");
     check(texture.sample_repeat(0.25, 0.75).color == Rgb{0, 0, 255}, "RGB565 honors padded pitch");
     check(texture.sample_repeat(0.5, 0.25).color == Rgb{128, 128, 0}, "bilinear filter at a texel boundary");
@@ -807,6 +857,22 @@ int main() {
     check(atlas_key == TileKey{-1, -2} && atlas_tile.x == hud_tile.x && atlas_tile.z == hud_tile.z &&
         atlas_tile.radius == hud_tile.radius, "level zero aligns with HUD tiles across the origin");
     const auto fit_level = world_map_detail_level(0.01, 1600, 6, 2);
+    {
+        const MapRect region{-50000, -45000, 54000, 40000};
+        const auto standard = WorldMapPyramid::for_opening_scale(region, 6, 0.06);
+        const auto sharper = WorldMapPyramid::for_opening_scale(region, 6, 0.07);
+        check(standard.extra_levels() == 0 && sharper.extra_levels() == 1,
+            "increase atlas depth only above 1.5 screen pixels per texel");
+        const auto plan = WorldMapPyramid::for_opening_scale(region, 6, 0.13);
+        const auto slots = plan.archive_order();
+        check(plan.extra_levels() == 2 && int(slots.size()) == plan.tile_count() &&
+            std::ranges::find(slots, WorldMapTileId{0, world_map_tile_at(region.left, -region.top, 0)}) != slots.end() &&
+            std::ranges::find(slots, WorldMapTileId{0, world_map_tile_at(region.right, -region.bottom, 0)}) != slots.end(),
+            "extra detail is archived at opposite corners, not only around the player");
+        const auto bounded = WorldMapPyramid::for_opening_scale({0, 0, 204800, 204800}, 6, 0.2);
+        check(bounded.extra_levels() == 1 && bounded.tile_count() <= 2048,
+            "stop before oversized full-world archives");
+    }
     check(world_map_detail_level(0.073, 1200, 4, -4) == 0,
         "smaller world map viewports pick sharper tiles before visible upscaling");
     const auto zoomed_level = world_map_detail_level(1.0, 1600, 6, -3);

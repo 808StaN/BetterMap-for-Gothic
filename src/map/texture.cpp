@@ -6,6 +6,10 @@
 #include <cmath>
 
 namespace minimap {
+bool Texture::fully_transparent() const {
+    return !empty() && std::ranges::all_of(pixels_, [](const Texel& pixel) { return pixel.alpha == 0; });
+}
+
 namespace {
 
 using Byte = std::uint8_t;

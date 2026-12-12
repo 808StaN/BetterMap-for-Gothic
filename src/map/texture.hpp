@@ -30,6 +30,7 @@ public:
     std::size_t pixel_bytes() const { return pixels_.capacity() * sizeof(Texel); }
     bool empty() const { return pixels_.empty(); }
     bool has_transparency() const { return has_transparency_; }
+    bool fully_transparent() const;
     int alpha_cutoff() const { return alpha_cutoff_; }
     Texel sample_repeat(double u, double v) const;
 

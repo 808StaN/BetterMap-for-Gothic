@@ -7,11 +7,13 @@
 #include "engine/interior_map.hpp"
 #include "engine/renderer_surface.hpp"
 #include "engine/world_map.hpp"
+#include "engine/world_texture.hpp"
 #include "map/atlas_schedule.hpp"
 #include "engine/ram_overlay.hpp"
 #include "engine/world_map_disk.hpp"
 #include "engine/visited_worlds.hpp"
 #include "engine/world_archive.hpp"
+#include "engine/ocean_crop.hpp"
 #include "engine/world_map_autorun.hpp"
 #include "engine/world_map_npcs.hpp"
 #include "engine/world_map_pin_art.hpp"
@@ -25,6 +27,7 @@
 #include "map/world_map_walk.hpp"
 
 #include <array>
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -80,6 +83,7 @@ using AtlasKey = minimap::WorldMapTileId;
 
 class AtlasView;
 AtlasView* view{};
+bool native_map_text{};
 zCView* parent{};
 oCGame* paused_game{};
 #ifdef __G1
@@ -523,7 +527,13 @@ struct SearchLayout {
     }
 };
 
+int native_text_width(zCFont& font, std::string_view text);
+
 int glyph_width(zCFont& font, unsigned char glyph) {
+    if (native_map_text) {
+        const char ch = static_cast<char>(glyph);
+        return native_text_width(font, {&ch, 1});
+    }
     int width{};
     zVEC2 uv1, uv2;
     return font.GetFontData(glyph, width, uv1, uv2) ? width : 0;
@@ -531,7 +541,8 @@ int glyph_width(zCFont& font, unsigned char glyph) {
 
 int text_width(zCFont* font, std::string_view text) {
     int total{};
-    if (!font) return total;
+    if (!font || text.empty()) return total;
+    if (native_map_text) return native_text_width(*font, text);
     for (unsigned char glyph : text) total += glyph_width(*font, glyph);
     return total;
 }
@@ -1440,8 +1451,26 @@ void draw_arrow(zCTexture* texture, Point center, Point heading, Rgb fallback) {
     zrenderer->DrawPolySimple(texture, shape.data(), int(shape.size()));
 }
 
+void print_map_line(int x, int y, std::string_view text, Rgb color);
+
 void draw_text(zCFont* font, int x, int y, std::string_view text, Rgb color, int right) {
-    if (!font || !font->GetFontTexture()) return;
+    if (!font || text.empty()) return;
+    if (native_map_text) {
+        if (x >= right) return;
+        if (text_width(font, text) > right - x) {
+            std::size_t fit = 0, end = text.size();
+            while (fit + 1 < end) {
+                const auto mid = fit + (end - fit) / 2;
+                if (text_width(font, text.substr(0, mid)) <= right - x) fit = mid;
+                else end = mid;
+            }
+            if (!fit) return;
+            text = text.substr(0, fit);
+        }
+        print_map_line(x, y, text, color);
+        return;
+    }
+    if (!font->GetFontTexture()) return;
     const int height = font->GetFontY();
     for (unsigned char glyph : text) {
         int width{};
@@ -1961,13 +1990,12 @@ void draw_npc_search(zCFont* font, const SearchLayout& layout) {
         const char* input = npc_search.text.data() + npc_search.length;
         int width = 8; // space for the caret
         while (input != npc_search.text.data()) {
-            int glyph{};
-            zVEC2 uv1, uv2;
-            if (font) font->GetFontData(static_cast<unsigned char>(input[-1]), glyph, uv1, uv2);
+            const int glyph = font ? glyph_width(*font, static_cast<unsigned char>(input[-1])) : 0;
             if (left + width + glyph > right) break;
             width += glyph;
             --input;
         }
+        if (native_map_text) width = 8 + text_width(font, input);
         draw_text(font, left, text_y(field), input, ivory, right);
         fill({double(left + width - 8), field.top + 5, double(left + width - 7), field.bottom - 5}, gold);
     }
@@ -2331,6 +2359,26 @@ public:
     }
 };
 
+int native_text_width(zCFont& font, std::string_view text) {
+    zSTRING line(std::string(text).c_str());
+    // GetFontX returns pixels. Some font plugins only replace the view's
+    // FontSize, which returns virtual coordinates instead.
+    const int pixels = font.GetFontX(line);
+    if (pixels > 0) return pixels;
+    return (std::max)(0, view->nax(view->FontSize(line)));
+}
+
+// TTF replaces the engine's text rendering and may not expose a glyph atlas.
+// Flush each line in place so later panels still cover earlier labels.
+void print_map_line(int x, int y, std::string_view text, Rgb color) {
+    const auto previous = view->fontColor;
+    view->SetFontColor(native_color(color));
+    view->Print(view->anx(x), view->any(y), zSTRING(std::string(text).c_str()));
+    view->BlitText();
+    view->ClrPrintwin();
+    view->SetFontColor(previous);
+}
+
 void release_texture(zCTexture*& texture) {
     if (auto* old = std::exchange(texture, nullptr)) old->Release();
 }
@@ -2692,18 +2740,123 @@ std::uint64_t pin_world_identity(std::string_view filename) {
     return hash.value;
 }
 
+bool invisible_ocean_helper(const zCMaterial& material) {
+    // MODIALPHA barriers can span hundreds of metres offshore. Check the
+    // mounted asset so visible replacements still contribute to the coast.
+    const auto texture = material.texture ? compiled_world_texture_name(*material.texture) : std::string{};
+    const auto name = compiled_texture_name(material.GetName().ToChar());
+    if (!texture.starts_with("MODIALPHA") && !name.starts_with("MODIALPHA")) return false;
+    return read_compiled_world_texture(texture.empty() ? name : texture, nullptr,
+        minimap::Texture::max_mip_side).fully_transparent();
+}
+
+WorldGeometry surface_extent(const zCBspTree& tree, WorldGeometry full) {
+    if (tree.bspTreeMode == zBSP_MODE_INDOOR || full.span() <= 20000 ||
+            !tree.treePolyList || !tree.leafList || tree.numLeafs <= 0) return full;
+    OceanCrop survey(full);
+    const auto point = [](const zVEC3& v) { return Vec3{v[0], v[1], v[2]}; };
+    // A coastal polygon can occur in hundreds of BSP leaves. Charge the
+    // raster budget once per face, without reordering the engine's array.
+    if (tree.numPolys <= 0) return full;
+    std::vector<const zCPolygon*> faces(tree.treePolyList, tree.treePolyList + tree.numPolys);
+    std::ranges::sort(faces);
+    faces.erase(std::unique(faces.begin(), faces.end()), faces.end());
+    std::map<const zCMaterial*, bool> invisible;
+    int skipped = 0;
+    for (bool water : {true, false}) {
+        for (const auto* poly : faces) {
+            if (!poly || poly->flags.portalPoly || poly->flags.ghostOccluder) continue;
+            if (water != (poly->material && poly->material->matGroup == zMAT_GROUP_WATER)) continue;
+            if (!water && poly->material) {
+                auto [it, inserted] = invisible.try_emplace(poly->material, false);
+                if (inserted) it->second = invisible_ocean_helper(*poly->material);
+                if (it->second) {
+                    ++skipped;
+                    continue;
+                }
+            }
+            if (poly->polyNumVert < 3) continue;
+            if (!poly->vertex || poly->polyNumVert > zMAX_POLY_VERTS ||
+                    !poly->vertex[0] || !poly->vertex[1]) {
+                log_line("world-map: ocean crop skipped: invalid BSP face");
+                return full;
+            }
+            const auto first = point(poly->vertex[0]->position);
+            auto previous = point(poly->vertex[1]->position);
+            for (int k = 2; k < poly->polyNumVert; ++k) {
+                if (!poly->vertex[k]) return full;
+                const auto p = point(poly->vertex[k]->position);
+                if (!(water ? survey.add_water(first, previous, p) : survey.add_land(first, previous, p))) {
+                    log_line("world-map: ocean crop skipped: invalid geometry or raster budget exhausted");
+                    return full;
+                }
+                previous = p;
+            }
+        }
+        if (!survey.substantial_water()) {
+            log_line("world-map: ocean crop skipped: insufficient water coverage");
+            return full;
+        }
+    }
+    if (skipped) {
+        char message[96];
+        std::snprintf(message, sizeof(message), "world-map: ocean crop ignored %d invisible helper faces", skipped);
+        log_line(message);
+    }
+    if (!survey.has_land()) {
+        log_line("world-map: ocean crop skipped: no exposed land");
+        return full;
+    }
+    // Keep static scenery such as offshore piers, without letting moving NPCs
+    // or the player change the atlas projection between loads.
+    for (int i = 0; i < tree.numLeafs; ++i) {
+        const auto& objects = tree.leafList[i].leafVobList;
+        for (int j = 0; j < objects.GetNumInList(); ++j) {
+            const auto* vob = objects[j];
+            if (!vob || !vob->staticVob || !vob->showVisual || !vob->visual) continue;
+            const auto& box = vob->bbox3D;
+            survey.include({box.mins[0], box.maxs[1], box.mins[2]});
+            survey.include({box.maxs[0], box.maxs[1], box.mins[2]});
+            survey.include({box.mins[0], box.maxs[1], box.maxs[2]});
+            survey.include(point(box.maxs));
+        }
+    }
+    const auto cropped = survey.result();
+    if (cropped.low.x == full.low.x && cropped.high.x == full.high.x &&
+            cropped.low.z == full.low.z && cropped.high.z == full.high.z)
+        log_line("world-map: ocean crop skipped: no open edge with enough clearance");
+    return cropped;
+}
+
 bool init_world(oCWorld& world) {
     if (!world.bspTree.bspRoot) return false;
     const auto& box = world.bspTree.bspRoot->bbox3D;
-    const WorldGeometry geometry{0, 0, {box.mins[0], box.mins[1], box.mins[2]},
+    const WorldGeometry full{0, 0, {box.mins[0], box.mins[1], box.mins[2]},
         {box.maxs[0], box.maxs[1], box.maxs[2]}};
-    if (!geometry.valid()) return false;
+    if (!full.valid()) return false;
+    const auto geometry = surface_extent(world.bspTree, full);
     camera = {};
     camera.bounds = geometry.bounds();
     world_bounds = camera.bounds;
     enclosed_world = world.bspTree.bspTreeMode == zBSP_MODE_INDOOR;
-    overview_level = geometry.level();
-    pyramid.emplace(camera.bounds, overview_level);
+    overview_level = cropped_level(full, geometry);
+    WorldMapCamera opening;
+    opening.bounds = world_bounds;
+    opening.viewport = screen && screen->psizex >= 160 && screen->psizey >= 140 ?
+        MapRect{0, 0, double(screen->psizex), double(screen->psizey)} : MapRect{0, 0, 1920, 1080};
+    opening.start_at({}, overview_level);
+    pyramid = minimap::WorldMapPyramid::for_opening_scale(world_bounds, overview_level,
+        enclosed_world ? 0.0 : opening.scale());
+    if (geometry.low.x != full.low.x || geometry.high.x != full.high.x ||
+            geometry.low.z != full.low.z || geometry.high.z != full.high.z) {
+        char message[160];
+        std::snprintf(message, sizeof(message), "world-map: ocean crop %.0fx%.0f -> %.0fx%.0f m, atlas %d -> %d tiles at base depth",
+            full.bounds().width() / 100, full.bounds().height() / 100,
+            camera.bounds.width() / 100, camera.bounds.height() / 100,
+            minimap::WorldMapPyramid(full.bounds(), full.level()).tile_count(),
+            minimap::WorldMapPyramid(world_bounds, overview_level).tile_count());
+        log_line(message);
+    }
     world_top = box.maxs[1] + 150;
     world_bottom = box.mins[1] - 150;
     auto filename = world_file_basename(world);
@@ -2721,8 +2874,15 @@ bool init_world(oCWorld& world) {
     if (visit.bounds.left != world_bounds.left || visit.bounds.right != world_bounds.right ||
             visit.bounds.top != world_bounds.top || visit.bounds.bottom != world_bounds.bottom) visit = {};
     visit.name = filename.empty() ? "World Map" : std::string(filename);
+    char summary[192];
+    std::snprintf(summary, sizeof(summary), "world-map: %.80s atlas tiles=%d extraLevels=%d openingPxPerTexel=%.2f",
+        visit.name.c_str(), pyramid->tile_count(), pyramid->extra_levels(),
+        opening.scale() * minimap::world_map_tile_side(pyramid->finest_level()) / atlas_tile_pixels);
+    log_line(summary);
     visit.bounds = world_bounds;
+    if (visit.level != overview_level || visit.extra_levels != pyramid->extra_levels()) visit.revision = 0;
     visit.level = overview_level;
+    visit.extra_levels = pyramid->extra_levels();
     world_ready = true;
     return true;
 }
@@ -2776,7 +2936,7 @@ void select_world(std::uint64_t id) {
     enclosed_world = interior_view = false;
     camera.bounds = world_bounds = visit.bounds;
     overview_level = visit.level;
-    pyramid.emplace(world_bounds, overview_level);
+    pyramid.emplace(world_bounds, overview_level, visit.extra_levels);
     camera.start_at(visit.center, overview_level);
     if (visit.preview.empty() && visit.npcs.empty()) {
         camera.zoom = 1;
@@ -2890,6 +3050,7 @@ void visits::import_save_worlds(const std::filesystem::path& directory) {
             if (const auto geometry = mounted_geometry(name + ".ZEN")) {
                 visit.bounds = geometry->bounds();
                 visit.level = geometry->level();
+                visit.extra_levels = 0;
                 visit.center = center_of(visit.bounds);
                 const minimap::WorldMapPyramid plan(visit.bounds, visit.level);
                 visit.revision = geometry->revision(zFILE_VDFS::s_physical_first != 0, plan.archive_order());
@@ -3134,6 +3295,7 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
         parent->InsertItem(panel.get());
         view = panel.release();
         view->SetFont(zSTRING("font_old_10_white.tga"));
+        native_map_text = GetModuleHandleW(L"TTF.dll") != nullptr;
         // Pause stops continuous gameplay input (including mouse look), while
         // the topmost view consumes discrete commands such as Esc and wheel.
         paused_game = ogame;
@@ -3350,7 +3512,8 @@ std::optional<WorldMapTileRequest> world_map_tile_request(Vec3 hero) {
         return request;
     };
 
-    const int desired = detail_level(viewpoint), baseline = baseline_level(viewpoint);
+    const int baseline = baseline_level(viewpoint);
+    const int desired = detail_level(viewpoint);
     if (!visit_preview_only && baseline != overview_level && (tiles.size() < tile_limit || eviction_candidate(true) != tiles.end())) {
         if (auto request = missing(viewpoint, baseline, true)) return request;
     }
@@ -3360,6 +3523,7 @@ std::optional<WorldMapTileRequest> world_map_tile_request(Vec3 hero) {
         const auto wider = wider_view(viewpoint);
         if (auto request = missing(wider, baseline_level(wider), true)) return request;
     }
+    // The full atlas now supplies opening quality. Only manual zoom needs local HD.
     if (!live && viewpoint.zoom <= std::sqrt(viewpoint.maximum_zoom(overview_level))) return {};
     if (desired != baseline) {
         if (auto request = missing(viewpoint, desired, false)) return request;
