@@ -2117,6 +2117,10 @@ bool interior_overview_ready(const minimap::WorldMapInterior& plan) {
 }
 
 class AtlasView final : public zCView {
+#ifdef __G1
+    ULONGLONG sample_start = GetTickCount64();
+    unsigned frames{};
+#endif
 public:
     AtlasView() : zCView(0, 0, 8192, 8192) {}
 
@@ -2202,6 +2206,17 @@ public:
 
         fill_map_background({0, 0, double(psizex), double(psizey)});
         const auto now = GetTickCount64();
+#ifdef __G1
+        ++frames;
+        if (now - sample_start >= 3000) {
+            char message[128];
+            std::snprintf(message, sizeof(message), "world-map: fps=%.1f minFrameTime=%lu timeStep=%g",
+                frames * 1000.0 / (now - sample_start), ztimer->minFrameTime, ogame->timeStep);
+            log_line(message);
+            frames = 0;
+            sample_start = now;
+        }
+#endif
         const auto surface_color = !enclosed_world && surface_dimming && interior_overlay_available()
             ? minimap::hud_mix_rgb(untinted, {}, surface_dimming) : untinted;
         if (live && visit_texture) draw_terrain_tile(visit_texture, visits::current.at(world_identity).region());
@@ -2946,10 +2961,7 @@ void close_world_map() noexcept {
     parent = nullptr;
     if (auto* game = std::exchange(paused_game, nullptr); game && game == ogame) {
 #ifdef __G1
-        if (game->singleStep == 1) {
-            game->timeStep = previous_time_step;
-            game->singleStep = 0;
-        }
+        if (!game->IsOnPause() && game->timeStep == 0) game->timeStep = previous_time_step;
 #else
         if (game->IsOnPause()) game->Unpause();
 #endif
@@ -3023,14 +3035,19 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
         clear_interior_tiles();
         if (interior_view && !enclosed_world && !world_map_interior_plan()) show_interior(false);
     }
-    bool roster_changed = !ogame->IsOnPause() && refresh_map_npcs(world, *player);
+    bool roster_changed = !view && !ogame->IsOnPause() && refresh_map_npcs(world, *player);
     if (roster_changed) update_npc_destination();
     const bool autorun = take_world_map_autorun_request() && !live && !worlds_open && !npc_search.open && !pin_dialog;
     const bool pressed = toggle_key && zinput && focused() && zinput->KeyPressed(toggle_key);
     const bool was_pressed = std::exchange(toggle_held, pressed);
     const bool toggle = pressed && !was_pressed;
+#ifdef __G1
+    const bool map_time_active = view && !ogame->IsOnPause() && ogame->timeStep == 0;
+#else
+    const bool map_time_active = view && ogame->IsOnPause();
+#endif
     if (view && (close_requested || !can_open_map() || parent != screen || paused_game != ogame ||
-            !ogame->IsOnPause() || (toggle && !autorun && !npc_search.open && !pin_dialog) || !toggle_key)) {
+            !map_time_active || (toggle && !autorun && !npc_search.open && !pin_dialog) || !toggle_key)) {
         close_world_map();
         return false;
     }
@@ -3083,11 +3100,9 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
         paused_game = ogame;
         previous_status_visibility = paused_game->GetShowPlayerStatus();
 #ifdef __G1
-        // G1 Pause() always creates the PAUSED overlay.
-        // Freeze only the simulation; leave the window and UI input running.
+        // A fixed zero simulation step avoids G1's single-step pause mode.
         previous_time_step = paused_game->timeStep;
         paused_game->timeStep = 0;
-        paused_game->singleStep = 1;
 #else
         paused_game->Pause(1); // The nonzero flag suppresses the engine's pause overlay.
 #endif

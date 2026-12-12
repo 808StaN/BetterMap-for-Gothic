@@ -1464,7 +1464,7 @@ void update_union_hud_probe() noexcept {
         world_leaf_count = tree.numLeafs;
         exploration_world = world_map_identity_for(*world);
     }
-    update_exploration(exploration_world, origin, !ogame->IsOnPause());
+    update_exploration(exploration_world, origin, !world_map_is_open() && !ogame->IsOnPause());
 
     try {
         const auto survey_budget = world_map_is_open() ? std::chrono::microseconds(1900) : std::chrono::microseconds(350);

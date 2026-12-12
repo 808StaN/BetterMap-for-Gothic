@@ -155,12 +155,18 @@ bool has_compiled_visual(const zSTRING& source, std::string_view extension) {
 DetachedModel load_detached_npc_model(oCNpc& npc, const char*& failure) {
     const auto* armor = npc.GetEquippedArmor();
     const auto& body = armor && armor->visual_change.Length() > 0 ? armor->visual_change : npc.body_visualName;
-    // Only use compiled assets here: a normal game load can still supply a
-    // custom visual later without asking the map to compile its source files.
+#ifdef __G1
+    // Classic ships model scripts alongside compiled skeletons, not MSB files.
+    if (!has_compiled_visual(npc.mds_name, ".MDS") || !has_compiled_visual(npc.mds_name, ".MDH")) {
+        failure = "model script or compiled skeleton (.MDS/.MDH) unavailable";
+        return {};
+    }
+#else
     if (!has_compiled_visual(npc.mds_name, ".MSB")) {
         failure = "compiled model script (.MSB) unavailable";
         return {};
     }
+#endif
     if (body.Length() > 0 && !has_compiled_visual(body, ".MDM")) {
         failure = "compiled body or armor (.MDM) unavailable";
         return {};
@@ -269,6 +275,27 @@ std::vector<zVEC3> skin_positions(const zCMeshSoftSkin& skin, std::span<const zM
     return positions;
 }
 
+#ifdef __G1
+// Classic has sparse colour variants. Some missing faces are solid red
+// placeholders, not missing files. Keep the face index when changing colour.
+minimap::Texture classic_face(int variant, int color) {
+    if (variant < 0 || color < 0) return {};
+    const auto load = [variant](int skin) {
+        auto texture = read_compiled_world_texture("HUM_HEAD_V" + std::to_string(variant) +
+            "_C" + std::to_string(skin) + "-C.TEX", nullptr, true);
+        if (texture.empty()) return texture;
+        for (int y = 0; y < 4; ++y)
+            for (int x = 0; x < 4; ++x)
+                if (texture.sample_repeat((x + .5) / 4, (y + .5) / 4).color != minimap::Rgb{255, 0, 0})
+                    return texture;
+        return minimap::Texture{};
+    };
+    auto texture = load(color);
+    if (texture.empty() && color != 1) texture = load(1);
+    return texture;
+}
+#endif
+
 struct Portrait {
     struct Face {
         std::array<MapVertex, 3> points;
@@ -277,9 +304,22 @@ struct Portrait {
     };
     std::vector<Face> faces;
     std::map<const zCTexture*, minimap::Texture> textures;
+#ifdef __G1
+    int face_variant{-1}, face_color{-1};
+    std::optional<minimap::Texture> face_texture;
+#endif
     float left = (std::numeric_limits<float>::max)(), right = -left, bottom = left, top = -left;
 
     const minimap::Texture* texture_for(const zCMaterial* material, const zCModelTexAniState* state) {
+#ifdef __G1
+        // Use the NPC's saved pair directly. Traversing the shared texture
+        // animation chains can select a different face on the same head mesh.
+        if (face_variant >= 0 && material && material->texture &&
+                compiled_world_texture_name(*material->texture).starts_with("HUM_HEAD_V")) {
+            if (!face_texture) face_texture = classic_face(face_variant, face_color);
+            if (!face_texture->empty()) return &*face_texture;
+        }
+#endif
         const auto* texture = material ? portrait_texture(material->texture, state) : nullptr;
         if (!texture) return nullptr;
         auto entry = textures.find(texture);
@@ -437,6 +477,10 @@ Pixels render_portrait(oCNpc& npc, const char*& failure) {
     const auto unit_scale = [](float scale) { return std::isfinite(scale) && scale > 0 ? scale : 1.f; };
     const Vec3 scale{unit_scale(npc.model_scale[0]), unit_scale(npc.model_scale[1]), unit_scale(npc.model_scale[2])};
     Portrait portrait;
+#ifdef __G1
+    portrait.face_variant = npc.head_TexVarNr;
+    portrait.face_color = npc.body_TexColorNr;
+#endif
     for (int i = 0; i < model->nodeList.GetNum(); ++i) {
         const auto* node = model->nodeList[i];
         const auto& transform = bones[i];
