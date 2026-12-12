@@ -45,9 +45,16 @@ std::uint32_t map_tile_checksum(const std::vector<Rgb>& pixels) noexcept {
 
 std::uint64_t map_installation_fingerprint(const fs::path& system, bool workshop) {
     const auto root = system.parent_path();
-    std::vector<fs::path> assets{system / L"Gothic2.exe"};
+#ifdef BETTERMAP_G1
+    const auto executable = fs::exists(system / L"GothicMod.exe") ? L"GothicMod.exe" : L"Gothic.exe";
+    constexpr auto workshop_path = L"workshop/content/65540";
+#else
+    constexpr auto executable = L"Gothic2.exe";
+    constexpr auto workshop_path = L"workshop/content/39510";
+#endif
+    std::vector<fs::path> assets{system / executable};
     std::vector directories{root / L"Data", root / L"_work/Data"};
-    if (workshop) directories.push_back(root.parent_path().parent_path() / L"workshop/content/39510");
+    if (workshop) directories.push_back(root.parent_path().parent_path() / workshop_path);
     for (const auto& data : directories) {
         if (!fs::exists(data)) continue;
         for (const auto& entry : fs::recursive_directory_iterator(data)) {
@@ -56,6 +63,7 @@ std::uint64_t map_installation_fingerprint(const fs::path& system, bool workshop
                     _wcsicmp(ext.c_str(), L".zen") == 0 || _wcsicmp(ext.c_str(), L".tex") == 0) &&
                     entry.is_regular_file() &&
                     _wcsicmp(entry.path().filename().c_str(), L"GothicMinimap-UnionHud.vdf") != 0 &&
+                    _wcsicmp(entry.path().filename().c_str(), L"BetterMap-G1.vdf") != 0 &&
                     _wcsicmp(entry.path().filename().c_str(), L"BetterMap.vdf") != 0)
                 assets.push_back(entry.path());
         }

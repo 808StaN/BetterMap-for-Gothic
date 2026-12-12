@@ -253,6 +253,10 @@ class AtlasDisk {
             lock.unlock();
             AtlasDiskResult result{command.operation};
             try { result = archive.execute(command); }
+            catch (const std::exception& error) {
+                log_line("world-map: atlas I/O failed");
+                log_line(error.what());
+            }
             catch (...) { log_line("world-map: atlas I/O failed"); }
             lock.lock();
             if (generation == generation_ && command.operation != AtlasDiskOperation::discard) result_ = std::move(result);

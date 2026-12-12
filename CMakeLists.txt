@@ -44,7 +44,7 @@ file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gothic_binding.cpp" CONTENT "
 set_property(TARGET gothic_api PROPERTY INTERFACE_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/gothic_binding.cpp")
 
 if(BETTERMAP_G1)
-    add_compile_definitions(BETTERMAP_ENGINE_NAMESPACE=Gothic_I_Classic)
+    add_compile_definitions(BETTERMAP_ENGINE_NAMESPACE=Gothic_I_Classic BETTERMAP_G1)
 else()
     add_compile_definitions(BETTERMAP_ENGINE_NAMESPACE=Gothic_II_Addon)
 endif()

@@ -77,6 +77,9 @@ class AtlasView;
 AtlasView* view{};
 zCView* parent{};
 oCGame* paused_game{};
+#ifdef __G1
+float previous_time_step{};
+#endif
 int previous_status_visibility{};
 zCRenderer* texture_renderer{};
 zCTexture* white{};
@@ -987,7 +990,16 @@ void read_pointer(int width, int height, const SearchLayout& search, MapRect mod
     const Point previous = std::exchange(cursor, cursor_position(width, height));
     const bool left = GetAsyncKeyState(VK_LBUTTON) < 0;
     const bool right = GetAsyncKeyState(VK_RBUTTON) < 0;
-    const auto wheel = std::exchange(wheel_steps, 0);
+    auto wheel = std::exchange(wheel_steps, 0);
+#ifdef __G1
+    // G1 may report the wheel only as the Z delta, without a view event.
+    if (!wheel) {
+        float dx{}, dy{}, dz{};
+        zinput->GetMousePos(dx, dy, dz);
+        if (dz != 0 && std::isfinite(dz))
+            wheel = dz > 0 ? 1 : -1;
+    }
+#endif
     const bool shift = GetAsyncKeyState(VK_SHIFT) < 0;
     const auto menu = world_menu(font, search);
     if (!pin_dialog && (worlds_open || menu.covers(cursor) || (left_down && menu.covers(press_origin))) && !dragging) {
@@ -2933,7 +2945,14 @@ void close_world_map() noexcept {
     }
     parent = nullptr;
     if (auto* game = std::exchange(paused_game, nullptr); game && game == ogame) {
+#ifdef __G1
+        if (game->singleStep == 1) {
+            game->timeStep = previous_time_step;
+            game->singleStep = 0;
+        }
+#else
         if (game->IsOnPause()) game->Unpause();
+#endif
         if (screen) game->SetShowPlayerStatus(previous_status_visibility);
     }
     if (panel) toggle_held = true;
@@ -3064,7 +3083,11 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
         paused_game = ogame;
         previous_status_visibility = paused_game->GetShowPlayerStatus();
 #ifdef __G1
-        paused_game->Pause();
+        // G1 Pause() always creates the PAUSED overlay.
+        // Freeze only the simulation; leave the window and UI input running.
+        previous_time_step = paused_game->timeStep;
+        paused_game->timeStep = 0;
+        paused_game->singleStep = 1;
 #else
         paused_game->Pause(1); // The nonzero flag suppresses the engine's pause overlay.
 #endif

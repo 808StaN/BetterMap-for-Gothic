@@ -26,7 +26,11 @@ struct TestInstallation {
         fs::create_directory(root / L"Data");
         system_directory = root / L"System";
         fs::create_directory(system_directory);
+#ifdef BETTERMAP_G1
+        std::ofstream(system_directory / L"GothicMod.exe") << "test executable";
+#else
         std::ofstream(system_directory / L"Gothic2.exe") << "test executable";
+#endif
         std::ofstream(root / L"Data" / L"worlds.mod") << "first asset version";
     }
 
