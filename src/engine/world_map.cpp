@@ -1573,9 +1573,7 @@ void draw_pin_interface(zCFont* font, const PinsLayout& layout, const std::vecto
         draw_text(font, int(box.left), int(box.top + (box.height() - font_height) / 2),
             value, color, int(box.right));
     };
-    const auto button = [&](MapRect box, std::string_view label, bool active = false) {
-        fill(box, active || box.contains(cursor) ? search_highlight : shadow);
-        fill({box.left, box.bottom - 1, box.right, box.bottom}, brass);
+    const auto button_label = [&](MapRect box, std::string_view label) {
         const auto label_left = (std::max)(box.left + 5, center_of(box).x - text_width(font, label) / 2.0);
         text({label_left, box.top, box.right - 5, box.bottom}, label, ivory);
     };
@@ -1593,13 +1591,17 @@ void draw_pin_interface(zCFont* font, const PinsLayout& layout, const std::vecto
         for (int i = 0; i < layout.rows && pins_first + i < int(indices.size()); ++i) {
             const auto row = layout.row(i);
             const auto& pin = map_pins::current[indices[pins_first + i]];
-            if (row.contains(cursor)) fill(row, search_highlight);
             const auto route_button = layout.row_action(row, 2);
             const auto eye = layout.row_action(row, 1), trash = layout.row_action(row, 0);
             const bool can_route = can_route_to_pin(pin);
-            if (can_route && route_button.contains(cursor)) fill(route_button, ink);
-            if (eye.contains(cursor)) fill(eye, ink);
-            if (trash.contains(cursor)) fill(trash, ink);
+            if (row.contains(cursor)) {
+                zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
+                fill(row, search_highlight);
+                if (can_route && route_button.contains(cursor)) fill(route_button, ink);
+                if (eye.contains(cursor)) fill(eye, ink);
+                if (trash.contains(cursor)) fill(trash, ink);
+                zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
+            }
             const double y = center_of(row).y;
             draw_pin_icon({row.left + 15, y}, pin.icon, pin.hidden ? brass : gold, 24);
             text({row.left + 36, row.top, route_button.left - 10, row.bottom}, pin.title, pin.hidden ? brass : ivory);
@@ -1610,13 +1612,29 @@ void draw_pin_interface(zCFont* font, const PinsLayout& layout, const std::vecto
     }
     if (!pin_dialog) return;
     const auto& dialog = *pin_dialog;
-    const auto box = layout.dialog;
-    fill(box, shadow);
-    fill({box.left, box.top, box.right, box.top + 1}, brass);
+    // Draw all solid surfaces before switching to blended glyphs and icons.
+    // Classic can discard RGB-only quads in the blended pass.
+    draw_map_panel(layout.dialog);
+    draw_map_toggle(layout.action(0), true);
+    draw_map_toggle(layout.action(1), layout.action(1).contains(cursor));
+    if (!dialog.deleting) {
+        if (dialog.index) draw_map_toggle(layout.action(2), layout.action(2).contains(cursor));
+        for (int i = 0; i < map_pins::icon_count; ++i) {
+            const auto icon = layout.icon(i);
+            const bool selected = i == dialog.draft.icon;
+            fill(icon, icon.contains(cursor) || selected ? search_highlight : ink);
+            if (selected) fill({icon.left, icon.bottom - 1, icon.right, icon.bottom}, gold);
+        }
+        fill(layout.field(false), ink);
+        fill(layout.field(true), ink);
+        const auto focus = layout.field(dialog.description);
+        fill({focus.left, focus.bottom - 1, focus.right, focus.bottom}, brass);
+    }
+    zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
     if (dialog.deleting) {
         text(layout.heading, "Delete pin?", gold);
         text(layout.title_label, dialog.draft.title, ivory);
-        button(layout.action(0), "Delete", true);
+        button_label(layout.action(0), "Delete");
     } else {
         text(layout.heading, dialog.index ? "Edit pin" : "Add pin", gold);
         text(layout.groups[0], "General", ivory);
@@ -1625,8 +1643,6 @@ void draw_pin_interface(zCFont* font, const PinsLayout& layout, const std::vecto
         for (int i = 0; i < map_pins::icon_count; ++i) {
             const auto icon = layout.icon(i);
             const bool over = icon.contains(cursor), selected = i == dialog.draft.icon;
-            fill(icon, over || selected ? search_highlight : ink);
-            if (selected) fill({icon.left, icon.bottom - 1, icon.right, icon.bottom}, gold);
             draw_pin_icon(center_of(icon), i, selected ? gold : ivory,
                 (std::min)({30.0, icon.width() - 3, icon.height() - 3}));
             if (over) hovered = i;
@@ -1639,10 +1655,6 @@ void draw_pin_interface(zCFont* font, const PinsLayout& layout, const std::vecto
         const auto title = layout.field(false), description = layout.field(true);
         text(layout.title_label, "Title (required)", ivory);
         text(layout.description_label, "Description", ivory);
-        fill(title, ink);
-        fill(description, ink);
-        const auto focus = layout.field(dialog.description);
-        fill({focus.left, focus.bottom - 1, focus.right, focus.bottom}, brass);
         auto visible_title = std::string_view(dialog.draft.title);
         if (!dialog.description) {
             while (!visible_title.empty() && text_width(font, visible_title) > title.width() - 20)
@@ -1669,10 +1681,10 @@ void draw_pin_interface(zCFont* font, const PinsLayout& layout, const std::vecto
             const double y = description.top + 6 + (i - first) * line_height;
             text({description.left + 10, y, description.right - 10, y + line_height}, lines[i], ivory);
         }
-        button(layout.action(0), "Save", true);
-        if (dialog.index) button(layout.action(2), "Route");
+        button_label(layout.action(0), "Save");
+        if (dialog.index) button_label(layout.action(2), "Route");
     }
-    button(layout.action(1), "Cancel");
+    button_label(layout.action(1), "Cancel");
 }
 
 bool show_destination_pin() {
