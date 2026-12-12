@@ -4,7 +4,6 @@
 
 #include "core/log.hpp"
 #include "engine/settings_menu_scroll.hpp"
-#include "engine/world_map.hpp"
 
 #include <algorithm>
 #include <array>
@@ -23,7 +22,8 @@ using EndFrame = void (__thiscall*)(zCRnd_D3D*);
 EndFrame original_end_frame{};
 bool end_frame_hook{};
 const zCMenu* scrollbar_menu{};
-zCTexture* scrollbar_ink{};
+zCTexture* rail_texture{};
+zCTexture* grip_texture{};
 struct Scrollbar {
     int left{}, right{}, top{}, bottom{}, thumb_y{}, thumb_height{};
 } scrollbar;
@@ -262,25 +262,7 @@ public:
     void DrawItems() override {
         zCView::DrawItems();
         if (!zrenderer || !layout_.max_first) return;
-        if (end_frame_hook) {
-            draw_settings_scrollbar(*zrenderer);
-            return;
-        }
-        const int left = layout_.bar_left;
-        const int right = left + layout_.bar_width;
-        const int y = layout_.thumb_y();
-        const zCOLOR track(20, 15, 10, 255);
-        const zCOLOR edge(106, 80, 46, 255);
-        const zCOLOR thumb(235, 190, 113, 255);
-        const int inset = layout_.bar_width >= 4 ? 1 : 0;
-        for (int x = left; x < right; ++x) {
-            const auto color = x == left || x == right - 1 ? edge : track;
-            zrenderer->DrawLine(float(x), float(layout_.top), float(x), float(layout_.bottom - 1), color);
-        }
-        for (int x = left + inset; x < right - inset; ++x)
-            zrenderer->DrawLine(float(x), float(y), float(x), float(y + layout_.thumb_height - 1), thumb);
-        for (const int edge_y : {layout_.top, layout_.bottom - 1})
-            zrenderer->DrawLine(float(left), float(edge_y), float(right - 1), float(edge_y), edge);
+        draw_settings_scrollbar(*zrenderer);
     }
 
 private:
@@ -305,16 +287,25 @@ bool configure_end_frame(bool install) noexcept {
     DetourTransactionAbort();
     return false;
 }
+void load_scrollbar_skin(const Layout& layout) {
+    // Resolve the same VDFS resources as the menu, even when the slider is off-screen.
+    for (int i = 0; i < layout.count; ++i) {
+        auto& control = *layout.rows[i].control;
+        if (control.GetType() != MENU_ITEM_SLIDER) continue;
+        auto rail = control.m_parBackPic;
+        auto grip = control.m_parUserString[0];
+        if (!rail_texture && rail.Length()) rail_texture = zCTexture::Load(rail, 0);
+        if (!grip_texture && grip.Length()) grip_texture = zCTexture::Load(grip, 0);
+        break;
+    }
+}
+
 // GD3D11 can cover the menu pass while composing its frame. Repeat the draw
 // before presentation so the scrollbar stays above the live preview.
 void draw_settings_scrollbar(zCRenderer& renderer) {
-    if (!scrollbar_ink) {
-        constexpr int side = 16;
-        std::array<minimap::Rgb, side * side> pixels;
-        pixels.fill({255, 255, 255});
-        scrollbar_ink = upload_world_map_rgb(pixels.data(), side);
-        if (!scrollbar_ink) return;
-    }
+    if (!rail_texture && !grip_texture) return;
+    if (rail_texture) rail_texture->CacheIn(-1.0f);
+    if (grip_texture) grip_texture->CacheIn(-1.0f);
     const auto alpha = renderer.GetAlphaBlendFunc();
     const auto depth_compare = renderer.GetZBufferCompare();
     const auto depth_write = renderer.GetZBufferWriteEnabled();
@@ -322,21 +313,25 @@ void draw_settings_scrollbar(zCRenderer& renderer) {
     renderer.SetZBufferWriteEnabled(false);
     renderer.SetZBufferCompare(zRND_ZBUFFER_CMP_ALWAYS);
     renderer.SetFog(false);
-    renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
-    const auto fill = [&](int x1, int y1, int x2, int y2, zCOLOR color) {
-        if (x1 >= x2 || y1 >= y2) return;
-        const auto vertex = [&](int x, int y) {
-            return zTRndSimpleVertex{zVEC2(float(x), float(y)), 1.0f, zVEC2(0.5f, 0.5f), color};
-        };
-        zTRndSimpleVertex quad[]{vertex(x1, y1), vertex(x2, y1), vertex(x2, y2), vertex(x1, y2)};
-        renderer.DrawPolySimple(scrollbar_ink, quad, int(std::size(quad)));
-    };
+    renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
     const auto [left, right, top, bottom, thumb_y, thumb_height] = scrollbar;
-    const int inset = (std::max)(1, (right - left) / 8);
-    fill(left, top, right, bottom, zCOLOR(106, 80, 46, 255));
-    fill(left + inset, top + inset, right - inset, bottom - inset, zCOLOR(20, 15, 10, 255));
-    fill(left + inset, (std::max)(thumb_y, top + inset), right - inset,
-         (std::min)(thumb_y + thumb_height, bottom - inset), zCOLOR(235, 190, 113, 255));
+    // Rotate the horizontal slider clockwise. Keep the end caps on each segment.
+    const auto draw = [&](zCTexture* texture, int y1, int y2, int opacity) {
+        if (!texture || y1 >= y2) return;
+        const auto vertex = [&](int x, int y, float u, float v) {
+            return zTRndSimpleVertex{zVEC2(float(x), float(y)), 1.0f, zVEC2(u, v),
+                                    zCOLOR(255, 255, 255, opacity)};
+        };
+        zTRndSimpleVertex quad[]{vertex(left, y1, 0, 1), vertex(right, y1, 0, 0),
+                                 vertex(right, y2, 1, 0), vertex(left, y2, 1, 1)};
+        renderer.DrawPolySimple(texture, quad, int(std::size(quad)));
+    };
+    draw(rail_texture, top, thumb_y, 90);
+    draw(rail_texture, thumb_y, thumb_y + thumb_height, 255);
+    draw(rail_texture, thumb_y + thumb_height, bottom, 90);
+    const int size = (std::min)(right - left, thumb_height);
+    const int y = thumb_y + (thumb_height - size) / 2;
+    draw(grip_texture, y, y + size, 255);
     renderer.SetAlphaBlendFunc(alpha);
     renderer.SetFog(fog);
     renderer.SetZBufferCompare(depth_compare);
@@ -371,7 +366,8 @@ void reset_settings_menu_scroll() noexcept {
     drag_offset = -1;
     scrollbar_menu = nullptr;
     scrollbar = {};
-    if (auto* texture = std::exchange(scrollbar_ink, nullptr)) texture->Release();
+    if (auto* texture = std::exchange(rail_texture, nullptr)) texture->Release();
+    if (auto* texture = std::exchange(grip_texture, nullptr)) texture->Release();
 }
 
 bool scroll_settings_menu(zCMenu& menu, int key) {
@@ -452,6 +448,7 @@ void render_settings_menu(zCMenu& menu, SettingsMenuRender render) {
     scrollbar_menu = &menu;
     scrollbar = {};
     if (layout.max_first) {
+        if (!rail_texture || !grip_texture) load_scrollbar_skin(layout);
         scrollbar = {layout.bar_left, layout.bar_left + layout.bar_width, layout.top, layout.bottom,
                      layout.thumb_y(), layout.thumb_height};
     }
