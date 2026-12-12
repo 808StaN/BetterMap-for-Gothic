@@ -48,7 +48,7 @@ Preview::Preview(Region region, int side) : Preview(region, nullptr, side) {}
 
 Preview::Preview(Region region, const InteriorPlan* interior, int side)
     : region_(region), side_(side > 0 && side <= detail_size ? side : throw std::invalid_argument("invalid preview size")),
-      pixels_(side_ * side_, interior ? Rgb{22, 23, 24} : preview_background),
+      pixels_(side_ * side_, map_background),
       height_(side_ * side_, empty), textured_(side_ * side_) {
     if (!std::isfinite(region.x) || !std::isfinite(region.z) ||
         !std::isfinite(region.radius) || region.radius <= 0) {

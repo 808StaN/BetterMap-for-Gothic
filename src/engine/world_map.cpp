@@ -42,6 +42,7 @@ using minimap::Rgb;
 using minimap::TileKey;
 using minimap::Vec3;
 using minimap::WorldMapCamera;
+using minimap::map_background;
 
 constexpr int legacy_pin_limit = 64;
 constexpr int atlas_tile_pixels = minimap::Preview::detail_size;
@@ -1233,7 +1234,7 @@ void draw_exploration_fog(zCRenderer& renderer, std::uint64_t now) {
         if (right <= left || bottom <= top) return;
         const auto first = camera.project({left, top});
         const auto last = camera.project({right, bottom});
-        fill({first.x, first.y, last.x, last.y}, ink);
+        fill({first.x, first.y, last.x, last.y}, map_background);
     };
     constexpr double side = minimap::exploration_cell_side;
     double top = visible.top;
@@ -2009,8 +2010,12 @@ void draw_terrain_tile(zCTexture* texture, minimap::Region region, Rgb color = u
     const auto top_left = camera.project({region.x - region.radius, -region.z - region.radius});
     const auto bottom_right = camera.project({region.x + region.radius, -region.z + region.radius});
     const auto& viewport = camera.viewport;
-    const MapRect clipped{(std::max)(top_left.x, viewport.left), (std::max)(top_left.y, viewport.top),
-        (std::min)(bottom_right.x, viewport.right), (std::min)(bottom_right.y, viewport.bottom)};
+    // Edge tiles extend past the bounds covered by exploration fog at fit zoom.
+    const auto first = camera.project({camera.bounds.left, camera.bounds.top});
+    const auto last = camera.project({camera.bounds.right, camera.bounds.bottom});
+    const MapRect clipped{(std::max)({top_left.x, viewport.left, first.x}),
+        (std::max)({top_left.y, viewport.top, first.y}), (std::min)({bottom_right.x, viewport.right, last.x}),
+        (std::min)({bottom_right.y, viewport.bottom, last.y})};
     if (clipped.width() <= 0 || clipped.height() <= 0) return;
     const auto side = bottom_right.x - top_left.x;
     const MapRect uv{(clipped.left - top_left.x) / side, (clipped.top - top_left.y) / side,
@@ -2174,7 +2179,7 @@ public:
         renderer.SetAlphaBlendFactor(1.0f);
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
 
-        fill({0, 0, double(psizex), double(psizey)}, ink);
+        fill({0, 0, double(psizex), double(psizey)}, map_background);
         const auto now = GetTickCount64();
         const auto surface_color = !enclosed_world && surface_dimming && interior_overlay_available()
             ? minimap::hud_mix_rgb(untinted, {}, surface_dimming) : untinted;
@@ -2194,11 +2199,11 @@ public:
             try {
                 draw_exploration_fog(renderer, now);
             } catch (...) {
-                fill(port, ink);
+                fill(port, map_background);
             }
             renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
             for (const auto& [key, edge] : fog_textures)
-                if (edge.ready) draw_terrain_tile(edge.texture, minimap::hud_tile_region(key), ink);
+                if (edge.ready) draw_terrain_tile(edge.texture, minimap::hud_tile_region(key), map_background);
         }
         for (const auto& marker : npc_markers)
             draw_map_npc(renderer, *white, npc_marker, marker.point, npc_marker_radius, marker.attitude);

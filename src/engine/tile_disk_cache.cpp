@@ -93,6 +93,7 @@ std::optional<CachedHudTile> read_tile(const fs::path& directory, std::uint64_t 
     if (!input.read(reinterpret_cast<char*>(pixels->data()), pixels->size() * sizeof(Rgb)) ||
             input.peek() != std::char_traits<char>::eof() || input.bad() ||
             map_tile_checksum(*pixels) != header.checksum) return {};
+    minimap::normalize_cached_background(*pixels);
     return CachedHudTile{{key, std::move(pixels)}, header.geometry};
 }
 

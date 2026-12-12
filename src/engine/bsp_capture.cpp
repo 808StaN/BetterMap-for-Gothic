@@ -1101,7 +1101,7 @@ struct AtlasBake {
         }
         if (id.level < plan.overview_level) {
             const Id parent{id.level + 1, minimap::world_map_parent(id.key)};
-            auto entry = parents.try_emplace(parent, side * side, minimap::preview_background).first;
+            auto entry = parents.try_emplace(parent, side * side, minimap::map_background).first;
             minimap::world_map_reduce(pixels, entry->second, side, id.key);
         }
         auto baked = std::make_shared<const std::vector<Rgb>>(std::move(pixels));

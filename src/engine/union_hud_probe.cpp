@@ -648,7 +648,7 @@ void write_terrain(void* buffer, int pitch, const TerrainRequest& request, std::
     const auto& [position, mode, dial, size, radius, first, visible, use_detail, surface_dimming, exploration] = request;
     const double step = 2 * radius / Size;
     const double filter_radius = minimap::hud_filter_radius(step, TileSize);
-    constexpr minimap::Rgb background{22, 23, 24};
+    constexpr auto background = minimap::map_background;
     const auto tile_at = [&](minimap::TileKey key) -> const TerrainRequest::TileLayers* {
         const int tx = key.x - first.x, tz = key.z - first.z;
         if (tx < 0 || tx >= terrain_tile_span || tz < 0 || tz >= terrain_tile_span) return nullptr;
@@ -704,19 +704,19 @@ void write_terrain(void* buffer, int pitch, const TerrainRequest& request, std::
     };
     const auto fetch = [&](minimap::TileKey key, int x, int y) {
         const auto* layer = tile_at(key);
-        if (!layer) return exploration ? minimap::exploration_fog : background;
+        if (!layer) return background;
         const auto weight = fog_weight(*layer, x, y);
-        if (weight == 255) return minimap::exploration_fog;
+        if (weight == 255) return background;
         const auto terrain = terrain_color(*layer, x, y);
-        return weight ? minimap::hud_mix_rgb(terrain, minimap::exploration_fog, weight) : terrain;
+        return weight ? minimap::hud_mix_rgb(terrain, background, weight) : terrain;
     };
     const auto outdoor_coverage = [&](minimap::TileKey key, int x, int y) {
         const auto* layer = tile_at(key);
-        const auto floor_alpha = layer ? floor_sample(*layer, x, y).alpha : 0;
-        // Only visible floor can cut a hole in the dimming overlay.
-        const auto visible_floor = floor_alpha ?
-            (floor_alpha * (255 - fog_weight(*layer, x, y)) + 127) / 255 : 0;
-        return minimap::Rgb{std::uint8_t(255 - visible_floor), 0, 0};
+        // Dim only exposed terrain, never the fog or empty margins.
+        if (!layer || !layer->terrain) return minimap::Rgb{};
+        const auto visible = 255 - fog_weight(*layer, x, y);
+        const auto outdoor = 255 - floor_sample(*layer, x, y).alpha;
+        return minimap::Rgb{std::uint8_t((outdoor * visible + 127) / 255), 0, 0};
     };
 
     using AxisTaps = std::array<minimap::TileTap, 2 * FilterRadius + 1>;

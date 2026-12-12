@@ -114,6 +114,7 @@ inline bool read(std::istream& in, std::uint64_t fingerprint, Registry& result) 
                 std::abs(b.left) < 1.1e8 && std::abs(b.top) < 1.1e8)) return false;
         world.preview.resize(pixels);
         if (pixels && !in.read(reinterpret_cast<char*>(world.preview.data()), pixels * sizeof(minimap::Rgb))) return false;
+        minimap::normalize_cached_background(world.preview);
         if (!get(size) || size > remaining) return false;
         remaining -= size;
         for (unsigned j = 0; j < size; ++j) {

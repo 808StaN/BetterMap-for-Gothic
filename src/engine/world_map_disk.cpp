@@ -118,6 +118,7 @@ class Archive {
         if (!input_.read(reinterpret_cast<char*>(&checksum), sizeof(checksum)) ||
                 !input_.read(reinterpret_cast<char*>(pixels->data()), tile_bytes) ||
                 checksum != map_tile_checksum(*pixels)) return {};
+        minimap::normalize_cached_background(*pixels);
         return pixels;
     }
 
@@ -143,6 +144,7 @@ class Archive {
         auto pixels = std::make_shared<std::vector<minimap::Rgb>>(tile_pixels);
         if (!input.read(reinterpret_cast<char*>(pixels->data()), tile_bytes) ||
                 header.checksum != map_tile_checksum(*pixels)) return {};
+        minimap::normalize_cached_background(*pixels);
         if (historical) return pixels;
         input.close();
         std::error_code error;

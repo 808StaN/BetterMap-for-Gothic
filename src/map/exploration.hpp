@@ -9,7 +9,6 @@
 namespace minimap {
 inline constexpr int exploration_cells_per_tile = 8;
 inline constexpr int exploration_cell_side = hud_tile_side / exploration_cells_per_tile;
-inline constexpr Rgb exploration_fog{25, 26, 28};
 inline constexpr int exploration_min_meters = 10;
 inline constexpr int exploration_max_meters = 100;
 inline constexpr int exploration_step_meters = 5;

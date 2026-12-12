@@ -369,7 +369,7 @@ int main() {
     const auto floor_texture = Texture::decode(TextureFormat::rgb8, 1, 1, 3,
         std::array<std::uint8_t, 3>{12, 230, 41});
     interior.add_surface(ia, ib, ic, red, &floor_texture, false);
-    check(interior.pixel(96, 90).g > 150 && interior.pixel(52, 180) == Rgb{22, 23, 24},
+    check(interior.pixel(96, 90).g > 150 && interior.pixel(52, 180) == map_background,
         "interior rasterization keeps the real texture only on the reachable sloped floor");
     const auto painted_floor = interior.pixel(96, 90);
     interior.add({-80, 300, 80}, {80, 300, 80}, {-80, 300, -80}, blue);
@@ -548,8 +548,8 @@ int main() {
     check(hud_terrain_argb1555({255, 128, 0}, 128, 128) == 0xfe00 &&
         hud_terrain_argb1555({255, 128, 0}, 0, 0) == 0x7e00,
         "layered terrain retains five-bit colors and transparent corners");
-    check(hud_terrain_argb1555({22, 23, 24}, 128, 128) ==
-        hud_terrain_argb1555({22, 23, 24}, 129, 128),
+    check(hud_terrain_argb1555(map_background, 128, 128) ==
+        hud_terrain_argb1555(map_background, 129, 128),
         "flat terrain colors are independent of pixel position");
     check(hud_bezel_argb4444(128, 128, 256) == 0 && hud_bezel_argb4444(0, 0, 256) == 0 &&
         (hud_bezel_argb4444(128, 9, 256) >> 12) == 15,
