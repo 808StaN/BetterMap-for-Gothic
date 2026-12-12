@@ -9,7 +9,7 @@
 #include <map>
 #include <ostream>
 
-namespace Gothic_II_Addon::visits {
+namespace BETTERMAP_ENGINE_NAMESPACE::visits {
 struct World {
     std::string name;
     minimap::MapRect bounds{};

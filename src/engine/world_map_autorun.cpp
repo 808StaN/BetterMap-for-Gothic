@@ -13,7 +13,7 @@
 #include <numbers>
 #include <utility>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 namespace {
 using minimap::Vec3;
 using WalkCycle = void (__thiscall*)(oCAIHuman*);

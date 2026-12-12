@@ -13,7 +13,7 @@
 #include <fstream>
 #include <utility>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 namespace {
 namespace fs = std::filesystem;
 using Save = void (__thiscall*)(oCSavegameManager*, int, oCSavegameInfo*);

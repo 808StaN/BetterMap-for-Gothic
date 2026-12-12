@@ -3,7 +3,7 @@
 #include "map/preview.hpp"
 #include "map/world_map_walk.hpp"
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 class oCWorld;
 class oCNpc;
 

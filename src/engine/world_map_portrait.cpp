@@ -2,6 +2,7 @@
 #include <ZenGin/zGothicAPI.h>
 
 #include "core/log.hpp"
+#include "engine/renderer_surface.hpp"
 #include "engine/world_map.hpp"
 #include "engine/world_map_portrait.hpp"
 #include "engine/world_texture.hpp"
@@ -19,7 +20,7 @@
 #include <utility>
 #include <vector>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 namespace {
 using minimap::MapVertex;
 using minimap::Vec3;
@@ -622,7 +623,7 @@ std::optional<NpcPortraitTexture> saved_portrait_texture(std::uint64_t key) noex
 
 static void upload_pixels(const std::shared_ptr<const Pixels>& pixels) {
     const auto now = GetTickCount64();
-    if (!pixels || pixels == uploaded_pixels || now < next_upload || zrenderer->GetSurfaceLost()) return;
+    if (!pixels || pixels == uploaded_pixels || now < next_upload || renderer_surface_lost(*zrenderer)) return;
     // The uploader consumes the reusable texture if locking or uploading fails.
     auto* reusable = std::exchange(uploaded_texture, nullptr);
     if (auto* texture = upload_world_map_argb(pixels->argb, npc_portrait_size, reusable)) {
@@ -637,7 +638,7 @@ static void upload_pixels(const std::shared_ptr<const Pixels>& pixels) {
 void upload_map_npc_portrait(MapNpcId id) { upload_pixels(portrait_pixels(id)); }
 
 void upload_saved_portrait(std::uint64_t key) {
-    if (!key || saved_portrait_texture(key) || GetTickCount64() < next_upload || zrenderer->GetSurfaceLost()) return;
+    if (!key || saved_portrait_texture(key) || GetTickCount64() < next_upload || renderer_surface_lost(*zrenderer)) return;
     Pixels pixels{read_cached_portrait(key)};
     if (pixels.argb.empty()) {
         next_upload = GetTickCount64() + 500;

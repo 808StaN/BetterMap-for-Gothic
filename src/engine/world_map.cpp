@@ -4,6 +4,7 @@
 #include "core/log.hpp"
 #include "engine/exploration.hpp"
 #include "engine/interior_map.hpp"
+#include "engine/renderer_surface.hpp"
 #include "engine/world_map.hpp"
 #include "engine/world_map_disk.hpp"
 #include "engine/visited_worlds.hpp"
@@ -34,7 +35,7 @@
 #include <string_view>
 #include <tuple>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 namespace {
 using minimap::MapRect;
 using minimap::Point;
@@ -2168,7 +2169,7 @@ public:
 
     void Blit() override {
         if (this != view || parent != screen || !zrenderer || texture_renderer != zrenderer ||
-                !white || zrenderer->GetSurfaceLost() || !layout(camera, psizex, psizey)) return;
+                !white || renderer_surface_lost(*zrenderer) || !layout(camera, psizex, psizey)) return;
         auto& renderer = *zrenderer;
         const auto alpha = renderer.GetAlphaBlendFunc();
         const auto alpha_source = renderer.GetAlphaBlendSource();
@@ -2541,8 +2542,9 @@ bool prepare_interior_textures(ULONGLONG now, MapRect visible) {
 }
 
 bool prepare_textures() {
-    if (texture_renderer != zrenderer || zrenderer->GetSurfaceLost()) release_textures();
-    if (zrenderer->GetSurfaceLost()) return true;
+    const bool surface_lost = renderer_surface_lost(*zrenderer);
+    if (texture_renderer != zrenderer || surface_lost) release_textures();
+    if (surface_lost) return true;
     texture_renderer = zrenderer;
     if (!white) {
         std::array<minimap::Rgb, 32 * 32> pixels;
@@ -3033,7 +3035,7 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
         } else if (!toggle && !ogame->IsOnPause()) {
             update_navigation(world, *player, position);
         }
-        if (!toggle || !can_open_map() || ogame->IsOnPause() || zrenderer->GetSurfaceLost()) {
+        if (!toggle || !can_open_map() || ogame->IsOnPause() || renderer_surface_lost(*zrenderer)) {
             if (toggle_key && can_open_map() && !ogame->IsOnPause()) prepare_map_npc_portrait(world, {});
             return false;
         }
@@ -3061,7 +3063,11 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
         // the topmost view consumes discrete commands such as Esc and wheel.
         paused_game = ogame;
         previous_status_visibility = paused_game->GetShowPlayerStatus();
+#ifdef __G1
+        paused_game->Pause();
+#else
         paused_game->Pause(1); // The nonzero flag suppresses the engine's pause overlay.
+#endif
         paused_game->SetShowPlayerStatus(0);
         view->SetEnableHandleEvent(1);
         view->SetHandleEventTop();

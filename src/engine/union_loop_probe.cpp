@@ -45,21 +45,19 @@ namespace {
 #ifdef __G1
 constexpr auto target_engine = Engine_G1;
 
+#ifndef GOTHIC_MINIMAP_UNION_HUD
 void __cdecl on_g1_init() { log_line("union-loop: Game_Init (G1)"); }
 void __cdecl on_g1_new_game() { log_line("union-loop: Game_LoadEnd_NewGame (G1)"); }
 void __cdecl on_g1_load_save() { log_line("union-loop: Game_LoadEnd_SaveGame (G1)"); }
 void __cdecl on_g1_change_level() { log_line("union-loop: Game_LoadEnd_ChangeLevel (G1)"); }
+#endif
 #else
 constexpr auto target_engine = Engine_G2A;
 #endif
 
 #ifdef GOTHIC_MINIMAP_UNION_BSP
 void sample_bsp_once() {
-#ifdef __G1
-    using namespace Gothic_I_Classic;
-#else
-    using namespace Gothic_II_Addon;
-#endif
+    using namespace BETTERMAP_ENGINE_NAMESPACE;
     static bool attempted{};
     if (attempted || !ogame || !player) return;
     const auto* world = ogame->GetGameWorld();
@@ -108,41 +106,42 @@ bool uses_preferred_base() noexcept {
 #endif
 
 #ifdef GOTHIC_MINIMAP_UNION_HUD
+using namespace BETTERMAP_ENGINE_NAMESPACE;
 bool menu_options_previewed{};
 
 void __cdecl on_game_init() {
-    Gothic_II_Addon::install_zoom_key_menu_hook();
-    Gothic_II_Addon::install_world_map_autorun();
-    Gothic_II_Addon::install_exploration_hooks();
-    Gothic_II_Addon::read_union_hud_options(false);
-    Gothic_II_Addon::start_tile_disk_cache();
+    install_zoom_key_menu_hook();
+    install_world_map_autorun();
+    install_exploration_hooks();
+    read_union_hud_options(false);
+    start_tile_disk_cache();
 }
 
 void __cdecl on_game_exit() {
-    Gothic_II_Addon::reset_world_map();
-    Gothic_II_Addon::remove_exploration_hooks();
-    Gothic_II_Addon::remove_world_map_autorun();
-    Gothic_II_Addon::stop_atlas_disk();
-    Gothic_II_Addon::remove_zoom_key_menu_hook();
-    Gothic_II_Addon::shutdown_union_hud();
+    reset_world_map();
+    remove_exploration_hooks();
+    remove_world_map_autorun();
+    stop_atlas_disk();
+    remove_zoom_key_menu_hook();
+    shutdown_union_hud();
 }
 
 void __cdecl on_new_game_begin() {
-    Gothic_II_Addon::reset_exploration();
-    Gothic_II_Addon::begin_union_hud_load();
+    reset_exploration();
+    begin_union_hud_load();
 }
 
 void __cdecl on_savegame_load_begin() {
-    Gothic_II_Addon::begin_exploration_save_load();
-    Gothic_II_Addon::begin_union_hud_load();
+    begin_exploration_save_load();
+    begin_union_hud_load();
 }
 
 void __cdecl on_menu_loop() {
-    Gothic_II_Addon::close_world_map();
-    Gothic_II_Addon::pause_world_map_autorun();
-    Gothic_II_Addon::update_zoom_key_menu();
-    Gothic_II_Addon::read_union_hud_options(true);
-    Gothic_II_Addon::update_union_hud_zoom_input(false);
+    close_world_map();
+    pause_world_map_autorun();
+    update_zoom_key_menu();
+    read_union_hud_options(true);
+    update_union_hud_zoom_input(false);
     menu_options_previewed = true;
 }
 #endif
@@ -156,13 +155,13 @@ void __cdecl on_game_loop() {
     sample_bsp_once();
 #elif defined(GOTHIC_MINIMAP_UNION_HUD)
     if (menu_options_previewed) {
-        Gothic_II_Addon::update_zoom_key_menu();
-        Gothic_II_Addon::read_union_hud_options(false);
+        update_zoom_key_menu();
+        read_union_hud_options(false);
         menu_options_previewed = false;
     }
-    Gothic_II_Addon::update_union_hud_probe();
+    update_union_hud_probe();
 #elif defined(GOTHIC_MINIMAP_UNION_BMP)
-    Gothic_II_Addon::capture_union_bmp_once();
+    BETTERMAP_ENGINE_NAMESPACE::capture_union_bmp_once();
 #endif
 }
 
@@ -174,20 +173,20 @@ const bool can_register = recognized_engine && uses_preferred_base();
 const bool can_register = recognized_engine;
 #endif
 auto* const application = can_register ? UnionCore::CApplication::CreateRefApplication(
-#if defined(__G1)
+#if defined(GOTHIC_MINIMAP_UNION_HUD)
+    nullptr, &on_game_init, &on_game_exit,
+    nullptr, &on_game_loop, nullptr, &on_menu_loop,
+    nullptr, nullptr,
+    &on_new_game_begin, &end_union_hud_load,
+    &on_savegame_load_begin, &end_union_hud_load,
+    &begin_union_hud_load, &end_union_hud_load,
+#elif defined(__G1)
     nullptr, &on_g1_init, nullptr,
     nullptr, &on_game_loop, nullptr, nullptr,
     nullptr, nullptr,
     nullptr, &on_g1_new_game,
     nullptr, &on_g1_load_save,
     nullptr, &on_g1_change_level,
-#elif defined(GOTHIC_MINIMAP_UNION_HUD)
-    nullptr, &on_game_init, &on_game_exit,
-    nullptr, &on_game_loop, nullptr, &on_menu_loop,
-    nullptr, nullptr,
-    &on_new_game_begin, &Gothic_II_Addon::end_union_hud_load,
-    &on_savegame_load_begin, &Gothic_II_Addon::end_union_hud_load,
-    &Gothic_II_Addon::begin_union_hud_load, &Gothic_II_Addon::end_union_hud_load,
 #else
     nullptr, nullptr, nullptr,
     nullptr, &on_game_loop, nullptr, nullptr,

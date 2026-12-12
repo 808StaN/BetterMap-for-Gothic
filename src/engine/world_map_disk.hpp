@@ -3,7 +3,7 @@
 #include "engine/tile_disk_cache.hpp"
 #include "map/world_map.hpp"
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 inline constexpr int npc_portrait_size = 128;
 std::uint64_t cache_portrait(std::span<const std::uint32_t> pixels) noexcept;
 std::vector<std::uint32_t> read_cached_portrait(std::uint64_t key) noexcept;

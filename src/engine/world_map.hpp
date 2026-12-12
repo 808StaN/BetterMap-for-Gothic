@@ -7,7 +7,7 @@
 #include <optional>
 #include <span>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 class oCWorld;
 class zCTexture;
 

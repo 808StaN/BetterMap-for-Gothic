@@ -12,7 +12,7 @@
 #include <memory>
 #include <optional>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 namespace {
 using minimap::InteriorPlan;
 using minimap::InteriorPlanBuilder;
@@ -21,7 +21,11 @@ using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
 constexpr int trace_flags = zTRACERAY_STAT_POLY | zTRACERAY_POLY_IGNORE_TRANSP |
-    zTRACERAY_VOB_IGNORE_NO_CD_DYN | zTRACERAY_VOB_IGNORE_CHARACTER | zTRACERAY_VOB_IGNORE_PROJECTILES;
+    zTRACERAY_VOB_IGNORE_NO_CD_DYN | zTRACERAY_VOB_IGNORE_CHARACTER
+#ifndef __G1
+    | zTRACERAY_VOB_IGNORE_PROJECTILES
+#endif
+    ;
 constexpr float ceiling_start = 85;
 constexpr float ceiling_reach = 2400;
 constexpr float layer_change = 145;
@@ -431,4 +435,4 @@ void update_world_map_interiors(oCWorld& world, oCNpc& hero, Vec3 position, Cloc
         }
     }
 }
-} // namespace Gothic_II_Addon
+} // namespace BETTERMAP_ENGINE_NAMESPACE

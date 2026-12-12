@@ -8,7 +8,7 @@
 #include <mutex>
 #include <thread>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 namespace {
 namespace fs = std::filesystem;
 constexpr auto tile_pixels = minimap::Preview::detail_size * minimap::Preview::detail_size;

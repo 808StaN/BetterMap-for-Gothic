@@ -4,7 +4,7 @@
 #include "engine/world_map_disk.hpp"
 #include "map/world_map.hpp"
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 struct NpcPortraitTexture {
     zCTexture* texture;
     minimap::MapRect uv;

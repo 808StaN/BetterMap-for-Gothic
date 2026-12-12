@@ -8,7 +8,7 @@
 
 namespace minimap { class InteriorPlan; class WorldMapInterior; }
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 class oCWorld;
 class oCNpc;
 

@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 class zCTexture;
 
 namespace map_pins {

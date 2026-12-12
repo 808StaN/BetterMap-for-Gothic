@@ -25,7 +25,7 @@ int main() {
     };
 
     {
-        using namespace Gothic_II_Addon;
+        using namespace BETTERMAP_ENGINE_NAMESPACE;
         check(is_world_save("ZenGin Archive\nsaveGame 1\nEND\noCWorld:zCWorld") &&
             !is_world_save("ZenGin Archive\nsaveGame 1\nEND\noCTrigger:zCVob") &&
             !is_world_save("ZenGin Archive\nsaveGame 0\nEND\noCWorld:zCWorld"), "recognize only saved worlds");

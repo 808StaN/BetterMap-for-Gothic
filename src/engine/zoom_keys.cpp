@@ -12,7 +12,7 @@
 #include <optional>
 #include <utility>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 namespace {
 constexpr char settings_menu[] = "BETTERMAP:MENU_SETTINGS";
 constexpr char radius_label[] = "BETTERMAP:MENUITEM_SETTINGS_EXPLORATIONRADIUS";

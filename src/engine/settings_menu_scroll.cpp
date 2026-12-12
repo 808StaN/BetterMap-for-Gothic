@@ -14,7 +14,7 @@
 #include <utility>
 #include <vector>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 namespace {
 int first_row{};
 int last_selection = -1;
@@ -189,15 +189,21 @@ struct ItemPlacement {
     void save(zCMenuItem& value) {
         item = &value;
         y = item->vposy;
+#ifndef __G1
         dont_render = item->m_bDontRender;
+#endif
     }
     void hide() {
+#ifndef __G1
         item->m_bDontRender = 1;
+#endif
         hidden = item->Hide() != 0;
     }
     ~ItemPlacement() {
         if (!item) return;
+#ifndef __G1
         item->m_bDontRender = dont_render;
+#endif
         if (hidden) item->Show();
         if (item->owner && item->vposy != y) item->SetPos(item->vposx, y);
     }

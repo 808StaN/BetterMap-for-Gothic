@@ -3,7 +3,7 @@
 
 #include <cstdint>
 
-namespace Gothic_II_Addon::pin_art {
+namespace BETTERMAP_ENGINE_NAMESPACE::pin_art {
 inline constexpr int side = 512, cell = 96, stride = 100, gutter = 2;
 inline constexpr int plate = 21, active_plate = 23;
 struct Run { int count; std::uint32_t argb; };

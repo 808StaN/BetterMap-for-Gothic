@@ -8,7 +8,7 @@
 
 #include <cstdio>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 namespace {
 
 using GameCall = void (__thiscall*)(oCGame*);
@@ -159,10 +159,10 @@ bool configure_hooks(bool install) noexcept {
 }
 
 } // namespace
-} // namespace Gothic_II_Addon
+} // namespace BETTERMAP_ENGINE_NAMESPACE
 
 BOOL WINAPI DllMain(HMODULE, DWORD reason, LPVOID reserved) {
-    using namespace Gothic_II_Addon;
+    using namespace BETTERMAP_ENGINE_NAMESPACE;
     if (reason == DLL_PROCESS_ATTACH) {
 #ifdef GOTHIC_MINIMAP_DIAG
         log_line("diag v" GOTHIC_MINIMAP_VERSION ": DLL_PROCESS_ATTACH");

@@ -3,6 +3,7 @@
 
 #include "core/log.hpp"
 #include "engine/bsp_capture.hpp"
+#include "engine/renderer_surface.hpp"
 #ifndef GOTHIC_MINIMAP_UNION_BMP
 #include "engine/hud.hpp"
 #include "map/hud_layout.hpp"
@@ -41,7 +42,7 @@
 #include <unordered_set>
 #include <utility>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 namespace {
 
 using minimap::Rgb;
@@ -77,7 +78,9 @@ Rgb palette(const zCMaterial* material) {
     case zMAT_GROUP_STONE: return {115, 113, 104};
     case zMAT_GROUP_WOOD:  return {138, 108, 76};
     case zMAT_GROUP_WATER: return {69, 105, 117};
+#ifndef __G1
     case zMAT_GROUP_SNOW:  return {174, 178, 169};
+#endif
     case zMAT_GROUP_METAL: return {132, 133, 129};
     default:               return {107, 118, 89};
     }
@@ -1484,7 +1487,7 @@ void update_union_hud_probe() noexcept {
             if (surface) prepare_atlas(*world, origin, start + std::chrono::milliseconds(4));
             return;
         }
-        if (!ogame->IsOnPause() && !zrenderer->GetSurfaceLost()) prepare_visit_preview(tree, exploration_world);
+        if (!ogame->IsOnPause() && !renderer_surface_lost(*zrenderer)) prepare_visit_preview(tree, exploration_world);
     } catch (...) {
         close_world_map();
         pause_world_map_autorun();
@@ -1496,7 +1499,7 @@ void update_union_hud_probe() noexcept {
     constexpr auto atlas_background_budget = std::chrono::microseconds(650);
     const bool enclosed_world = tree.bspTreeMode == zBSP_MODE_INDOOR;
     if (!hud_visible) {
-        if (!union_hud_enabled() && !enclosed_world && !zrenderer->GetSurfaceLost())
+        if (!union_hud_enabled() && !enclosed_world && !renderer_surface_lost(*zrenderer))
             prepare_atlas(*world, origin, Clock::now() + atlas_background_budget);
         return;
     }
@@ -1694,4 +1697,4 @@ void capture_minimap_frame(oCGame& game) noexcept {
 }
 #endif
 
-} // namespace Gothic_II_Addon
+} // namespace BETTERMAP_ENGINE_NAMESPACE

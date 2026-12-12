@@ -4,6 +4,7 @@
 #include "core/log.hpp"
 #include "engine/exploration.hpp"
 #include "engine/interior_map.hpp"
+#include "engine/renderer_surface.hpp"
 #include "engine/union_hud_probe.hpp"
 #include "engine/world_map.hpp"
 #include "engine/world_map_npcs.hpp"
@@ -29,7 +30,7 @@
 #include <utility>
 #include <vector>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 namespace {
 zCView* view{};
 zCView* parent{};
@@ -432,7 +433,7 @@ public:
 
     void Blit() override {
         if (this != view || !hud_visible || parent != screen || !front_texture || world_map_is_open() ||
-                !zrenderer || texture_renderer != zrenderer || zrenderer->GetSurfaceLost()) return;
+                !zrenderer || texture_renderer != zrenderer || renderer_surface_lost(*zrenderer)) return;
 
         Point heading = live_heading;
         const bool has_heading = heading.x != 0 || heading.y != 0;
@@ -903,7 +904,11 @@ zCTexture* upload_surface(zTRnd_TextureFormat pixel_format, int size, zCTexture*
     info.texFormat = pixel_format;
     info.sizeX = info.refSizeX = info.sizeY = info.refSizeY = size;
     info.numMipMap = 1;
+#ifdef __G1
+    texture->cacheOutLock = true;
+#else
     texture->canBeCachedOut = false;
+#endif
     texture->hasAlpha = alpha;
     if (!texture->Lock(zTEX_LOCK_WRITE)) {
         texture->Release();
@@ -1774,7 +1779,7 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
         next_upload = 0;
     }
     redraw_terrain(position, direction, capture_ms);
-    if (!hud_visible || !union_hud_surface_ready() || zrenderer->GetSurfaceLost()) return;
+    if (!hud_visible || !union_hud_surface_ready() || renderer_surface_lost(*zrenderer)) return;
     prepare_navigation_textures();
     int width{}, height{};
     view->GetPixelSize(width, height);
@@ -1815,4 +1820,4 @@ void __cdecl shutdown_union_hud() noexcept {
     terrain_frame = {};
     remove_union_hud_probe();
 }
-} // namespace Gothic_II_Addon
+} // namespace BETTERMAP_ENGINE_NAMESPACE

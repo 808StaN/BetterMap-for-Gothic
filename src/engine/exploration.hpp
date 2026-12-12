@@ -6,7 +6,7 @@
 #include <span>
 #include <deque>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 void install_exploration_hooks() noexcept;
 void remove_exploration_hooks() noexcept;
 void reset_exploration() noexcept;

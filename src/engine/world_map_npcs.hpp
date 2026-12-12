@@ -6,7 +6,7 @@
 #include <span>
 #include <string>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 class oCWorld;
 class oCNpc;
 class zCRenderer;

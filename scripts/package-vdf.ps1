@@ -7,17 +7,23 @@ param(
     [Parameter(ParameterSetName='UnionBmp')][switch]$UnionBmp,
     [Parameter(ParameterSetName='UnionPair')][switch]$UnionPair,
     [Parameter(ParameterSetName='UnionHud')][switch]$UnionHud,
-    [Parameter(ParameterSetName='G1Diagnostic')][switch]$G1Diagnostic
+    [Parameter(ParameterSetName='G1Diagnostic')][switch]$G1Diagnostic,
+    [Parameter(ParameterSetName='G1Hud')][switch]$G1Hud
 )
 
 . "$PSScriptRoot\common.ps1"
 
 $tool = (Get-Item -LiteralPath $VdfsTool).FullName
 $volumeName = 'BetterMap-Standalone.vdf'
-if ($G1Diagnostic) {
+if ($G1Diagnostic -or $G1Hud) {
     $BuildRoot = Join-Path $RepoRoot 'build\g1-x86'
-    $PluginPath = Join-Path $BuildRoot "union-bsp\Release\$PluginName"
-    $volumeName = 'BetterMap-G1-Diagnostic.vdf'
+    if ($G1Hud) {
+        $PluginPath = Join-Path $BuildRoot "union-hud\Release\$PluginName"
+        $volumeName = 'BetterMap-G1.vdf'
+    } else {
+        $PluginPath = Join-Path $BuildRoot "union-bsp\Release\$PluginName"
+        $volumeName = 'BetterMap-G1-Diagnostic.vdf'
+    }
 } elseif ($Diagnostic) {
     $PluginPath = Join-Path $BuildRoot "diagnostic\Release\$PluginName"
     $volumeName = 'BetterMap-Diagnostic.vdf'
@@ -38,7 +44,7 @@ if ($G1Diagnostic) {
     $volumeName = 'BetterMap.vdf'
 }
 if (-not (Test-Path -LiteralPath $PluginPath -PathType Leaf)) {
-    $build = if ($G1Diagnostic) { 'build.ps1 -Game G1' } else { 'build.ps1' }
+    $build = if ($G1Diagnostic -or $G1Hud) { 'build.ps1 -Game G1' } else { 'build.ps1' }
     throw "Missing '$PluginPath'. Run $build first."
 }
 
@@ -46,7 +52,7 @@ $stage = Join-Path $BuildRoot ('vdf-' + [guid]::NewGuid().ToString('N'))
 try {
     $autorun = [IO.Directory]::CreateDirectory((Join-Path $stage 'System\Autorun'))
     [IO.File]::Copy($PluginPath, (Join-Path $autorun.FullName $PluginName))
-    if ($UnionHud) {
+    if ($UnionHud -or $G1Hud) {
         [IO.File]::Copy((Join-Path $PSScriptRoot 'BetterMapMenu.d'),
             (Join-Path $autorun.FullName 'BetterMapMenu.d'))
     }

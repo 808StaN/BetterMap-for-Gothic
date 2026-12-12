@@ -12,7 +12,7 @@
 #include <cstdio>
 #include <unordered_map>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 namespace {
 using minimap::Vec3;
 using Attitude = MapNpcAttitude;
@@ -80,19 +80,22 @@ Attitude map_attitude(int attitude) {
     }
 }
 
-Attitude attitude_to_hero(oCNpc& npc, oCNpc& hero, const NpcAttitudeScripts& scripts, bool bandit_disguise) {
+Attitude attitude_to_hero(oCNpc& npc, oCNpc& hero, const NpcAttitudeScripts& scripts,
+        [[maybe_unused]] bool bandit_disguise) {
     const auto guild = npc.GetTrueGuild() >= 0 && hero.GetGuild() >= 0 ?
         map_attitude(npc.GetGuildAttitude(hero.GetGuild())) : Attitude::neutral;
     const auto current = map_attitude(npc.GetAttitude(&hero));
     if (!npc.IsHuman())
         return guild == Attitude::hostile || current == Attitude::neutral ? guild : current;
 
+#ifndef __G1
     // NotR's B_AssessEnemy checks the bandit disguise before reading attitude.
     if (bandit_disguise && npc.GetGuild() == NPC_GIL_BANDIT &&
             valid_ai_variable(npc, scripts.ignores_armor) &&
             valid_ai_variable(npc, scripts.ignores_fake_guild) &&
             !npc.aiscriptvars[scripts.ignores_armor] && !npc.aiscriptvars[scripts.ignores_fake_guild])
         return Attitude::neutral;
+#endif
 
     if (guild == Attitude::hostile || npc.GetPermAttitude(&hero) == NPC_ATT_HOSTILE ||
             !valid_ai_variable(npc, scripts.last_player_reason))

@@ -5,7 +5,7 @@
 
 #include <string>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 
 std::string compiled_world_texture_name(const zCTexture& source) {
     const auto* name = source.GetObjectName().ToChar();

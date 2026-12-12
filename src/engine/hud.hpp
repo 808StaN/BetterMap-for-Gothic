@@ -2,7 +2,7 @@
 
 #include "map/preview.hpp"
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 
 class oCGame;
 class zCRnd_D3D;
@@ -12,4 +12,4 @@ void clear_minimap_page() noexcept;
 void release_minimap_hud() noexcept;
 void draw_minimap_hud(oCGame& game, zCRnd_D3D& renderer) noexcept;
 
-} // namespace Gothic_II_Addon
+} // namespace BETTERMAP_ENGINE_NAMESPACE

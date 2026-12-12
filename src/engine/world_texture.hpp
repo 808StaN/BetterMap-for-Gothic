@@ -3,7 +3,7 @@
 #include "map/texture.hpp"
 #include <string>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 
 class zCTexture;
 

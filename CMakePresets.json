@@ -10,7 +10,7 @@
     },
     {
       "name": "g1-x86",
-      "displayName": "Gothic I Classic diagnostic (MSVC Win32)",
+      "displayName": "Gothic I Classic (MSVC Win32)",
       "inherits": "g2a-x86",
       "binaryDir": "${sourceDir}/build/g1-x86",
       "cacheVariables": { "BETTERMAP_G1": true }

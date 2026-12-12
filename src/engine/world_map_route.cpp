@@ -9,7 +9,7 @@
 #include <limits>
 #include <memory>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 namespace {
 using minimap::Vec3;
 
@@ -17,7 +17,11 @@ constexpr float connector_limit = 1800;
 constexpr int ground_flags = zTRACERAY_STAT_POLY | zTRACERAY_POLY_NORMAL |
     zTRACERAY_VOB_IGNORE | zTRACERAY_POLY_TEST_WATER;
 constexpr int wall_flags = zTRACERAY_STAT_POLY | zTRACERAY_POLY_2SIDED |
-    zTRACERAY_VOB_IGNORE_NO_CD_DYN | zTRACERAY_VOB_IGNORE_CHARACTER | zTRACERAY_VOB_IGNORE_PROJECTILES;
+    zTRACERAY_VOB_IGNORE_NO_CD_DYN | zTRACERAY_VOB_IGNORE_CHARACTER
+#ifndef __G1
+    | zTRACERAY_VOB_IGNORE_PROJECTILES
+#endif
+    ;
 
 Vec3 copy_position(const zVEC3& position) { return {position[0], position[1], position[2]}; }
 

@@ -6,7 +6,7 @@
 #include <map>
 #include <optional>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 using InteriorTilePixels = std::shared_ptr<const std::vector<minimap::Texel>>;
 using InteriorTileSet = std::map<minimap::TileKey, InteriorTilePixels>;
 using DecorationTilePixels = std::shared_ptr<const std::vector<minimap::Texel>>;

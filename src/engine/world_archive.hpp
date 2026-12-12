@@ -7,7 +7,7 @@
 #include <bit>
 #include <cstring>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 struct WorldGeometry {
     std::uint32_t polygons{}, leaves{};
     minimap::Vec3 low{}, high{};

@@ -8,7 +8,7 @@
 #include <string_view>
 #include <type_traits>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 using HudTilePixels = std::shared_ptr<const std::vector<minimap::Rgb>>;
 
 struct HudTile {

@@ -1,6 +1,6 @@
 #pragma once
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 class zCMenu;
 
 using SettingsMenuRender = void (__thiscall*)(zCMenu*);

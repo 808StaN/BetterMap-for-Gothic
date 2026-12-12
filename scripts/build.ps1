@@ -5,7 +5,7 @@ param([ValidateSet('G1', 'G2A')][string]$Game = 'G2A')
 
 if ($Game -eq 'G1') {
     $Preset = 'g1-x86'
-    $PluginPath = Join-Path $RepoRoot "build\$Preset\union-bsp\Release\$PluginName"
+    $PluginPath = Join-Path $RepoRoot "build\$Preset\union-hud\Release\$PluginName"
 }
 
 Push-Location -LiteralPath $RepoRoot

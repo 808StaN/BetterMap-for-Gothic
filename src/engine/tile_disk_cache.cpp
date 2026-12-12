@@ -13,7 +13,7 @@
 #include <span>
 #include <thread>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 namespace {
 namespace fs = std::filesystem;
 using minimap::Rgb;

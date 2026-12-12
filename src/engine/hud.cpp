@@ -11,7 +11,7 @@
 #include <optional>
 #include <utility>
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 namespace {
 
 using minimap::Point;
@@ -191,4 +191,4 @@ void draw_minimap_hud(oCGame& game, zCRnd_D3D& renderer) noexcept {
     renderer.SetZBufferWriteEnabled(depth_write);
 }
 
-} // namespace Gothic_II_Addon
+} // namespace BETTERMAP_ENGINE_NAMESPACE

@@ -1,6 +1,6 @@
 #pragma once
 
-namespace Gothic_II_Addon {
+namespace BETTERMAP_ENGINE_NAMESPACE {
 #ifdef GOTHIC_MINIMAP_UNION_BMP
 void capture_union_bmp_once() noexcept;
 #else

@@ -13,7 +13,7 @@
 
 namespace {
 namespace fs = std::filesystem;
-using namespace Gothic_II_Addon;
+using namespace BETTERMAP_ENGINE_NAMESPACE;
 using namespace std::chrono_literals;
 fs::path system_directory;
 
