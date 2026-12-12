@@ -42,9 +42,24 @@ public:
 
 namespace {
 
+#ifdef __G1
+constexpr auto target_engine = Engine_G1;
+
+void __cdecl on_g1_init() { log_line("union-loop: Game_Init (G1)"); }
+void __cdecl on_g1_new_game() { log_line("union-loop: Game_LoadEnd_NewGame (G1)"); }
+void __cdecl on_g1_load_save() { log_line("union-loop: Game_LoadEnd_SaveGame (G1)"); }
+void __cdecl on_g1_change_level() { log_line("union-loop: Game_LoadEnd_ChangeLevel (G1)"); }
+#else
+constexpr auto target_engine = Engine_G2A;
+#endif
+
 #ifdef GOTHIC_MINIMAP_UNION_BSP
 void sample_bsp_once() {
+#ifdef __G1
+    using namespace Gothic_I_Classic;
+#else
     using namespace Gothic_II_Addon;
+#endif
     static bool attempted{};
     if (attempted || !ogame || !player) return;
     const auto* world = ogame->GetGameWorld();
@@ -152,14 +167,21 @@ void __cdecl on_game_loop() {
 }
 
 // The Union SDK template registers its application during DLL CRT initialization.
-const bool recognized_engine = GetGameVersion() == Engine_G2A;
+const bool recognized_engine = GetGameVersion() == target_engine;
 #if defined(GOTHIC_MINIMAP_UNION_BSP) || defined(GOTHIC_MINIMAP_UNION_BMP)
 const bool can_register = recognized_engine && uses_preferred_base();
 #else
 const bool can_register = recognized_engine;
 #endif
 auto* const application = can_register ? UnionCore::CApplication::CreateRefApplication(
-#ifdef GOTHIC_MINIMAP_UNION_HUD
+#if defined(__G1)
+    nullptr, &on_g1_init, nullptr,
+    nullptr, &on_game_loop, nullptr, nullptr,
+    nullptr, nullptr,
+    nullptr, &on_g1_new_game,
+    nullptr, &on_g1_load_save,
+    nullptr, &on_g1_change_level,
+#elif defined(GOTHIC_MINIMAP_UNION_HUD)
     nullptr, &on_game_init, &on_game_exit,
     nullptr, &on_game_loop, nullptr, &on_menu_loop,
     nullptr, nullptr,
@@ -182,7 +204,7 @@ auto* const application = can_register ? UnionCore::CApplication::CreateRefAppli
 BOOL WINAPI DllMain(HMODULE, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         log_line("union-loop: DLL_PROCESS_ATTACH; no plugin detours installed");
-        if (!recognized_engine) log_line("union-loop: registration skipped; engine is not recognized as G2A");
+        if (!recognized_engine) log_line("union-loop: registration skipped; executable does not match the target engine");
         else if (!can_register) log_line("union-loop: registration skipped; executable relocated");
         else log_line(application ? "union-loop: registration returned an application"
                                   : "union-loop: registration returned null");

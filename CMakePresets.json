@@ -7,14 +7,26 @@
       "generator": "Visual Studio 17 2022",
       "architecture": "Win32",
       "binaryDir": "${sourceDir}/build/g2a-x86"
+    },
+    {
+      "name": "g1-x86",
+      "displayName": "Gothic I Classic diagnostic (MSVC Win32)",
+      "inherits": "g2a-x86",
+      "binaryDir": "${sourceDir}/build/g1-x86",
+      "cacheVariables": { "BETTERMAP_G1": true }
     }
   ],
   "buildPresets": [
-    { "name": "g2a-x86", "configurePreset": "g2a-x86", "configuration": "Release" }
+    { "name": "g2a-x86", "configurePreset": "g2a-x86", "configuration": "Release" },
+    { "name": "g1-x86", "configurePreset": "g1-x86", "configuration": "Release" }
   ],
   "testPresets": [
     {
       "name": "g2a-x86", "configurePreset": "g2a-x86", "configuration": "Release",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "g1-x86", "configurePreset": "g1-x86", "configuration": "Release",
       "output": { "outputOnFailure": true }
     }
   ]

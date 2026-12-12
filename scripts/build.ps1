@@ -1,7 +1,12 @@
 [CmdletBinding()]
-param()
+param([ValidateSet('G1', 'G2A')][string]$Game = 'G2A')
 
 . "$PSScriptRoot\common.ps1"
+
+if ($Game -eq 'G1') {
+    $Preset = 'g1-x86'
+    $PluginPath = Join-Path $RepoRoot "build\$Preset\union-bsp\Release\$PluginName"
+}
 
 Push-Location -LiteralPath $RepoRoot
 try {

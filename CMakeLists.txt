@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 project(BetterMap VERSION 0.4.0 LANGUAGES C CXX)
 
 if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "X86")
-    message(FATAL_ERROR "Gothic II G2A requires MSVC x86. Use --preset g2a-x86.")
+    message(FATAL_ERROR "BetterMap requires MSVC x86. Use --preset g2a-x86 or g1-x86.")
 endif()
 
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -17,7 +17,13 @@ set(GENERATE_UNION_API_EXE OFF CACHE BOOL "No SDK tools" FORCE)
 FetchContent_Declare(union_api
     GIT_REPOSITORY https://gitlab.com/union-framework/union-api.git
     GIT_TAG 167c5573653a8d89c1fee01865b1ac4502935e3f)
-set(GOTHIC_API_G2A ON CACHE BOOL "Target Night of the Raven only" FORCE)
+option(BETTERMAP_G1 "Build the Gothic I Classic diagnostic" OFF)
+set(GOTHIC_API_G1 ${BETTERMAP_G1})
+if(BETTERMAP_G1)
+    set(GOTHIC_API_G2A OFF)
+else()
+    set(GOTHIC_API_G2A ON)
+endif()
 FetchContent_Declare(gothic_api
     GIT_REPOSITORY https://gitlab.com/union-framework/gothic-api.git
     GIT_TAG 6e554b0acb199c9544037fb7136e07fad44a2fc4)
@@ -53,14 +59,6 @@ function(add_minimap target)
     target_compile_options(${target} PRIVATE /W3)
 endfunction()
 
-add_minimap(GothicMinimap)
-set_target_properties(GothicMinimap PROPERTIES OUTPUT_NAME BetterMap)
-add_minimap(GothicMinimapDiag)
-target_compile_definitions(GothicMinimapDiag PRIVATE GOTHIC_MINIMAP_DIAG)
-set_target_properties(GothicMinimapDiag PROPERTIES OUTPUT_NAME BetterMap
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/diagnostic"
-    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/diagnostic")
-
 function(add_union_probe target directory)
     add_library(${target} SHARED src/engine/union_loop_probe.cpp src/core/log.cpp)
     target_link_libraries(${target} PRIVATE gothic_api)
@@ -73,8 +71,34 @@ function(add_union_probe target directory)
         ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${directory}")
 endfunction()
 
-add_union_probe(GothicMinimapUnionLoop union-loop)
 add_union_probe(GothicMinimapUnionBsp union-bsp GOTHIC_MINIMAP_UNION_BSP)
+if(BUILD_TESTING)
+    add_test(NAME union_bsp.pe32_x86 COMMAND "${CMAKE_COMMAND}"
+        "-DDLL=$<TARGET_FILE:GothicMinimapUnionBsp>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_pe.cmake")
+
+    add_executable(map_preview_tests tests/map_preview_tests.cpp)
+    target_link_libraries(map_preview_tests PRIVATE map_preview)
+    add_test(NAME map.preview COMMAND map_preview_tests)
+
+    add_executable(tile_disk_cache_tests tests/tile_disk_cache_tests.cpp src/engine/tile_disk_cache.cpp
+        src/engine/world_map_disk.cpp)
+    target_link_libraries(tile_disk_cache_tests PRIVATE map_preview)
+    add_test(NAME hud.tile_disk_cache COMMAND tile_disk_cache_tests)
+endif()
+
+if(BETTERMAP_G1)
+    return()
+endif()
+
+add_minimap(GothicMinimap)
+set_target_properties(GothicMinimap PROPERTIES OUTPUT_NAME BetterMap)
+add_minimap(GothicMinimapDiag)
+target_compile_definitions(GothicMinimapDiag PRIVATE GOTHIC_MINIMAP_DIAG)
+set_target_properties(GothicMinimapDiag PROPERTIES OUTPUT_NAME BetterMap
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/diagnostic"
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/diagnostic")
+
+add_union_probe(GothicMinimapUnionLoop union-loop)
 add_union_probe(GothicMinimapUnionBmp union-bmp GOTHIC_MINIMAP_UNION_BMP)
 target_sources(GothicMinimapUnionBmp PRIVATE src/engine/bsp_capture.cpp)
 target_link_libraries(GothicMinimapUnionBmp PRIVATE map_preview)
@@ -97,20 +121,10 @@ if(BUILD_TESTING)
         "-DDLL=$<TARGET_FILE:GothicMinimapDiag>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_pe.cmake")
     add_test(NAME union_loop.pe32_x86 COMMAND "${CMAKE_COMMAND}"
         "-DDLL=$<TARGET_FILE:GothicMinimapUnionLoop>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_pe.cmake")
-    add_test(NAME union_bsp.pe32_x86 COMMAND "${CMAKE_COMMAND}"
-        "-DDLL=$<TARGET_FILE:GothicMinimapUnionBsp>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_pe.cmake")
     add_test(NAME union_bmp.pe32_x86 COMMAND "${CMAKE_COMMAND}"
         "-DDLL=$<TARGET_FILE:GothicMinimapUnionBmp>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_pe.cmake")
     add_test(NAME union_pair.pe32_x86 COMMAND "${CMAKE_COMMAND}"
         "-DDLL=$<TARGET_FILE:GothicMinimapUnionPair>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_pe.cmake")
     add_test(NAME union_hud.pe32_x86 COMMAND "${CMAKE_COMMAND}"
         "-DDLL=$<TARGET_FILE:GothicMinimapUnionHud>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_pe.cmake")
-    add_executable(map_preview_tests tests/map_preview_tests.cpp)
-    target_link_libraries(map_preview_tests PRIVATE map_preview)
-    add_test(NAME map.preview COMMAND map_preview_tests)
-
-    add_executable(tile_disk_cache_tests tests/tile_disk_cache_tests.cpp src/engine/tile_disk_cache.cpp
-        src/engine/world_map_disk.cpp)
-    target_link_libraries(tile_disk_cache_tests PRIVATE map_preview)
-    add_test(NAME hud.tile_disk_cache COMMAND tile_disk_cache_tests)
 endif()

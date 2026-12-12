@@ -6,14 +6,19 @@ param(
     [Parameter(ParameterSetName='UnionBsp')][switch]$UnionBsp,
     [Parameter(ParameterSetName='UnionBmp')][switch]$UnionBmp,
     [Parameter(ParameterSetName='UnionPair')][switch]$UnionPair,
-    [Parameter(ParameterSetName='UnionHud')][switch]$UnionHud
+    [Parameter(ParameterSetName='UnionHud')][switch]$UnionHud,
+    [Parameter(ParameterSetName='G1Diagnostic')][switch]$G1Diagnostic
 )
 
 . "$PSScriptRoot\common.ps1"
 
 $tool = (Get-Item -LiteralPath $VdfsTool).FullName
 $volumeName = 'BetterMap-Standalone.vdf'
-if ($Diagnostic) {
+if ($G1Diagnostic) {
+    $BuildRoot = Join-Path $RepoRoot 'build\g1-x86'
+    $PluginPath = Join-Path $BuildRoot "union-bsp\Release\$PluginName"
+    $volumeName = 'BetterMap-G1-Diagnostic.vdf'
+} elseif ($Diagnostic) {
     $PluginPath = Join-Path $BuildRoot "diagnostic\Release\$PluginName"
     $volumeName = 'BetterMap-Diagnostic.vdf'
 } elseif ($UnionLoop) {
@@ -33,7 +38,8 @@ if ($Diagnostic) {
     $volumeName = 'BetterMap.vdf'
 }
 if (-not (Test-Path -LiteralPath $PluginPath -PathType Leaf)) {
-    throw "Missing '$PluginPath'. Run build.ps1 first."
+    $build = if ($G1Diagnostic) { 'build.ps1 -Game G1' } else { 'build.ps1' }
+    throw "Missing '$PluginPath'. Run $build first."
 }
 
 $stage = Join-Path $BuildRoot ('vdf-' + [guid]::NewGuid().ToString('N'))
