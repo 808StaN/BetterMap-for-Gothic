@@ -7,6 +7,8 @@
 #include "engine/interior_map.hpp"
 #include "engine/renderer_surface.hpp"
 #include "engine/world_map.hpp"
+#include "map/atlas_schedule.hpp"
+#include "engine/ram_overlay.hpp"
 #include "engine/world_map_disk.hpp"
 #include "engine/visited_worlds.hpp"
 #include "engine/world_archive.hpp"
@@ -2293,6 +2295,17 @@ public:
         const auto search = search_layout(font);
         const auto menu = world_menu(font, search);
         draw_map_progress(font);
+        if (font && ram_lines[0][0]) {
+            const int row = font->GetFontY() + 2;
+            int y = 2 * row + 12;
+            int width = 0;
+            for (const auto& line : ram_lines) width = (std::max)(width, text_width(font, line));
+            fill({8, double(y - 4), double(width + 24), double(y + 4 * row + 4)}, {20, 16, 12});
+            for (const auto& line : ram_lines) {
+                draw_text(font, 16, y, line, ivory, psizex);
+                y += row;
+            }
+        }
         const auto mode_button = interior_button(font, search);
         draw_interior_button(font, mode_button);
         draw_npc_search(font, search);
@@ -2635,10 +2648,11 @@ bool prepare_textures() {
     if (interior_first && prepare_interior_textures(now, visible)) return true;
     const int baseline = baseline_level(camera);
     auto next = tiles.end();
+    const Point hero{hero_position.x, -hero_position.z};
+    const auto focus = !live && visible.contains(hero) ? hero : camera.center;
     const auto upload_priority = [&](AtlasKey id) {
-        if (id.level == baseline) return 0;
-        if (id.level == overview_level) return 1;
-        return 2;
+        const int priority = id.level == baseline ? 0 : id.level == overview_level ? 1 : 2;
+        return std::pair{priority, minimap::tile_distance_squared(id, focus)};
     };
     for (auto it = tiles.begin(); it != tiles.end(); ++it) {
         const auto& [id, tile] = *it;
@@ -2952,6 +2966,16 @@ void set_world_map_animations(bool enabled) noexcept { animations_enabled = enab
 
 void set_world_map_surface_dimming(unsigned weight) noexcept { surface_dimming = weight; }
 
+void count_atlas_pixels(RamTiles& result) {
+    for (const auto& [key, tile] : tiles) result.add(tile.pixels);
+    for (const auto& [key, tile] : interior_tiles) result.bytes += tile.pixels.capacity() * sizeof(std::uint32_t);
+    const auto count_pages = [&](const InteriorOverview& overview) {
+        for (const auto& [key, page] : overview.pages) result.bytes += page.pixels.capacity() * sizeof(std::uint32_t);
+    };
+    count_pages(interior_overview);
+    if (previous_interior_overview) count_pages(*previous_interior_overview);
+}
+
 bool world_map_is_open() noexcept { return view != nullptr; }
 bool browsing_world() noexcept { return live.has_value(); }
 bool world_map_shows_interior() noexcept { return interior_view; }
@@ -3040,6 +3064,22 @@ void reset_world_map() noexcept {
 }
 
 const minimap::WorldMapPyramid& world_map_pyramid() noexcept { return *pyramid; }
+minimap::MapRect world_map_bounds() noexcept { return world_bounds; }
+std::optional<minimap::MapRect> world_map_visible_area() noexcept {
+    if (!view || live) return {};
+    return camera.visible_world();
+}
+
+int world_map_prewarm_level() {
+    auto area = camera;
+    area.bounds = world_bounds;
+    int width{}, height{};
+    if (!screen) return pyramid->finest_level();
+    screen->GetPixelSize(width, height);
+    if (!layout(area, width, height)) return pyramid->finest_level();
+    area.zoom = area.maximum_zoom(overview_level);
+    return detail_level(area);
+}
 std::uint64_t world_map_identity() noexcept { return world_identity; }
 std::uint64_t world_map_identity_for(const oCWorld& world) { return pin_world_identity(world_file_basename(world)); }
 void set_world_map_progress(int percent) noexcept { bake_percent = percent; }
@@ -3309,7 +3349,7 @@ void set_world_map_interior_tile(WorldMapInteriorTileRequest request, std::vecto
     interior_tiles.emplace(id, InteriorTile{std::move(pixels), nullptr, frame, request.revision});
 }
 
-std::optional<WorldMapTileRequest> world_map_tile_request(Vec3 hero) {
+std::optional<WorldMapTileRequest> world_map_tile_request(Vec3 hero, bool building) {
     auto viewpoint = camera;
     if (!view) {
         int width{}, height{};
@@ -3319,13 +3359,14 @@ std::optional<WorldMapTileRequest> world_map_tile_request(Vec3 hero) {
         if (!camera_started) viewpoint.start_at({hero.x, -hero.z}, overview_level);
     }
 
-    const Point focus = view && camera.viewport.contains(cursor) ? camera.unproject(cursor) : viewpoint.center;
+    const Point player_point{hero.x, -hero.z};
+    const Point focus = !live && viewpoint.visible_world().contains(player_point) ? player_point : viewpoint.center;
     WorldMapTileRequest overview{overview_level, {}, minimap::world_map_tile_at(focus.x, -focus.y, overview_level)};
     const auto& [first, last] = pyramid->bounds.front();
     for (int x = first.x; x <= last.x; ++x)
         for (int z = first.z; z <= last.z; ++z)
             if (!tiles.contains({overview_level, {x, z}})) overview.keys.push_back({x, z});
-    if (!visit_preview_only && !overview.keys.empty()) return overview;
+    if (!building && !visit_preview_only && !overview.keys.empty()) return overview;
     if (!view && camera_started) return {};
 
     const auto now = GetTickCount64();
@@ -3342,6 +3383,21 @@ std::optional<WorldMapTileRequest> world_map_tile_request(Vec3 hero) {
     };
 
     const int desired = detail_level(viewpoint), baseline = baseline_level(viewpoint);
+    if (building) {
+        // The archive cannot be read until it is published. Only refine areas
+        // where we have already delivered the underlying surface to the view.
+        const int level = desired == baseline ? desired - 1 : desired;
+        if (level >= pyramid->finest_level() || level < finest_level() ||
+                interior_view || tiles.size() >= tile_limit) return {};
+        auto request = missing(viewpoint, level, false);
+        if (!request) return {};
+        std::erase_if(request->keys, [&](TileKey key) {
+            for (int l = level; l < baseline; ++l) key = minimap::world_map_parent(key);
+            return !tiles.contains({baseline, key});
+        });
+        if (request->keys.empty()) return {};
+        return request;
+    }
     if (!visit_preview_only && baseline != overview_level && (tiles.size() < tile_limit || eviction_candidate(true) != tiles.end())) {
         if (auto request = missing(viewpoint, baseline, true)) return request;
     }
@@ -3362,8 +3418,14 @@ std::optional<WorldMapTileRequest> world_map_tile_request(Vec3 hero) {
     if (view) {
         if (const auto preview = zoom_preview()) {
             const auto level = detail_level(*preview);
-            if (!visit_preview_only || level < pyramid->finest_level()) return missing(*preview, level, false);
+            if (!visit_preview_only || level < pyramid->finest_level()) {
+                if (auto request = missing(*preview, level, false)) return request;
+            }
         }
+        // Sharpen the whole viewport after the requested zoom and cursor area.
+        // Existing visited worlds cannot capture new geometry.
+        if (!live && !interior_view && desired > finest_level())
+            return missing(viewpoint, desired - 1, false);
     }
     return {};
 }

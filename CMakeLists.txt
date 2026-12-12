@@ -144,7 +144,7 @@ endif()
 set(hud_definitions GOTHIC_MINIMAP_UNION_BMP GOTHIC_MINIMAP_UNION_PAIR GOTHIC_MINIMAP_UNION_HUD)
 add_union_probe(GothicMinimapUnionHud union-hud ${hud_definitions})
 set_source_files_properties(src/localization/language.cpp PROPERTIES COMPILE_OPTIONS "/utf-8;/constexpr:steps2000000")
-target_sources(GothicMinimapUnionHud PRIVATE src/localization/language.cpp)
+target_sources(GothicMinimapUnionHud PRIVATE src/localization/language.cpp src/engine/ram_counter.cpp)
 set(hud_sources
     src/engine/bsp_capture.cpp src/engine/world_texture.cpp src/engine/union_hud_probe.cpp
     src/engine/tile_disk_cache.cpp src/engine/interior_map.cpp src/engine/zoom_keys.cpp

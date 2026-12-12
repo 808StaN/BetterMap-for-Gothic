@@ -4,6 +4,7 @@
 #include "core/log.hpp"
 #ifdef GOTHIC_MINIMAP_UNION_HUD
 #include "engine/exploration.hpp"
+#include "engine/ram_overlay.hpp"
 #include "engine/union_hud_probe.hpp"
 #include "engine/world_map.hpp"
 #include "engine/world_map_autorun.hpp"
@@ -103,6 +104,7 @@ void __cdecl on_game_init() {
 }
 
 void __cdecl on_game_exit() {
+    remove_ram_overlay();
     reset_world_map();
     remove_exploration_hooks();
     remove_world_map_autorun();
@@ -122,6 +124,7 @@ void __cdecl on_savegame_load_begin() {
 }
 
 void __cdecl on_menu_loop() {
+    remove_ram_overlay();
     close_world_map();
     pause_world_map_autorun();
     update_zoom_key_menu();

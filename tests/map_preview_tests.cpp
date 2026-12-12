@@ -6,6 +6,8 @@
 #include "map/npc_navigation.hpp"
 #include "map/route_stroke.hpp"
 #include "map/world_map.hpp"
+#include "map/atlas_schedule.hpp"
+#include <set>
 #include "map/world_map_interior.hpp"
 #include "map/world_map_walk.hpp"
 #include "engine/visited_worlds.hpp"
@@ -814,6 +816,37 @@ int main() {
         zoomed_tile.x + zoomed_tile.radius == 0 && zoomed_tile.z + zoomed_tile.radius == -400,
         "world map selects sharper tiles at full view and subdivides the grid on deep zoom");
     const WorldMapPyramid pyramid({-1400, -1600, 3700, 400}, 1);
+    {
+        const auto slots = pyramid.archive_order();
+        AtlasSchedule schedule(pyramid, slots);
+        std::set<WorldMapTileId> complete;
+        const Point hero{-605, 105};
+        const MapRect moved{2800, -1500, 3100, -1200};
+        for (std::size_t n = 0; n < slots.size(); ++n) {
+            const auto id = schedule.take(hero, n == 1 ? std::optional{moved} : std::nullopt);
+            if (!n) check(id == WorldMapTileId{-3, world_map_tile_at(hero.x, -hero.y, -3)},
+                "progressive bake starts at hero across negative coordinates");
+            if (n == 1) check(world_map_tile_overlaps(id, moved), "panning prioritizes the newly visible area");
+            if (id.level > pyramid.finest_level())
+                for (auto child_id : slots)
+                    if (child_id.level == id.level - 1 && world_map_parent(child_id.key) == id.key)
+                        check(complete.contains(child_id), "parent never precedes an in-bounds quadrant");
+            check(complete.insert(id).second, "schedule emits each tile exactly once");
+            if (id.level < pyramid.overview_level) schedule.contributed({id.level + 1, world_map_parent(id.key)});
+        }
+        check(complete == std::set<WorldMapTileId>(slots.begin(), slots.end()), "progressive bake preserves disk slots");
+        const MapRect area{-1400, -1600, 3700, 400};
+        DetailFrontier warm(pyramid, slots, area, hero, -4);
+        std::set<WorldMapTileId> warmed;
+        while (const auto id = warm.take()) {
+            if (warmed.empty()) check(id->key == world_map_tile_at(hero.x, -hero.y, -4), "warm nearest detail first");
+            check(id->level == -4 && world_map_tile_overlaps(*id, area) && warmed.insert(*id).second,
+                "background detail stays in bounds without duplicate work");
+        }
+        check(warmed.size() == 26 * 10, "warm complete next level including partial edge tiles");
+        DetailFrontier shallow(pyramid, slots, area, hero, -3);
+        check(!shallow.take(), "no speculative tiles beyond reachable zoom");
+    }
     check(pyramid.finest_level() == -3 && pyramid.contains({-3, {-1, -1}}) &&
         !pyramid.contains({-3, {-20, -1}}), "baked world bounds cap the finest tile grid");
     const double fit_scale = 0.02;

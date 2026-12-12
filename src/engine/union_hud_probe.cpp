@@ -7,6 +7,7 @@
 #include "engine/interior_map.hpp"
 #include "engine/renderer_surface.hpp"
 #include "engine/union_hud_probe.hpp"
+#include "engine/ram_overlay.hpp"
 #include "engine/world_map.hpp"
 #include "engine/world_map_npcs.hpp"
 #include "engine/world_map_pins.hpp"
@@ -1227,6 +1228,77 @@ bool rebuild_panel(HudDimensions dimensions, minimap::Vec3 position) {
     return try_upload(HudFormat::square, 128);
 }
 } // namespace
+
+namespace {
+class RamView final : public zCView {
+public:
+    RamView() : zCView(0, 0, 8192, 8192) {}
+    void Blit() override {
+        if (!world_map_is_open()) zCView::Blit();
+    }
+};
+RamView* ram_panel{};
+zCView* ram_root{};
+ULONGLONG ram_next{};
+}
+
+void remove_ram_overlay() noexcept {
+    auto* panel = std::exchange(ram_panel, nullptr);
+    auto* root = std::exchange(ram_root, nullptr);
+    ram_next = 0;
+    if (!panel || !root || root != screen) return;
+    root->RemoveItem(panel);
+    delete panel;
+}
+
+void update_ram_overlay(std::size_t texture_bytes) noexcept {
+    if (ram_root != screen) remove_ram_overlay();
+    const auto now = GetTickCount64();
+    if (!screen || now < ram_next) return;
+    ram_next = now + 1000;
+    try {
+        const auto total = bettermap_live_bytes();
+        RamTiles result;
+        for (const auto& [key, tile] : tiles) {
+            result.add(tile.pixels);
+            result.add(tile.decorations);
+            result.add(tile.detailed_terrain);
+            result.add(tile.detailed_decorations);
+        }
+        for (const auto& [key, tile] : interior_tiles) {
+            result.add(tile.previous);
+            result.add(tile.current);
+            result.add(tile.detail);
+            result.add(tile.previous_detail);
+        }
+        count_atlas_pixels(result);
+        const auto known = texture_bytes + result.bytes;
+        constexpr double mib = 1024 * 1024;
+        std::snprintf(ram_lines[0], 64, "BetterMap RAM: ~%.1f MiB", total / mib);
+        std::snprintf(ram_lines[1], 64, "Textures: %.1f / 40 MiB", texture_bytes / mib);
+        std::snprintf(ram_lines[2], 64, "Map tiles: %.1f MiB", result.bytes / mib);
+        std::snprintf(ram_lines[3], 64, "Other: %.1f MiB", (total > known ? total - known : 0) / mib);
+        if (!ram_panel) {
+            ram_panel = new RamView;
+            if (!ram_panel) return;
+            ram_root = screen;
+            ram_root->InsertItem(ram_panel);
+            ram_panel->SetFont(zSTRING("font_old_10_white.tga"));
+            ram_panel->SetFontColor(zCOLOR(255, 242, 207));
+        }
+        auto* font = ram_panel->GetFont();
+        if (!font) return;
+        ram_panel->ClrPrintwin();
+        const int row = font->GetFontY() + 2;
+        int width = 0;
+        for (const auto& line : ram_lines) width = (std::max)(width, font->GetFontX(zSTRING(line)));
+        ram_panel->SetSize(screen->anx(width + 12), screen->any(4 * row + 6));
+        ram_panel->SetPos(screen->anx(12), screen->any(12));
+        for (int i = 0; i < 4; ++i) ram_panel->Print(0, ram_panel->any(i * row), zSTRING(ram_lines[i]));
+    } catch (...) {
+        remove_ram_overlay();
+    }
+}
 
 bool has_union_hud_tile(minimap::TileKey key) noexcept { return tiles.contains(key); }
 bool union_hud_enabled() noexcept { return hud_enabled; }
