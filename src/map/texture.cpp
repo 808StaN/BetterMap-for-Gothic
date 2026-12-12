@@ -180,30 +180,47 @@ Texel Texture::sample_repeat(double u, double v) const {
 }
 
 Texture Texture::decode_ztex(std::span<const Byte> data, bool detailed) {
+    return read_ztex(data.size(), [&](std::size_t offset, std::span<Byte> out) {
+        if (offset > data.size() || out.size() > data.size() - offset) return false;
+        std::copy_n(data.data() + offset, out.size(), out.data());
+        return true;
+    }, detailed);
+}
+
+Texture Texture::read_ztex(std::size_t length, const ReadAt& read, bool detailed, const char** failure) {
+    if (failure) *failure = nullptr;
+    const auto fail = [&](const char* reason) {
+        if (failure) *failure = reason;
+        return Texture{};
+    };
     constexpr int header = 36;
-    if (data.size() < header || data[0] != 'Z' || data[1] != 'T' || data[2] != 'E' || data[3] != 'X') return {};
+    std::array<Byte, header> data;
+    if (length < header || !read(0, data)) return fail("short ZTEX header");
+    if (data[0] != 'Z' || data[1] != 'T' || data[2] != 'E' || data[3] != 'X') return fail("not ZTEX");
     const auto field = [&](int pos) {
         return std::uint32_t(little16(data.data() + pos)) |
             (std::uint32_t(little16(data.data() + pos + 2)) << 16);
     };
     const auto width = field(12), height = field(16), levels = std::max(1u, field(20));
-    const auto valid_side = [](unsigned n) { return n && n <= 4096 && (n & (n - 1)) == 0; };
-    if (field(4) != 0 || !valid_side(width) || !valid_side(height) || levels > 13) return {};
+    const auto valid_side = [](unsigned n) { return n <= 16384 && std::has_single_bit(n); };
+    if (field(4) != 0) return fail("unsupported ZTEX version");
+    if (!valid_side(width) || !valid_side(height) || levels > 15) return fail("invalid ZTEX dimensions or levels");
     struct Layout { TextureFormat format; int bytes, block; };
     using F = TextureFormat;
     constexpr Layout formats[] = {{F::bgra8, 4, 1}, {F::rgba8, 4, 1}, {F::abgr8, 4, 1}, {F::argb8, 4, 1},
         {F::bgr8, 3, 1}, {F::rgb8, 3, 1}, {F::argb4444, 2, 1}, {F::argb1555, 2, 1}, {F::rgb565, 2, 1},
         {F::pal8, 1, 1}, {F::dxt1, 8, 4}, {}, {F::dxt3, 16, 4}, {}, {F::dxt5, 16, 4}};
     const auto type = field(8);
-    if (type >= std::size(formats) || !formats[type].bytes) return {};
+    if (type >= std::size(formats) || !formats[type].bytes) return fail("unsupported ZTEX format");
     const auto [format, bytes, block] = formats[type];
 
     std::array<Byte, 256 * 3> palette;
     std::size_t offset = header;
     if (format == F::pal8) {
-        if (data.size() - offset < 256 * 4) return {};
+        std::array<Byte, 256 * 4> colors;
+        if (length - offset < colors.size() || !read(offset, colors)) return fail("short ZTEX palette");
         for (int i = 0; i < 256; ++i) {
-            const auto* p = data.data() + offset + i * 4;
+            const auto* p = colors.data() + i * 4;
             palette[i * 3] = p[2]; palette[i * 3 + 1] = p[1]; palette[i * 3 + 2] = p[0];
         }
         offset += 256 * 4;
@@ -213,18 +230,38 @@ Texture Texture::decode_ztex(std::span<const Byte> data, bool detailed) {
     int selected = 0;
     const unsigned preferred_side = detailed ? 64 : 32;
     while (selected + 1 < int(levels) && (std::max(width, height) >> selected) > preferred_side) ++selected;
-    std::span<const Byte> pixels;
+    std::size_t start = 0, selected_size = 0;
     int selected_w = 0, selected_h = 0, selected_pitch = 0;
     for (int mip = int(levels) - 1; mip >= 0; --mip) {
         const int w = int(std::max(1u, width >> mip)), h = int(std::max(1u, height >> mip));
         const int pitch = ((w + block - 1) / block) * bytes;
         const auto size = std::size_t(pitch) * ((h + block - 1) / block);
-        if (size > data.size() - offset) return {};
+        if (size > length - offset) return fail("truncated ZTEX mip chain");
         if (mip == selected) {
-            pixels = data.subspan(offset, size);
+            start = offset; selected_size = size;
             selected_w = w; selected_h = h; selected_pitch = pitch;
         }
         offset += size;
+    }
+    std::vector<Byte> pixels;
+    if (selected_size <= 4 * 1024 * 1024) {
+        pixels.resize(selected_size);
+        if (!read(start, pixels)) return fail("short ZTEX mip read");
+    } else {
+        // HD packs without small mips: sample a bounded grid of whole texels/DXT blocks.
+        // Read one source row at a time, never allocate the full source image.
+        const int w = std::min(selected_w, 512), h = std::min(selected_h, 512);
+        const int pitch = w / block * bytes;
+        const int dx = selected_w / w, dy = selected_h / h;
+        std::vector<Byte> row(selected_pitch);
+        pixels.resize(pitch * (h / block));
+        for (int y = 0; y < h / block; ++y) {
+            if (!read(start + std::size_t(y * dy + dy / 2) * selected_pitch, row))
+                return fail("short ZTEX row read");
+            for (int x = 0; x < w / block; ++x)
+                std::copy_n(row.data() + (x * dx + dx / 2) * bytes, bytes, pixels.data() + y * pitch + x * bytes);
+        }
+        selected_w = w; selected_h = h; selected_pitch = pitch;
     }
     int reduction = 1;
     while (std::max(selected_w, selected_h) / reduction > max_side) reduction *= 2;

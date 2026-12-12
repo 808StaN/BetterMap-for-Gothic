@@ -3,6 +3,7 @@
 
 #include "engine/world_texture.hpp"
 
+#include <algorithm>
 #include <string>
 
 namespace BETTERMAP_ENGINE_NAMESPACE {
@@ -17,8 +18,11 @@ std::string compiled_texture_name(const char* name) {
     const auto separator = compiled.find_last_of("/\\");
     if (separator != std::string::npos) compiled.erase(0, separator + 1);
     for (auto& ch : compiled) if (ch >= 'a' && ch <= 'z') ch = char(ch - 'a' + 'A');
-    if (compiled.ends_with(".TGA")) compiled.replace(compiled.size() - 4, 4, "-C.TEX");
-    else if (!compiled.ends_with("-C.TEX")) return {};
+    if (compiled.empty() || compiled.find(':') != std::string::npos) return {};
+    if (compiled.ends_with(".TGA") || compiled.ends_with(".DDS") || compiled.ends_with(".BMP"))
+        compiled.replace(compiled.size() - 4, 4, "-C.TEX");
+    else if (compiled.find('.') == std::string::npos) compiled += "-C.TEX";
+    else if (!compiled.ends_with(".TEX")) return {};
     return compiled;
 }
 
@@ -40,24 +44,53 @@ minimap::Texture read_compiled_world_texture(const std::string& compiled, const 
     using Open = int (__cdecl*)(const char*, int);
     using HandleOp = int (__cdecl*)(int);
     using Read = int (__cdecl*)(int, void*, int);
+    using Seek = int (__cdecl*)(int, int);
     const auto open = reinterpret_cast<Open>(GetProcAddress(vdfs, "vdf_fopen"));
     const auto close = reinterpret_cast<HandleOp>(GetProcAddress(vdfs, "vdf_fclose"));
     const auto size = reinterpret_cast<HandleOp>(GetProcAddress(vdfs, "vdf_ffilesize"));
     const auto read = reinterpret_cast<Read>(GetProcAddress(vdfs, "vdf_fread"));
+    const auto seek = reinterpret_cast<Seek>(GetProcAddress(vdfs, "vdf_fseek"));
+    const auto tell = reinterpret_cast<HandleOp>(GetProcAddress(vdfs, "vdf_ftell"));
     if (!open || !close || !size || !read) return fail("VDFS functions unavailable");
     constexpr int virtual_files = 1, physical_files = 2;
     constexpr int physical_first = 4;
     const int systems = virtual_files | physical_files | (zFILE_VDFS::s_physical_first ? physical_first : 0);
-    const int handle = open(compiled.c_str(), systems);
+    const auto lookup = [&](const std::string& name) {
+        int handle = open(name.c_str(), systems);
+        if (handle == -1) handle = open(("_WORK\\DATA\\TEXTURES\\_COMPILED\\" + name).c_str(), systems);
+        return handle;
+    };
+    int handle = lookup(compiled);
+    if (handle == -1 && compiled.ends_with("-C.TEX"))
+        handle = lookup(compiled.substr(0, compiled.size() - 6) + ".TEX");
+    else if (handle == -1 && compiled.ends_with(".TEX"))
+        handle = lookup(compiled.substr(0, compiled.size() - 4) + "-C.TEX");
     if (handle == -1) return fail("VDFS open failed");
     struct File { int handle; HandleOp close; ~File() { close(handle); } } file{handle, close};
     const auto bytes = size(handle);
-    if (bytes < 36 || bytes > 4 * 1024 * 1024) return fail("compiled size out of range");
-    std::vector<std::uint8_t> data(bytes);
-    if (read(handle, data.data(), bytes) != bytes) return fail("VDFS short read");
-    auto texture = minimap::Texture::decode_ztex(data, detailed);
-    if (texture.empty()) return fail("ZTEX decode failed");
-    return texture;
+    if (bytes < 0) return fail("VDFS size failed");
+    int position = 0;
+    return minimap::Texture::read_ztex(bytes, [&](std::size_t offset, std::span<std::uint8_t> out) {
+        if (offset != std::size_t(position)) {
+            if (seek && tell) {
+                seek(handle, int(offset));
+                if (tell(handle) != int(offset)) return false;
+                position = int(offset);
+            } else {
+                // Older providers can still read the ascending mip chain sequentially.
+                std::uint8_t skip[4096];
+                while (position < int(offset)) {
+                    const int count = (std::min)(int(sizeof(skip)), int(offset) - position);
+                    if (read(handle, skip, count) != count) return false;
+                    position += count;
+                }
+                if (position != int(offset)) return false;
+            }
+        }
+        if (read(handle, out.data(), int(out.size())) != int(out.size())) return false;
+        position += int(out.size());
+        return true;
+    }, detailed, failure);
 }
 
 }

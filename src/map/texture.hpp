@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <vector>
 
@@ -23,6 +24,8 @@ public:
     static Texture decode(TextureFormat format, int width, int height, int pitch,
         std::span<const std::uint8_t> data, std::span<const std::uint8_t> palette = {});
     static Texture decode_ztex(std::span<const std::uint8_t> data, bool detailed = false);
+    using ReadAt = std::function<bool(std::size_t, std::span<std::uint8_t>)>;
+    static Texture read_ztex(std::size_t length, const ReadAt& read, bool detailed, const char** failure = nullptr);
     bool empty() const { return pixels_.empty(); }
     bool has_transparency() const { return has_transparency_; }
     int alpha_cutoff() const { return alpha_cutoff_; }

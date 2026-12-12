@@ -70,6 +70,7 @@ std::uint64_t map_installation_fingerprint(const fs::path& system, bool workshop
     }
     std::sort(assets.begin(), assets.end());
     TileFingerprint hash;
+    hash.add(2); // Texture reader revision: invalidate tiles and atlases baked without HD materials.
     for (const auto& asset : assets) {
         hash.add_text<wchar_t>(asset.lexically_relative(root).native());
         hash.add_wide(fs::file_size(asset));
@@ -153,7 +154,7 @@ class TileDiskCache {
             fs::create_directory(directory);
             const auto flags = GetFileAttributesW(path);
             if (flags == INVALID_FILE_ATTRIBUTES || (flags & FILE_ATTRIBUTE_REPARSE_POINT)) return;
-            const auto installation = map_installation_fingerprint(directory.parent_path(), false);
+            const auto installation = map_installation_fingerprint(directory.parent_path(), true);
             const auto storage_key = [installation](std::uint64_t world) {
                 TileFingerprint key{installation};
                 key.add_wide(world);

@@ -648,6 +648,40 @@ int main() {
         Texture::decode_ztex(zoom_mips, true).sample_repeat(0.5, 0.5).color == Rgb{255, 0, 0},
         "normal and detailed tiles choose the 32px and 64px material mips respectively");
 
+    // 4096² DXT1, ten levels down to 8². No full-size image is allocated by the reader.
+    std::array<std::uint8_t, 36> hd{};
+    std::copy_n("ZTEX", 4, hd.begin());
+    hd[8] = 10; hd[13] = hd[17] = 16; hd[20] = 10;
+    constexpr std::size_t hd_size = 11184836;
+    std::size_t transferred = 0;
+    const auto read_hd = [&](std::size_t offset, std::span<std::uint8_t> out) {
+        transferred += out.size();
+        if (!offset && out.size() == hd.size()) std::copy(hd.begin(), hd.end(), out.begin());
+        else if ((offset == 196 && out.size() == 512) || (offset == 708 && out.size() == 2048)) {
+            for (std::size_t i = 0; i < out.size(); i += 8) out[i + 1] = 0xf8;
+        } else return false;
+        return true;
+    };
+    check(Texture::read_ztex(hd_size, read_hd, false).sample_repeat(0, 0).color == Rgb{255, 0, 0} &&
+        transferred == 548, "4K terrain reads only header and 32px mip");
+    transferred = 0;
+    check(Texture::read_ztex(hd_size, read_hd, true).sample_repeat(0, 0).color == Rgb{255, 0, 0} &&
+        transferred == 2084, "4K detailed terrain reads only header and 64px mip");
+    check(Texture::read_ztex(hd_size - 1, read_hd, false).empty(), "reject truncated HD tail even when mip exists");
+    hd[13] = hd[17] = 32; hd[20] = 1;
+    unsigned rows = 0;
+    const auto single_hd = Texture::read_ztex(36 + 8192 * 8192 / 2, [&](std::size_t offset, std::span<std::uint8_t> out) {
+        if (!offset) std::copy(hd.begin(), hd.end(), out.begin());
+        else {
+            if (out.size() != 16384 || offset != 36 + (rows * 16 + 8) * 16384) return false;
+            ++rows;
+            for (std::size_t i = 0; i < out.size(); i += 8) out[i + 1] = 0xf8;
+        }
+        return true;
+    }, false);
+    check(rows == 128 && single_hd.sample_repeat(0, 0).color == Rgb{255, 0, 0},
+        "8K single-mip texture uses bounded DXT row sampling");
+
     // Same dimensions, format and single-mip layout as a shipped palm texture.
     std::vector<std::uint8_t> palm_ztex(36 + 512 * 512, 0);
     std::copy_n("ZTEX", 4, palm_ztex.begin());

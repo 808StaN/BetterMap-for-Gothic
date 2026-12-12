@@ -63,6 +63,7 @@ struct WorldTextureCache {
     std::deque<std::string> order;
 };
 WorldTextureCache world_textures, detail_textures;
+std::unordered_set<std::string> unavailable_textures;
 #elif defined(GOTHIC_MINIMAP_UNION_PAIR)
 constexpr std::size_t texture_limit = 32;
 #elif defined(GOTHIC_MINIMAP_CAPTURE_TEXTURES)
@@ -236,15 +237,13 @@ struct Capture {
     const minimap::Texture* texture_for(zCTexture* source) {
         if (!source) return nullptr;
         auto name = compiled_world_texture_name(*source);
-        if (name.empty()) return nullptr;
+        if (name.empty() || unavailable_textures.contains(name)) {
+            missing_texture = true;
+            return nullptr;
+        }
         auto& [textures, order] = detailed ? detail_textures : world_textures;
         auto entry = textures.find(name);
         if (entry == textures.end()) {
-            const std::size_t limit = detailed ? 128 : 512;
-            if (textures.size() >= limit) {
-                textures.erase(order.front());
-                order.pop_front();
-            }
             const char* failure = nullptr;
             auto texture = read_compiled_world_texture(name, &failure, detailed);
             ++reads;
@@ -254,6 +253,14 @@ struct Capture {
                 std::snprintf(message, sizeof(message), "union-hud: texture=%.160s unavailable: %s",
                     name.c_str(), failure);
                 log_line(message);
+                if (unavailable_textures.size() < 4096) unavailable_textures.insert(name);
+                missing_texture = true;
+                return nullptr;
+            }
+            const std::size_t limit = detailed ? 128 : 512;
+            if (textures.size() >= limit) {
+                textures.erase(order.front());
+                order.pop_front();
             }
             order.push_back(name);
             try { entry = textures.emplace(std::move(name), std::move(texture)).first; }
@@ -1354,6 +1361,7 @@ void reset_tile_capture() noexcept {
     world_textures.order.clear();
     detail_textures.textures.clear();
     detail_textures.order.clear();
+    unavailable_textures.clear();
     world_token = leaf_token = 0;
     world_leaf_count = 0;
     world_locator.reset();
