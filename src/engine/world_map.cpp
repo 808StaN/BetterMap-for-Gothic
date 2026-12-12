@@ -390,7 +390,6 @@ void set_destination(std::optional<Point> point, std::optional<float> floor = {}
 
 void select_npc(const MapNpc& npc) {
     const auto point = npc.on_map();
-    if (interior_view && !enclosed_world && !shown_on_map(npc.position)) show_interior(false);
     camera.zoom = (std::max)(camera.zoom, std::sqrt(camera.maximum_zoom(overview_level)));
     camera.center = point;
     camera.constrain();
@@ -1507,7 +1506,6 @@ bool visible_npc_marker(const MapNpc& npc, Point& point) {
     if (!show_npc_markers || !map_npc_category_visible(npc.hostile()) ||
             (!live && npc_destination && npc_destination->id == npc.id)) return false;
     if (!exploration_visible(npc.position.x, npc.position.z)) return false;
-    if (interior_view && !shown_on_map(npc.position)) return false;
     point = camera.project(npc.on_map());
     return camera.viewport.contains(point);
 }
@@ -1690,10 +1688,7 @@ void draw_pin_interface(zCFont* font, const PinsLayout& layout, const std::vecto
 bool show_destination_pin() {
     if (live || !destination || !exploration_visible(destination->x, -destination->y)) return false;
     if (!interior_view) return true;
-    if (npc_destination) {
-        const auto* npc = selected_npc();
-        return npc && (enclosed_world || shown_on_map(npc->position));
-    }
+    if (npc_destination) return selected_npc() != nullptr;
     const auto x = float(destination->x), z = float(-destination->y);
     if (destination_floor) return shown_on_map({x, *destination_floor, z});
     const auto* plan = shown_interior();

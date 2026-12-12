@@ -485,9 +485,7 @@ public:
             constexpr float radius = 8;
             const auto reach = (std::max)(0.0, edge - radius - 2) / pixels_per_unit;
             for (const auto& npc : map_npcs()) {
-                if (!map_npc_category_visible(npc.hostile()) || navigation.npc == npc.id ||
-                        (showing_floor && std::abs(npc.position.y - live_position.y) >= 210))
-                    continue;
+                if (!map_npc_category_visible(npc.hostile()) || navigation.npc == npc.id) continue;
                 if (std::abs(npc.position.x - live_position.x) > reach + 160 ||
                         std::abs(npc.position.z - live_position.z) > reach + 160) continue;
                 const auto point = npc.marker_position(marker_fraction);
