@@ -2,6 +2,7 @@
 #include <ZenGin/zGothicAPI.h>
 
 #include "core/log.hpp"
+#include "localization/language.hpp"
 #include "engine/exploration.hpp"
 #include "engine/interior_map.hpp"
 #include "engine/renderer_surface.hpp"
@@ -44,6 +45,7 @@ using minimap::TileKey;
 using minimap::Vec3;
 using minimap::WorldMapCamera;
 using minimap::map_background;
+using bettermap::language::tr;
 
 constexpr int legacy_pin_limit = 64;
 constexpr int atlas_tile_pixels = minimap::Preview::detail_size;
@@ -141,7 +143,11 @@ bool toggle_held = true;
 int wheel_steps{};
 std::optional<minimap::WorldMapPyramid> pyramid;
 int overview_level{}, bake_percent{-1};
-std::string world_map_title;
+std::string world_map_suffix;
+
+std::string world_map_title() {
+    return tr("World Map") + world_map_suffix;
+}
 WorldMapCamera camera;
 WorldMapCamera surface_camera;
 std::optional<WorldMapCamera> interior_camera;
@@ -527,10 +533,11 @@ int text_width(zCFont* font, std::string_view text) {
     return total;
 }
 
-constexpr std::string_view controls_label = "Controls";
+constexpr char controls_label[] = "Controls";
 
 struct ControlHelpLine {
-    std::string_view input, action{};
+    const char* input;
+    const char* action{};
 };
 
 constexpr ControlHelpLine control_help[]{
@@ -571,7 +578,7 @@ ControlsLayout controls_layout(zCFont* font) {
     const auto& port = camera.viewport;
     const auto row = bottom_map_button_row(font);
     const int font_height = font ? font->GetFontY() : 16;
-    const double width = text_width(font, controls_label) + 32;
+    const double width = text_width(font, tr(controls_label)) + 32;
     ControlsLayout layout{};
     layout.button = {row.left, row.top, (std::min)(row.left + width, row.right), row.bottom};
     if (!controls_open) return layout;
@@ -579,11 +586,11 @@ ControlsLayout controls_layout(zCFont* font) {
     layout.line_height = font_height + 3;
     int action_width{}, panel_height = 2 * layout.padding;
     for (const auto& line : control_help) {
-        if (line.action.empty()) {
+        if (!line.action) {
             if (&line != control_help) panel_height += layout.section_gap;
         } else {
-            layout.input_width = (std::max)(layout.input_width, text_width(font, line.input));
-            action_width = (std::max)(action_width, text_width(font, line.action));
+            layout.input_width = (std::max)(layout.input_width, text_width(font, tr(line.input)));
+            action_width = (std::max)(action_width, text_width(font, tr(line.action)));
         }
         panel_height += layout.line_height;
     }
@@ -601,12 +608,12 @@ SearchLayout search_layout(zCFont* font) {
     const auto row_height = (std::max)(24, font_height + 2);
     const auto field_height = (std::max)(24, font_height + 4);
     const int preferred_button_width = 2 * search_button_padding + search_icon_size + search_icon_gap +
-        text_width(font, search_label);
+        text_width(font, tr(search_label));
     const auto button_width = (std::min)(port.width(), double(preferred_button_width));
     const MapRect button{port.right - button_width - 6, 6, port.right - 6, double(6 + field_height)};
     constexpr double filter_gap = 4;
-    const double non_hostile_width = text_width(font, npc_filter_labels[0]) + 31;
-    const double hostile_width = text_width(font, npc_filter_labels[1]) + 31;
+    const double non_hostile_width = text_width(font, tr(npc_filter_labels[0])) + 31;
+    const double hostile_width = text_width(font, tr(npc_filter_labels[1])) + 31;
     const auto filters_width = non_hostile_width + filter_gap + hostile_width;
     const bool filters_in_header = button.left - port.left >= filters_width + 300;
     const double filter_right = filters_in_header ? button.left - 10 : port.right - 6;
@@ -645,7 +652,7 @@ struct WorldMenu {
 
 WorldMenu world_menu(zCFont* font, const SearchLayout& search) {
     const auto height = bottom_map_button_row(font).height();
-    const double right = (std::min)(search.title_right, double(text_width(font, world_map_title) + 40));
+    const double right = (std::min)(search.title_right, double(text_width(font, world_map_title()) + 40));
     const MapRect button{6, 6, (std::max)(40., right), 6 + height};
     const int rows = (std::min)(int(world_list.size()), std::clamp(int((camera.viewport.bottom - 60) / height), 1, 10));
     return {button, {6, button.bottom + 3, (std::min)(camera.viewport.right - 6, (std::max)(button.right, 300.)),
@@ -658,7 +665,7 @@ MapRect interior_button(zCFont* font, const SearchLayout& search) {
     const double x = port.left + 6;
     const double height = bottom_map_button_row(font).height();
     double y = port.top + 11 + height;
-    const double width = (std::max)(text_width(font, "Surface"), text_width(font, "Interior")) + 22;
+    const double width = (std::max)(text_width(font, tr("Surface")), text_width(font, tr("Interior"))) + 22;
     if (search.filters.front().bottom > y && x + width > search.filters.front().left - 4) y += height + 4;
     return {x, y, (std::min)(x + width, port.right - 6), y + height};
 }
@@ -743,7 +750,7 @@ void type_npc_search_key(int key) {
     });
 }
 
-constexpr std::array<std::string_view, map_pins::icon_count> pin_names{
+constexpr std::array<const char*, map_pins::icon_count> pin_names{
     "Pin", "Chest", "Key", "Cave", "Pickaxe", "Herb", "Character", "Scroll", "Danger",
     "Teacher", "Melee", "Ranged", "Magic", "Alchemy", "Smithing", "Thieving", "Strength", "Dexterity"
 };
@@ -795,7 +802,7 @@ PinsLayout pins_layout(zCFont* font, int count) {
     layout.row_height = int(row.height());
     layout.rows = std::clamp(count, 1, std::clamp(int((port.height() - 40) / layout.row_height) - 2, 1, 10));
     const double panel_width = (std::min)(336.0, port.width() - 12);
-    layout.button = {row.right - text_width(font, "Pins") - 52, row.top, row.right, row.bottom};
+    layout.button = {row.right - text_width(font, tr("Pins")) - 52, row.top, row.right, row.bottom};
     layout.panel = {row.right - panel_width, row.top - 8 - 24 - layout.row_height * (layout.rows + 1),
         row.right, row.top - 8};
 
@@ -1450,7 +1457,7 @@ void draw_text(zCFont* font, int x, int y, std::string_view text, Rgb color, int
 void draw_map_progress(zCFont* font) {
     if (live || !font || enclosed_world || bake_percent < 0 || bake_percent >= 100) return;
     char progress[64];
-    std::snprintf(progress, sizeof(progress), "Preparing world map: %d%%", bake_percent);
+    std::snprintf(progress, sizeof(progress), "%s: %d%%", tr("Preparing world map"), bake_percent);
     const auto row = bottom_map_button_row(font);
     const auto width = (std::min)(row.width(), double(text_width(font, progress)));
     const int left = int(std::floor((row.left + row.right - width) / 2));
@@ -1485,7 +1492,7 @@ void draw_controls(zCFont* font, const ControlsLayout& layout) {
         draw_triangle({arrow_x, arrow_y - 3}, {arrow_x + 4, arrow_y + 2}, {arrow_x - 4, arrow_y + 2}, gold);
     }
     zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
-    draw_text(font, int(button.left) + 10, label_y, controls_label, ivory, int(arrow_x) - 7);
+    draw_text(font, int(button.left) + 10, label_y, tr(controls_label), ivory, int(arrow_x) - 7);
     if (!controls_open) return;
 
     const auto& panel = layout.panel;
@@ -1493,11 +1500,11 @@ void draw_controls(zCFont* font, const ControlsLayout& layout) {
     const int action_left = left + layout.input_width + layout.column_gap;
     int y = int(panel.top) + layout.padding;
     for (const auto& line : control_help) {
-        const bool heading = line.action.empty();
+        const bool heading = !line.action;
         if (heading && &line != control_help) y += layout.section_gap;
         if (y + font_height > panel.bottom) break;
-        draw_text(font, left, y, line.input, heading ? gold : ivory, text_right);
-        if (!heading) draw_text(font, action_left, y, line.action, ivory, text_right);
+        draw_text(font, left, y, tr(line.input), heading ? gold : ivory, text_right);
+        if (!heading) draw_text(font, action_left, y, tr(line.action), ivory, text_right);
         y += layout.line_height;
     }
 }
@@ -1580,12 +1587,12 @@ void draw_pin_interface(zCFont* font, const PinsLayout& layout, const std::vecto
     if (pins_open) draw_map_panel(layout.panel);
     zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
     draw_pin_icon({toggle.left + 19, center_of(toggle).y}, 0, gold, 23);
-    text({toggle.left + 36, toggle.top, toggle.right - 8, toggle.bottom}, "Pins", ivory);
+    text({toggle.left + 36, toggle.top, toggle.right - 8, toggle.bottom}, tr("Pins"), ivory);
     if (pins_open) {
         const auto first_row = layout.row(0);
-        text({first_row.left + 4, first_row.top - layout.row_height, first_row.right, first_row.top}, "Pins", ivory);
+        text({first_row.left + 4, first_row.top - layout.row_height, first_row.right, first_row.top}, tr("Pins"), ivory);
         if (indices.empty())
-            text({first_row.left + 4, first_row.top, first_row.right, first_row.bottom}, "No pins in this world", ivory);
+            text({first_row.left + 4, first_row.top, first_row.right, first_row.bottom}, tr("No pins in this world"), ivory);
         for (int i = 0; i < layout.rows && pins_first + i < int(indices.size()); ++i) {
             const auto row = layout.row(i);
             const auto& pin = map_pins::current[indices[pins_first + i]];
@@ -1630,13 +1637,13 @@ void draw_pin_interface(zCFont* font, const PinsLayout& layout, const std::vecto
     }
     zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
     if (dialog.deleting) {
-        text(layout.heading, "Delete pin?", gold);
+        text(layout.heading, tr("Delete pin?"), gold);
         text(layout.title_label, dialog.draft.title, ivory);
-        button_label(layout.action(0), "Delete");
+        button_label(layout.action(0), tr("Delete"));
     } else {
-        text(layout.heading, dialog.index ? "Edit pin" : "Add pin", gold);
-        text(layout.groups[0], "General", ivory);
-        text(layout.groups[1], "Trainers", ivory);
+        text(layout.heading, tr(dialog.index ? "Edit pin" : "Add pin"), gold);
+        text(layout.groups[0], tr("General"), ivory);
+        text(layout.groups[1], tr("Trainers"), ivory);
         int hovered = dialog.draft.icon;
         for (int i = 0; i < map_pins::icon_count; ++i) {
             const auto icon = layout.icon(i);
@@ -1646,13 +1653,13 @@ void draw_pin_interface(zCFont* font, const PinsLayout& layout, const std::vecto
             if (over) hovered = i;
         }
         const auto label = layout.groups[hovered / (map_pins::icon_count / 2)];
-        const auto name = pin_names[hovered];
+        const auto name = tr(pin_names[hovered]);
         const double name_left = label.right - text_width(font, name);
-        if (name_left > label.left + text_width(font, "Trainers") + 12)
+        if (name_left > label.left + text_width(font, tr("Trainers")) + 12)
             text({name_left, label.top, label.right, label.bottom}, name, gold);
         const auto title = layout.field(false), description = layout.field(true);
-        text(layout.title_label, "Title (required)", ivory);
-        text(layout.description_label, "Description", ivory);
+        text(layout.title_label, tr("Title (required)"), ivory);
+        text(layout.description_label, tr("Description"), ivory);
         auto visible_title = std::string_view(dialog.draft.title);
         if (!dialog.description) {
             while (!visible_title.empty() && text_width(font, visible_title) > title.width() - 20)
@@ -1679,10 +1686,10 @@ void draw_pin_interface(zCFont* font, const PinsLayout& layout, const std::vecto
             const double y = description.top + 6 + (i - first) * line_height;
             text({description.left + 10, y, description.right - 10, y + line_height}, lines[i], ivory);
         }
-        button_label(layout.action(0), "Save");
-        if (dialog.index) button_label(layout.action(2), "Route");
+        button_label(layout.action(0), tr("Save"));
+        if (dialog.index) button_label(layout.action(2), tr("Route"));
     }
-    button_label(layout.action(1), "Cancel");
+    button_label(layout.action(1), tr("Cancel"));
 }
 
 bool show_destination_pin() {
@@ -1827,10 +1834,10 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
         }
     }
     const std::string_view label = group ? std::string_view{group_names} : std::string_view{npc->name};
-    const auto quantity = group ? "Quantity: " + std::to_string(group->others.size() + 1) : std::string{};
+    const auto quantity = group ? std::string(tr("Quantity")) + ": " + std::to_string(group->others.size() + 1) : std::string{};
     char details[32];
     std::snprintf(details, sizeof(details), "%.0f m", npc_distance(*npc));
-    if (live) std::snprintf(details, sizeof(details), "Last seen");
+    if (live) std::snprintf(details, sizeof(details), "%s", tr("Last seen"));
     const auto portrait = live ? saved_portrait_texture(hovered_portrait_key()) : map_npc_portrait_texture(npc->id);
     const double width_ratio = portrait ? portrait->uv.width() : 0;
     int portrait_size = portrait ? npc_portrait_display_size(width_ratio) : 0;
@@ -1935,18 +1942,18 @@ void draw_npc_search(zCFont* font, const SearchLayout& layout) {
         zrenderer->DrawTile(search_icon, zVEC2(float(icon_left), float(icon_top)),
             zVEC2(float(icon_left + search_icon_size), float(icon_top + search_icon_size)),
             1, zVEC2(0, 0), zVEC2(1, 1), native_color(untinted));
-    draw_text(font, int(icon_left) + search_icon_size + search_icon_gap, text_y(button), search_label,
+    draw_text(font, int(icon_left) + search_icon_size + search_icon_gap, text_y(button), tr(search_label),
         ivory, int(button.right) - search_button_padding);
     for (std::size_t i = 0; i < layout.filters.size(); ++i) {
         const auto& rect = layout.filters[i];
-        draw_text(font, int(rect.left) + 25, text_y(rect), npc_filter_labels[i], ivory, int(rect.right) - 4);
+        draw_text(font, int(rect.left) + 25, text_y(rect), tr(npc_filter_labels[i]), ivory, int(rect.right) - 4);
     }
     if (!npc_search.open) return;
 
     const int left = int(panel.left) + 12, right = int(panel.right) - 12;
-    draw_text(font, left, layout.title_y, search_label, ivory, right);
+    draw_text(font, left, layout.title_y, tr(search_label), ivory, right);
     if (!npc_search.length) {
-        draw_text(font, left, text_y(field), "Type part of a name", gold, right);
+        draw_text(font, left, text_y(field), tr("Type part of a name"), gold, right);
     } else {
         // Keep the most recent text in view on a narrow panel.
         const char* input = npc_search.text.data() + npc_search.length;
@@ -1964,7 +1971,7 @@ void draw_npc_search(zCFont* font, const SearchLayout& layout) {
     }
 
     if (!count && npc_search.length)
-        draw_text(font, left, text_y(layout.row(0)), "No matching NPCs here", ivory, right);
+        draw_text(font, left, text_y(layout.row(0)), tr("No matching NPCs here"), ivory, right);
     for (int i = 0; i < layout.rows && npc_search.first + i < count; ++i) {
         const int index = npc_search.first + i;
         const auto row = layout.row(i);
@@ -1984,10 +1991,10 @@ void draw_npc_search(zCFont* font, const SearchLayout& layout) {
         char scroll[32];
         std::snprintf(scroll, sizeof(scroll), "%d / %d", npc_search.selected + 1, count);
         const int counter_left = right - text_width(font, scroll);
-        draw_text(font, left, bottom, live ? "Enter / Click: Show" : "Enter / Click: Route", gold, counter_left - 8);
+        draw_text(font, left, bottom, tr(live ? "Enter / Click: Show" : "Enter / Click: Route"), gold, counter_left - 8);
         draw_text(font, counter_left, bottom, scroll, ivory, right);
     } else {
-        draw_text(font, left, bottom, live ? "Enter / Click: Show" : "Enter / Click: Route", gold, right);
+        draw_text(font, left, bottom, tr(live ? "Enter / Click: Show" : "Enter / Click: Route"), gold, right);
     }
 }
 
@@ -2000,7 +2007,7 @@ void draw_world_menu(zCFont* font, const WorldMenu& menu) {
     if (worlds_open) draw_triangle({x, y - 3}, {x + 4, y + 2}, {x - 4, y + 2}, gold);
     else draw_triangle({x - 4, y - 2}, {x + 4, y - 2}, {x, y + 3}, gold);
     zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
-    draw_text(font, 16, label_y(button), world_map_title, ivory, int(x) - 7);
+    draw_text(font, 16, label_y(button), world_map_title(), ivory, int(x) - 7);
     if (!worlds_open) return;
     draw_map_panel(menu.panel);
     for (int i = 0; i < menu.rows; ++i) {
@@ -2013,9 +2020,9 @@ void draw_world_menu(zCFont* font, const WorldMenu& menu) {
         const auto& visit = visits::current.at(id);
         const bool disabled = unavailable_worlds.contains(id);
         const int right = int(row.right) - 10;
-        const int status_left = right - text_width(font, "Revisit");
-        if (disabled) draw_text(font, status_left, label_y(row), "Revisit", brass, right);
-        draw_text(font, int(row.left) + 24, label_y(row), visit.name,
+        const int status_left = right - text_width(font, tr("Revisit"));
+        if (disabled) draw_text(font, status_left, label_y(row), tr("Revisit"), brass, right);
+        draw_text(font, int(row.left) + 24, label_y(row), visit.name == "World Map" ? tr("World Map") : visit.name.c_str(),
             disabled ? brass : id == world_identity ? gold : ivory, disabled ? status_left - 6 : right);
     }
     if (menu.rows < int(world_list.size())) {
@@ -2031,7 +2038,7 @@ void draw_interior_button(zCFont* font, MapRect rect) {
     zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
     const auto x = int(rect.left + 11);
     const auto y = int(rect.top + (rect.height() - (font ? font->GetFontY() : 0)) * 0.5);
-    draw_text(font, x, y, interior_view ? "Surface" : "Interior", ivory, int(rect.right - 6));
+    draw_text(font, x, y, tr(interior_view ? "Surface" : "Interior"), ivory, int(rect.right - 6));
 }
 
 void draw_terrain_tile(zCTexture* texture, minimap::Region region, Rgb color = untinted) {
@@ -2695,10 +2702,10 @@ bool init_world(oCWorld& world) {
         const auto* suffix = filename.data() + filename.size() - 4;
         if (_strnicmp(suffix, ".zen", 4) == 0 || _strnicmp(suffix, ".sav", 4) == 0) filename.remove_suffix(4);
     }
-    world_map_title = "World Map";
+    world_map_suffix.clear();
     if (!filename.empty()) {
-        world_map_title += ": ";
-        world_map_title += filename;
+        world_map_suffix += ": ";
+        world_map_suffix += filename;
     }
     auto& visit = visits::current[world_identity];
     if (visit.bounds.left != world_bounds.left || visit.bounds.right != world_bounds.right ||
@@ -2731,7 +2738,7 @@ void restore_live_map() noexcept {
     world_bounds = visits::current.contains(world_identity) ? visits::current.at(world_identity).bounds : camera.bounds;
     enclosed_world = live->enclosed;
     interior_view = live->interior;
-    world_map_title = std::move(live->title);
+    world_map_suffix = std::move(live->title);
     live.reset();
     browse_exploration({});
 }
@@ -2751,11 +2758,11 @@ void select_world(std::uint64_t id) {
         restore_live_map();
         return;
     }
-    if (!live) live.emplace(LiveMap{world_identity, camera, *pyramid, enclosed_world, interior_view, world_map_title});
+    if (!live) live.emplace(LiveMap{world_identity, camera, *pyramid, enclosed_world, interior_view, world_map_suffix});
     reset_browser_tiles();
     const auto& visit = visits::current.at(id);
     world_identity = id;
-    world_map_title = "World Map: " + visit.name;
+    world_map_suffix = ": " + visit.name;
     enclosed_world = interior_view = false;
     camera.bounds = world_bounds = visit.bounds;
     overview_level = visit.level;
@@ -3003,7 +3010,7 @@ void reset_world_map() noexcept {
     unavailable_detail.clear();
     pyramid.reset();
     bake_percent = -1;
-    world_map_title.clear();
+    world_map_suffix.clear();
     destination.reset();
     destination_floor.reset();
     interior_camera.reset();

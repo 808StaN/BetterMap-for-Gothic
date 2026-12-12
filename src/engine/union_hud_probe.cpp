@@ -2,6 +2,7 @@
 #include <ZenGin/zGothicAPI.h>
 
 #include "core/log.hpp"
+#include "localization/language.hpp"
 #include "engine/exploration.hpp"
 #include "engine/interior_map.hpp"
 #include "engine/renderer_surface.hpp"
@@ -245,7 +246,7 @@ void show_zoom_notice(double zoom, ULONGLONG now) noexcept {
     }
 
     char label[32];
-    std::snprintf(label, sizeof(label), "Zoom: %d%%", percent);
+    std::snprintf(label, sizeof(label), "%s: %d%%", bettermap::language::tr("Zoom"), percent);
     const zSTRING text(label);
     auto* font = zoom_notice->GetFont();
     if (!font) {

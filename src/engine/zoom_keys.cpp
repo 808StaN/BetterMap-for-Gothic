@@ -6,6 +6,7 @@
 #include "engine/exploration.hpp"
 #include "engine/settings_menu_scroll.hpp"
 #include "engine/zoom_keys.hpp"
+#include "localization/language.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -14,6 +15,8 @@
 
 namespace BETTERMAP_ENGINE_NAMESPACE {
 namespace {
+using bettermap::language::tr;
+namespace language = bettermap::language;
 constexpr char settings_menu[] = "BETTERMAP:MENU_SETTINGS";
 constexpr char radius_label[] = "BETTERMAP:MENUITEM_SETTINGS_EXPLORATIONRADIUS";
 constexpr char radius_slider[] = "BETTERMAP:MENUITEM_SETTINGS_EXPLORATIONRADIUSSLIDER";
@@ -56,8 +59,8 @@ bool show_exploration_radius(int meters) {
     auto* label = zCMenuItem::GetByName(zSTRING(radius_label));
     auto* slider = static_cast<zCMenuItemSlider*>(zCMenuItem::GetByName(zSTRING(radius_slider)));
     if (!label || !label->owner || !slider || !slider->owner || !slider->slider) return false;
-    char text[48];
-    std::snprintf(text, sizeof(text), "Exploration Radius: %d m", meters);
+    char text[96];
+    std::snprintf(text, sizeof(text), "%s: %d m", tr("Exploration Radius"), meters);
     label->SetText(zSTRING(text), 0, 1);
     slider->SetValue(float(meters - minimap::exploration_min_meters) /
         (minimap::exploration_max_meters - minimap::exploration_min_meters));
@@ -87,6 +90,7 @@ bool is_keyboard_key(int key) {
 }
 
 zSTRING key_name(int key) {
+    if (!key) return zSTRING(tr("Off"));
     for (const auto& legacy : legacy_keys)
         if (key == legacy.code) return zSTRING(legacy.name);
 
@@ -97,13 +101,56 @@ zSTRING key_name(int key) {
     if (GetKeyNameTextA(scan, name, sizeof(name))) return zSTRING(name);
     auto engine_name = zCInput::GetNameByControlValue(static_cast<unsigned short>(key));
     if (engine_name.Length()) return engine_name;
-    std::snprintf(name, sizeof(name), "Key 0x%02X", unsigned(key));
+    std::snprintf(name, sizeof(name), "%s 0x%02X", tr("Key code"), unsigned(key));
     return zSTRING(name);
 }
 
 void show_binding(std::size_t index, int key, const char* prompt = nullptr) {
     if (auto* value = zCMenuItem::GetByName(zSTRING(bindings[index].value_item)))
         value->SetText(prompt ? zSTRING(prompt) : key_name(key), 0, 1);
+}
+
+void localize_menu() {
+    struct Entry { const char* suffix; const char* key; };
+    static constexpr Entry entries[]{
+        {"LANGUAGE", "Language"}, {"LANGUAGEVALUE", nullptr},
+        {"EXPLORATIONMODEHEADING", "EXPLORATION"}, {"EXPLORATIONMODE", "Exploration Mode"},
+        {"EXPLORATIONMODECHOICE", "Off|On"}, {"SHOWHEADING", "MINIMAP"},
+        {"SHOW", "Show minimap"}, {"SHOWCHOICE", "Off|On"},
+        {"POSITION", "Minimap position"}, {"POSITIONCHOICE", "Top right|Top left"},
+        {"SIZE", "Minimap size"}, {"ORIENTATION", "Minimap orientation"},
+        {"ORIENTATIONCHOICE", "Follow hero|North up"}, {"COMPASS", "Compass labels"},
+        {"COMPASSCHOICE", "North only|All directions|None"}, {"INVENTORY", "During inventory"},
+        {"INVENTORYCHOICE", "Move to left|Keep position|Hide"}, {"DIALOGUE", "During dialogue"},
+        {"DIALOGUECHOICE", "Hide|Show"}, {"WORLDMAPHEADING", "CONTROLS"},
+        {"WORLDMAP", "Open world map"}, {"ZOOMIN", "Zoom in key"}, {"ZOOMOUT", "Zoom out key"},
+        {"ANIMATIONSHEADING", "APPEARANCE"}, {"ANIMATIONS", "Map animations"},
+        {"ANIMATIONSCHOICE", "Off|On"}, {"INTERIORDIMMINGMODE", "Darken surroundings indoors"},
+        {"INTERIORDIMMINGMODECHOICE", "World map|Minimap|Both|Off"}, {"INTERIORDIMMING", "Darkening strength"},
+    };
+    for (const auto& entry : entries) {
+        const auto id = std::string("BETTERMAP:MENUITEM_SETTINGS_") + entry.suffix;
+        if (auto* item = zCMenuItem::GetByName(zSTRING(id.c_str()))) {
+            const zSTRING text(entry.key ? tr(entry.key) : language::display_name().c_str());
+            // Choice boxes read the pipe-delimited script field by option index.
+            if (entry.key && std::strchr(entry.key, '|')) item->m_parText[0] = text;
+            item->SetText(text, 0, 1);
+        }
+    }
+    const auto keys = read_map_keys();
+    for (std::size_t i = 0; i < keys.size(); ++i)
+        show_binding(i, keys[i], hook_installed ? nullptr : tr("Unavailable"));
+    radius_initialized = false;
+}
+
+bool adjust_language(zCMenu& menu, int key) {
+    if (!zoptions || (key != KEY_LEFT && key != KEY_RIGHT)) return false;
+    auto* active = menu.GetActiveItem();
+    if (!active || active != zCMenuItem::GetByName(zSTRING("BETTERMAP:MENUITEM_SETTINGS_LANGUAGE"))) return false;
+    const auto code = language::cycle(key == KEY_LEFT ? -1 : 1);
+    zoptions->WriteString(zSTRING("BetterMap"), "Language", zSTRING(code), 0);
+    localize_menu();
+    return true;
 }
 
 void check_activation_key_released() {
@@ -124,7 +171,7 @@ bool consume_menu_key(zCMenu* menu, int key) {
                 zCMenuItem::GetByName(zSTRING(bindings[index].value_item))) {
                 editing = index;
                 activation_key = is_keyboard_key(key) ? key : 0;
-                show_binding(index, 0, "Press a key...");
+                show_binding(index, 0, tr("Press a key..."));
                 zinput->ResetRepeatKey(1);
                 return true;
             }
@@ -151,7 +198,7 @@ bool consume_menu_key(zCMenu* menu, int key) {
     if (key == KEY_BACKSPACE) key = 0;
     for (std::size_t other = 0; key && other < keys.size(); ++other) {
         if (other != index && keys[other] == key) {
-            show_binding(index, 0, "Already used. Try again.");
+            show_binding(index, 0, tr("Already used. Try again."));
             return true;
         }
     }
@@ -168,7 +215,7 @@ bool consume_menu_key(zCMenu* menu, int key) {
 
 int __fastcall on_menu_event(zCMenu* menu, void*, int key) {
     if (!editing && menu == zCMenu::GetActive() && is_settings_menu(menu) &&
-        (scroll_settings_menu(*menu, key) || adjust_exploration_radius(*menu, key)))
+        (scroll_settings_menu(*menu, key) || adjust_language(*menu, key) || adjust_exploration_radius(*menu, key)))
         return 1;
     return consume_menu_key(menu, key) ? 1 : original_menu_event(menu, key);
 }
@@ -226,6 +273,15 @@ std::array<int, 3> read_map_keys() {
 
 void install_zoom_key_menu_hook() noexcept {
     if (hook_installed) return;
+    wchar_t path[MAX_PATH]{};
+    char game[32]{};
+    if (system_path(path, MAX_PATH, L"SystemPack.ini")) {
+        wchar_t value[32]{};
+        GetPrivateProfileStringW(L"CORE", L"Language", L"", value, 32, path);
+        WideCharToMultiByte(CP_UTF8, 0, value, -1, game, sizeof(game), nullptr, nullptr);
+    }
+    const auto preference = zoptions ? zoptions->ReadString(zSTRING("BetterMap"), "Language", "auto") : zSTRING("auto");
+    language::initialize(game, preference.Length() ? preference.ToChar() : "auto");
     original_menu_event = reinterpret_cast<MenuEvent>(SIGNATURE_OF(&zCMenu::HandleEvent));
     original_menu_render = reinterpret_cast<SettingsMenuRender>(SIGNATURE_OF(&zCMenu::Render));
     hook_installed = configure_hook(true);
@@ -249,9 +305,7 @@ void update_zoom_key_menu() {
     } else if (editing) {
         check_activation_key_released();
     } else if (!settings_visible) {
-        const auto keys = read_map_keys();
-        for (std::size_t index = 0; index < keys.size(); ++index)
-            show_binding(index, keys[index], hook_installed ? nullptr : "Unavailable");
+        localize_menu();
     }
     if (visible && !radius_initialized && zoptions) {
         const int previous_read_mode = std::exchange(zoptions->m_bReadTemp, 0);

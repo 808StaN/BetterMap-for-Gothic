@@ -77,6 +77,19 @@ prototype MinimapKeyValue(C_MENU_ITEM)
     flags = (flags & ~IT_SELECTABLE) | IT_TXT_CENTER;
 };
 
+instance MenuItem_Settings_Language(BetterMapOptionLabel)
+{
+    flags = flags & ~IT_EFFECTS_NEXT;
+    text[0] = "Language";
+    posy = 800;
+};
+
+instance MenuItem_Settings_LanguageValue(MinimapKeyValue)
+{
+    text[0] = "Auto";
+    posy = 680;
+};
+
 instance MenuItem_Settings_ExplorationModeHeading(BetterMapSectionHeading)
 {
     text[0] = "EXPLORATION";

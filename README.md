@@ -14,6 +14,8 @@ With Union installed, put the same `dist/BetterMap.vdf` in either game's `Data/P
 
 Open **Better Map** in the Union menu. The plugin stores settings and key bindings in `[BetterMap]`. To uninstall, close the game and remove `BetterMap.vdf`.
 
+Use Left/Right on **Language** to switch the interface immediately. **Auto** reads `[CORE] Language` from `System/SystemPack.ini` at startup. Unknown or missing languages and untranslated entries fall back to English. The selection is saved as `[BetterMap] Language=auto` or `en`, `pl`, `de`, `ru`, `uk`, `cs`, `es`, `it`, `fr`, `hu`. All translations ship in the DLL. Gothic uses the installed game's fonts, so Cyrillic is transliterated on Latin installations and some accents may be simplified.
+
 **Exploration Mode** is on by default. It hides unexplored terrain and NPCs on the world map and minimap. With **Map animations** enabled, fog over newly discovered terrain fades out over 250 ms. Use Left/Right on **Exploration Radius** in the Better Map menu to choose 10–100 m in 5 m steps (default 25 m, saved as `[BetterMap] ExplorationRadiusMeters`). A smaller radius never hides terrain already discovered. Turning Exploration Mode off shows the full map while discoveries continue in the background. Discoveries are tracked per world and stored in `BetterMap.exploration` inside the game's save slot. Loading an older save restores its discoveries; starting a new game starts a fresh map.
 
 ## Build and deploy

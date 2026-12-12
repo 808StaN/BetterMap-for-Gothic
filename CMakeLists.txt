@@ -101,6 +101,10 @@ if(BUILD_TESTING AND NOT BETTERMAP_MP)
 endif()
 
 if(BUILD_TESTING)
+    add_executable(language_tests tests/language_tests.cpp src/localization/language.cpp)
+    target_compile_features(language_tests PRIVATE cxx_std_20)
+    target_include_directories(language_tests PRIVATE src)
+    add_test(NAME hud.language COMMAND language_tests)
     add_executable(map_preview_tests tests/map_preview_tests.cpp)
     select_engine(map_preview_tests ${BETTERMAP_G1})
     target_link_libraries(map_preview_tests PRIVATE map_preview)
@@ -139,6 +143,8 @@ endif()
 
 set(hud_definitions GOTHIC_MINIMAP_UNION_BMP GOTHIC_MINIMAP_UNION_PAIR GOTHIC_MINIMAP_UNION_HUD)
 add_union_probe(GothicMinimapUnionHud union-hud ${hud_definitions})
+set_source_files_properties(src/localization/language.cpp PROPERTIES COMPILE_OPTIONS "/utf-8;/constexpr:steps2000000")
+target_sources(GothicMinimapUnionHud PRIVATE src/localization/language.cpp)
 set(hud_sources
     src/engine/bsp_capture.cpp src/engine/world_texture.cpp src/engine/union_hud_probe.cpp
     src/engine/tile_disk_cache.cpp src/engine/interior_map.cpp src/engine/zoom_keys.cpp
