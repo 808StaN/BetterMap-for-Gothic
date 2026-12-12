@@ -6,9 +6,40 @@
 #include <functional>
 #include <map>
 #include <optional>
-#include <queue>
 
 namespace minimap {
+
+// Estimate the two BSP passes before baking. Every leaf tile has a fixed
+// scan/raster cost, whereas a parent only combines and writes existing pixels.
+class AtlasWork {
+    std::map<WorldMapTileId, double> cost_;
+    double total_{}, finished_{};
+public:
+    AtlasWork(const WorldMapPyramid& plan, std::span<const WorldMapTileId> slots, int leaves) {
+        const double scan = (std::max)(128.0, leaves / 24.0);
+        for (auto id : slots) {
+            const double cost = id.level == plan.finest_level() ? scan : scan * 0.25;
+            cost_.emplace(id, cost);
+            total_ += cost;
+        }
+    }
+
+    void add(WorldMapTileId id, int polygons, int models) {
+        const auto it = cost_.find(id);
+        if (it == cost_.end()) return;
+        // Model instances can require walking multiple submeshes per reference.
+        const double extra = (std::max)(0, polygons) + 12.0 * (std::max)(0, models);
+        it->second += extra;
+        total_ += extra;
+    }
+
+    void finish(WorldMapTileId id) { finished_ += cost_.at(id); }
+    int percent(std::optional<WorldMapTileId> active = {}, double fraction = 0) const {
+        const double partial = active ? cost_.at(*active) * std::clamp(fraction, 0.0, 1.0) : 0;
+        // Only a published, readable archive may report 100%.
+        return total_ ? (std::min)(99, int(100 * (finished_ + partial) / total_)) : 0;
+    }
+};
 
 inline double tile_distance_squared(WorldMapTileId id, Point focus) {
     const double side = world_map_tile_side(id.level);
@@ -54,36 +85,4 @@ public:
     }
 };
 
-// Expand only the nearest branches. Even very large mods never enumerate the
-// entire deepest zoom grid. Coarser coverage gets a head start at each radius.
-class DetailFrontier {
-    using Candidate = std::pair<double, WorldMapTileId>;
-    std::priority_queue<Candidate, std::vector<Candidate>, std::greater<>> pending_;
-    MapRect bounds_;
-    Point hero_;
-    int first_, finest_;
-
-    void expand(WorldMapTileId parent) {
-        if (parent.level <= finest_) return;
-        for (int x = 0; x < 2; ++x)
-            for (int z = 0; z < 2; ++z) {
-                WorldMapTileId id{parent.level - 1, {parent.key.x * 2 + x, parent.key.z * 2 + z}};
-                if (world_map_tile_overlaps(id, bounds_))
-                    pending_.emplace(tile_distance_squared(id, hero_) + 24 * (first_ - id.level), id);
-            }
-    }
-public:
-    DetailFrontier(const WorldMapPyramid& plan, std::span<const WorldMapTileId> slots,
-            MapRect bounds, Point hero, int finest)
-        : bounds_(bounds), hero_(hero), first_(plan.finest_level() - 1), finest_(finest) {
-        for (auto id : slots) if (id.level == plan.finest_level()) expand(id);
-    }
-    std::optional<WorldMapTileId> take() {
-        if (pending_.empty()) return {};
-        const auto id = pending_.top().second;
-        pending_.pop();
-        expand(id);
-        return id;
-    }
-};
 }

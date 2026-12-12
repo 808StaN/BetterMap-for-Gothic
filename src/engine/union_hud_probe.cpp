@@ -9,6 +9,7 @@
 #include "engine/union_hud_probe.hpp"
 #include "engine/ram_overlay.hpp"
 #include "engine/world_map.hpp"
+#include "engine/world_map_disk.hpp"
 #include "engine/world_map_npcs.hpp"
 #include "engine/world_map_pins.hpp"
 #include "engine/zoom_keys.hpp"
@@ -1278,6 +1279,7 @@ void update_ram_overlay(std::size_t texture_bytes) noexcept {
         std::snprintf(ram_lines[1], 64, "Textures: %.1f / 40 MiB", texture_bytes / mib);
         std::snprintf(ram_lines[2], 64, "Map tiles: %.1f MiB", result.bytes / mib);
         std::snprintf(ram_lines[3], 64, "Other: %.1f MiB", (total > known ? total - known : 0) / mib);
+        std::snprintf(ram_lines[4], 64, "HD disk: %zu / %zu", hd_disk_files, detail_slots);
         if (!ram_panel) {
             ram_panel = new RamView;
             if (!ram_panel) return;
@@ -1292,9 +1294,9 @@ void update_ram_overlay(std::size_t texture_bytes) noexcept {
         const int row = font->GetFontY() + 2;
         int width = 0;
         for (const auto& line : ram_lines) width = (std::max)(width, font->GetFontX(zSTRING(line)));
-        ram_panel->SetSize(screen->anx(width + 12), screen->any(4 * row + 6));
+        ram_panel->SetSize(screen->anx(width + 12), screen->any(ram_line_count * row + 6));
         ram_panel->SetPos(screen->anx(12), screen->any(12));
-        for (int i = 0; i < 4; ++i) ram_panel->Print(0, ram_panel->any(i * row), zSTRING(ram_lines[i]));
+        for (int i = 0; i < ram_line_count; ++i) ram_panel->Print(0, ram_panel->any(i * row), zSTRING(ram_lines[i]));
     } catch (...) {
         remove_ram_overlay();
     }

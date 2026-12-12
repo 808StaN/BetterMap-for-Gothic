@@ -2,10 +2,13 @@
 
 #include "core/log.hpp"
 #include "engine/world_map_disk.hpp"
+#include "engine/cache_directory.hpp"
 
 #include <condition_variable>
+#include <cstdio>
 #include <fstream>
 #include <mutex>
+#include <set>
 #include <thread>
 
 namespace BETTERMAP_ENGINE_NAMESPACE {
@@ -16,7 +19,6 @@ constexpr auto tile_bytes = std::uint64_t(tile_pixels) * sizeof(minimap::Rgb);
 constexpr auto record_size = tile_bytes + sizeof(std::uint32_t);
 constexpr std::uint32_t archive_version = 0x31414d47; // GMA1
 constexpr std::uint32_t detail_version = 0x31444d47; // GMD1
-constexpr std::size_t detail_slots = 2048; // Per world, 1.5 GiB of RGB data on disk.
 constexpr std::size_t prune_batch = 32;
 
 struct Header {
@@ -51,10 +53,10 @@ class Archive {
     std::optional<std::uint64_t> assets_;
     std::vector<bool> written_;
     Header header_{};
-    std::size_t free_detail_slots_{};
+    std::set<fs::path> current_details_;
 
     void close() {
-        free_detail_slots_ = 0;
+        current_details_.clear();
         path_.clear();
         input_.close();
         input_.clear();
@@ -83,15 +85,19 @@ class Archive {
     AtlasDiskResult open(const Command& command) {
         close();
         wchar_t directory[32768];
-        if (!system_path(directory, ARRAYSIZE(directory), L"GothicMinimapAtlas")) return {command.operation};
+        if (!system_path(directory, ARRAYSIZE(directory), L"BetterMapAtlas")) return {command.operation};
         const fs::path cache(directory);
+        if (!command.read_only) migrate_cache_directory(cache, L"GothicMinimapAtlas");
         if (!command.read_only) fs::create_directory(cache);
         const auto flags = GetFileAttributesW(directory);
         if (flags == INVALID_FILE_ATTRIBUTES || (flags & FILE_ATTRIBUTE_REPARSE_POINT)) return {command.operation};
         if (!command.read_only && !assets_) assets_ = map_installation_fingerprint(cache.parent_path(), true);
         path_ = cache / (std::to_wstring(command.world) + L".atlas");
         header_ = {archive_version, std::uint32_t(command.slots), command.world, assets_.value_or(0), command.revision};
-        if (!command.rebuild && open_existing(command.read_only)) return {command.operation, true, true};
+        if (!command.rebuild && open_existing(command.read_only)) {
+            if (!command.read_only) index_details();
+            return {command.operation, true, true};
+        }
         if (command.read_only) return {command.operation};
         staging_ = path_;
         staging_ += L"-" + std::to_wstring(GetCurrentProcessId()) + L".tmp";
@@ -125,6 +131,11 @@ class Archive {
         return pixels;
     }
 
+    static fs::path detail_name(minimap::WorldMapTileId id) {
+        return std::to_wstring(id.level) + L"_" + std::to_wstring(id.key.x) + L"_" +
+            std::to_wstring(id.key.z) + L".tile";
+    }
+
     fs::path detail_path(minimap::WorldMapTileId id, bool create) const {
         if (path_.empty()) return {};
         auto directory = path_;
@@ -132,8 +143,7 @@ class Archive {
         if (create) fs::create_directory(directory);
         const auto flags = GetFileAttributesW(directory.c_str());
         if (flags == INVALID_FILE_ATTRIBUTES || (flags & FILE_ATTRIBUTE_REPARSE_POINT)) return {};
-        return directory / (std::to_wstring(id.level) + L"_" + std::to_wstring(id.key.x) + L"_" +
-            std::to_wstring(id.key.z) + L".tile");
+        return directory / detail_name(id);
     }
 
     bool matches(const DetailHeader& header, minimap::WorldMapTileId id, bool historical) const {
@@ -141,23 +151,35 @@ class Archive {
             header.revision == header_.revision && header.level == id.level && header.x == id.key.x && header.z == id.key.z;
     }
 
-    // Speculative reads must not refresh LRU times or move 768 KiB per hit into RAM.
-    AtlasDiskResult probe_detail(minimap::WorldMapTileId id) {
-        const auto file = detail_path(id, true);
-        if (file.empty()) return {AtlasDiskOperation::probe_detail};
-        if (auto input = std::ifstream(file, std::ios::binary)) {
+    // Run on the archive worker. Never prune another world's historical view,
+    // unrecognized files or reparse points. Full pixel checksums stay on read.
+    void index_details() {
+        const auto sample = detail_path({}, false);
+        if (sample.empty()) return;
+        std::error_code ec;
+        unsigned removed = 0;
+        for (fs::directory_iterator it(sample.parent_path(), ec), end; !ec && it != end; it.increment(ec)) {
+            const auto& file = it->path();
+            if (file.extension() != L".tile") continue;
+            const auto flags = GetFileAttributesW(file.c_str());
+            if (flags == INVALID_FILE_ATTRIBUTES || flags & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
             DetailHeader header{};
-            const bool valid = input.read(reinterpret_cast<char*>(&header), sizeof(header)) &&
-                matches(header, id, false) && fs::file_size(file) == sizeof(header) + tile_bytes;
-            return {AtlasDiskOperation::probe_detail, true, valid};
+            std::ifstream input(file, std::ios::binary);
+            if (!input.read(reinterpret_cast<char*>(&header), sizeof(header)) || header.version != detail_version) continue;
+            const minimap::WorldMapTileId id{header.level, {header.x, header.z}};
+            if (file.filename() != detail_name(id)) continue;
+            input.close();
+            std::error_code error;
+            const auto bytes = it->file_size(error);
+            if (error) continue;
+            if (matches(header, id, false) && bytes == sizeof(header) + tile_bytes)
+                current_details_.insert(file);
+            else if (DeleteFileW(file.c_str())) ++removed;
         }
-        if (!free_detail_slots_) {
-            std::size_t count = 0;
-            for (const auto& entry : fs::directory_iterator(file.parent_path()))
-                if (entry.path().extension() == L".tile" && entry.is_regular_file()) ++count;
-            if (count < detail_slots) free_detail_slots_ = detail_slots - count;
-        }
-        return {AtlasDiskOperation::probe_detail, free_detail_slots_ > detail_slots - background_detail_limit};
+        char message[144];
+        std::snprintf(message, sizeof(message), "world-map: HD index current=%zu staleRemoved=%u scanError=%d",
+            current_details_.size(), removed, ec.value());
+        log_line(message);
     }
 
     HudTilePixels read_detail(minimap::WorldMapTileId id, bool historical = false) const {
@@ -177,28 +199,22 @@ class Archive {
         return pixels;
     }
 
-    void prune_details(const fs::path& directory, const fs::path& current) {
-        // A successful write adds at most one file. Count replacements conservatively.
-        if (free_detail_slots_) {
-            --free_detail_slots_;
-            return;
-        }
+    void prune_details(const fs::path& current) {
+        if (current_details_.size() <= detail_slots) return;
         std::vector<std::pair<fs::file_time_type, fs::path>> older;
-        for (const auto& entry : fs::directory_iterator(directory)) {
+        for (const auto& file : current_details_) {
             std::error_code error;
-            if (entry.path() != current && entry.path().extension() == L".tile" && entry.is_regular_file(error)) {
-                const auto time = entry.last_write_time(error);
-                if (!error) older.emplace_back(time, entry.path());
+            if (file != current) {
+                const auto time = fs::last_write_time(file, error);
+                if (!error) older.emplace_back(time, file);
             }
         }
-        auto count = older.size() + 1; // Includes the new tile, which is never evicted here.
-        if (count > detail_slots) {
-            const auto remove = count - detail_slots + prune_batch - 1;
-            std::partial_sort(older.begin(), older.begin() + remove, older.end());
-            for (std::size_t i = 0; i < remove; ++i)
-                if (DeleteFileW(older[i].second.c_str())) --count;
-        }
-        free_detail_slots_ = count < detail_slots ? detail_slots - count : 0;
+        const auto remove = (std::min)(older.size(), current_details_.size() - detail_slots + prune_batch - 1);
+        std::partial_sort(older.begin(), older.begin() + remove, older.end());
+        for (std::size_t i = 0; i < remove; ++i)
+            if (DeleteFileW(older[i].second.c_str())) {
+                current_details_.erase(older[i].second);
+            }
     }
 
     bool write_detail(minimap::WorldMapTileId id, const HudTilePixels& pixels) {
@@ -218,7 +234,8 @@ class Archive {
         const bool ok = put(&header, sizeof(header)) && put(pixels->data(), DWORD(tile_bytes));
         CloseHandle(output);
         if (ok && MoveFileExW(temporary.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-            prune_details(file.parent_path(), file);
+            current_details_.insert(file);
+            prune_details(file);
             return true;
         }
         DeleteFileW(temporary.c_str());
@@ -227,6 +244,7 @@ class Archive {
 
 public:
     ~Archive() { close(); }
+    std::size_t detail_count() const noexcept { return current_details_.size(); }
 
     AtlasDiskResult execute(const Command& command) {
         switch (command.operation) {
@@ -249,9 +267,11 @@ public:
             if (!output_ || !MoveFileExW(staging_.c_str(), path_.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
                 return {command.operation};
             staging_.clear();
-            return {command.operation, open_existing(), true};
-        case AtlasDiskOperation::probe_detail:
-            return probe_detail(command.detail);
+            // Until publication, an interrupted rebuild must leave historical
+            // details available to saves that only have a world preview.
+            if (!open_existing()) return {command.operation};
+            index_details();
+            return {command.operation, true, true};
         case AtlasDiskOperation::read_detail: {
             AtlasDiskResult result{command.operation, true};
             if (command.read_only) {
@@ -295,6 +315,7 @@ class AtlasDisk {
                 log_line(error.what());
             }
             catch (...) { log_line("world-map: atlas I/O failed"); }
+            result.detail_count = archive.detail_count();
             lock.lock();
             if (generation == generation_ && command.operation != AtlasDiskOperation::discard) result_ = std::move(result);
         }
@@ -401,11 +422,6 @@ void read_atlas_tiles(std::vector<std::size_t> slots) {
 }
 
 void publish_atlas_archive() { disk->submit({AtlasDiskOperation::publish}); }
-void probe_atlas_detail(minimap::WorldMapTileId id) {
-    Command command{AtlasDiskOperation::probe_detail};
-    command.detail = id;
-    disk->submit(std::move(command));
-}
 void read_atlas_detail(minimap::WorldMapTileId id) {
     Command command{AtlasDiskOperation::read_detail};
     command.detail = id;

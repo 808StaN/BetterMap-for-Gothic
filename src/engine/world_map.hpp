@@ -35,9 +35,7 @@ struct WorldMapNavigation {
 
 WorldMapNavigation world_map_navigation() noexcept;
 const minimap::WorldMapPyramid& world_map_pyramid() noexcept;
-minimap::MapRect world_map_bounds() noexcept;
 std::optional<minimap::MapRect> world_map_visible_area() noexcept;
-int world_map_prewarm_level();
 std::uint64_t world_map_identity() noexcept;
 std::uint64_t world_map_identity_for(const oCWorld& world);
 inline constexpr int world_map_cache_failed = -2;
@@ -57,7 +55,7 @@ void set_world_map_animations(bool enabled) noexcept;
 void set_world_map_surface_dimming(unsigned weight) noexcept;
 void close_world_map() noexcept;
 void reset_world_map() noexcept;
-std::optional<WorldMapTileRequest> world_map_tile_request(minimap::Vec3 hero_position, bool building = false);
+std::optional<WorldMapTileRequest> world_map_tile_request(minimap::Vec3 hero_position);
 void set_world_map_tile(int level, HudTile tile);
 void skip_world_map_detail(minimap::WorldMapTileId id);
 

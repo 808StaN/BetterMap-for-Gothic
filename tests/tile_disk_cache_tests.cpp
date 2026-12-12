@@ -43,7 +43,7 @@ struct TestInstallation {
 
     std::vector<fs::path> slots() const {
         std::vector<fs::path> files;
-        const auto cache = system_directory / L"GothicMinimapTileCache-v1";
+        const auto cache = system_directory / L"BetterMapTileCache-v1";
         if (fs::exists(cache)) {
             for (const auto& entry : fs::directory_iterator(cache)) {
                 if (entry.path().extension() == L".tile") files.push_back(entry.path());
@@ -119,8 +119,10 @@ int main() try {
     const auto file_path = installation.slots().front();
 
     stop_tile_disk_cache();
+    fs::rename(system_directory / L"BetterMapTileCache-v1", system_directory / L"GothicMinimapTileCache-v1");
     start_tile_disk_cache();
     const auto valid = restore(world, {original, {100, 100}});
+    check(fs::exists(file_path), "legacy minimap cache was not migrated");
     check(valid.tiles.size() == 1 && valid.tiles.front().geometry == geometry &&
         valid.tiles.front().tile.key == original && *valid.tiles.front().tile.pixels == *pixels,
         "cached pixels or geometry stamp did not survive a worker restart, or a missing key was accepted");
@@ -203,10 +205,17 @@ int main() try {
     read_atlas_detail(zoom_detail);
     check(!await_atlas(AtlasDiskOperation::read_detail).detail, "missing detail tile should be a cache miss");
     write_atlas_detail(zoom_detail, atlas_pixels);
-    await_atlas(AtlasDiskOperation::write_detail);
+    check(await_atlas(AtlasDiskOperation::write_detail).detail_count == 1, "first HD write was not indexed");
+    write_atlas_detail(zoom_detail, atlas_pixels);
+    check(await_atlas(AtlasDiskOperation::write_detail).detail_count == 1, "rewriting a zoom tile inflated the count");
     stop_atlas_disk();
+    fs::rename(system_directory / L"BetterMapAtlas", system_directory / L"GothicMinimapAtlas");
     open_atlas_archive(world, geometry, 2);
-    check(await_atlas(AtlasDiskOperation::open).ready, "writing local detail invalidated the baked overview");
+    const auto reopened = await_atlas(AtlasDiskOperation::open);
+    check(reopened.ready && reopened.detail_count == 1, "HD index did not survive reopening the atlas");
+    write_atlas_detail({-3, {12, 14}}, atlas_pixels);
+    const auto mixed = await_atlas(AtlasDiskOperation::write_detail);
+    check(mixed.detail_count == 2, "manual zoom levels did not share the disk budget");
     read_atlas_detail(zoom_detail);
     const auto detail = await_atlas(AtlasDiskOperation::read_detail).detail;
     check(detail && *detail == *atlas_pixels, "local detail did not survive a worker restart");
@@ -223,13 +232,22 @@ int main() try {
     read_atlas_detail(zoom_detail);
     check(!await_atlas(AtlasDiskOperation::read_detail).detail, "stale local detail was accepted for a different revision");
     stop_atlas_disk();
-    fs::remove(system_directory / L"GothicMinimapAtlas" / (std::to_wstring(world) + L".atlas"));
+    fs::remove(system_directory / L"BetterMapAtlas" / (std::to_wstring(world) + L".atlas"));
     open_visited_atlas(world, geometry, 2);
     check(!browser_result().ready, "missing base archive should use the saved preview");
     read_visited_details({zoom_detail});
     const auto fallback = browser_result();
     check(fallback.details.size() == 1 && fallback.details.front().second &&
         *fallback.details.front().second == *atlas_pixels, "missing base atlas blocked cached detail over a preview");
+    discard_visited_atlas();
+    open_atlas_archive(world, geometry + 1, 1);
+    await_atlas(AtlasDiskOperation::open);
+    write_atlas_tile(0, atlas_pixels);
+    await_atlas(AtlasDiskOperation::write);
+    publish_atlas_archive();
+    check(await_atlas(AtlasDiskOperation::publish).detail_count == 0, "stale geometry counted in new HD budget");
+    read_atlas_detail(zoom_detail);
+    check(!await_atlas(AtlasDiskOperation::read_detail).detail, "stale HD tile accepted after publication");
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());

@@ -818,6 +818,19 @@ int main() {
     const WorldMapPyramid pyramid({-1400, -1600, 3700, 400}, 1);
     {
         const auto slots = pyramid.archive_order();
+        AtlasWork progress(pyramid, slots, 1000);
+        const auto dense = slots.front();
+        progress.add(dense, 25000, 2000);
+        const int half = progress.percent(dense, 0.5);
+        check(progress.percent() == 0 && half > 10 && half < 50, "dense tiles report partial BSP work");
+        progress.finish(dense);
+        check(progress.percent() > half && progress.percent() < 100, "dense tile weighs more than an empty tile");
+        for (std::size_t i = 1; i < slots.size(); ++i) {
+            const int before = progress.percent();
+            progress.finish(slots[i]);
+            check(progress.percent() >= before, "base progress never reverses");
+        }
+        check(progress.percent() == 99, "last percent waits for archive publication");
         AtlasSchedule schedule(pyramid, slots);
         std::set<WorldMapTileId> complete;
         const Point hero{-605, 105};
@@ -835,17 +848,6 @@ int main() {
             if (id.level < pyramid.overview_level) schedule.contributed({id.level + 1, world_map_parent(id.key)});
         }
         check(complete == std::set<WorldMapTileId>(slots.begin(), slots.end()), "progressive bake preserves disk slots");
-        const MapRect area{-1400, -1600, 3700, 400};
-        DetailFrontier warm(pyramid, slots, area, hero, -4);
-        std::set<WorldMapTileId> warmed;
-        while (const auto id = warm.take()) {
-            if (warmed.empty()) check(id->key == world_map_tile_at(hero.x, -hero.y, -4), "warm nearest detail first");
-            check(id->level == -4 && world_map_tile_overlaps(*id, area) && warmed.insert(*id).second,
-                "background detail stays in bounds without duplicate work");
-        }
-        check(warmed.size() == 26 * 10, "warm complete next level including partial edge tiles");
-        DetailFrontier shallow(pyramid, slots, area, hero, -3);
-        check(!shallow.take(), "no speculative tiles beyond reachable zoom");
     }
     check(pyramid.finest_level() == -3 && pyramid.contains({-3, {-1, -1}}) &&
         !pyramid.contains({-3, {-20, -1}}), "baked world bounds cap the finest tile grid");
