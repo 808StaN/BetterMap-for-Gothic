@@ -35,6 +35,7 @@
 #include <cmath>
 #include <cstdio>
 #include <deque>
+#include <list>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -57,12 +58,41 @@ constexpr unsigned tile_work_limit = 1000000;
 constexpr unsigned tile_polygon_limit = 80000;
 constexpr unsigned overview_work_limit = 6000000;
 constexpr unsigned overview_polygon_limit = 500000;
-// Keep the two mip selections independent, with a combined worst-case 40 MiB of pixels.
 struct WorldTextureCache {
-    std::unordered_map<std::string, minimap::Texture> textures;
-    std::deque<std::string> order;
+    static constexpr std::size_t budget = 40 * 1024 * 1024;
+    using Order = std::list<std::string>;
+    struct Entry {
+        minimap::Texture texture;
+        Order::iterator position;
+    };
+    Order order;
+    std::unordered_map<std::string, Entry> textures;
+    std::size_t bytes{};
+
+    const minimap::Texture* find(const std::string& key) {
+        const auto it = textures.find(key);
+        if (it == textures.end()) return nullptr;
+        order.splice(order.end(), order, it->second.position);
+        return &it->second.texture;
+    }
+
+    const minimap::Texture* insert(std::string key, minimap::Texture texture) {
+        const auto cost = texture.pixel_bytes();
+        while (!order.empty() && (bytes + cost > budget || order.size() >= 4096)) {
+            const auto oldest = textures.find(order.front());
+            bytes -= oldest->second.texture.pixel_bytes();
+            textures.erase(oldest);
+            order.pop_front();
+        }
+        order.push_back(key);
+        try {
+            const auto it = textures.emplace(std::move(key), Entry{std::move(texture), std::prev(order.end())}).first;
+            bytes += cost;
+            return &it->second.texture;
+        } catch (...) { order.pop_back(); throw; }
+    }
 };
-WorldTextureCache world_textures, detail_textures;
+WorldTextureCache world_textures;
 std::unordered_set<std::string> unavailable_textures;
 #elif defined(GOTHIC_MINIMAP_UNION_PAIR)
 constexpr std::size_t texture_limit = 32;
@@ -234,46 +264,34 @@ struct Capture {
             (!floor_band || (bounds.mins[1] <= floor_band->second && bounds.maxs[1] >= floor_band->first));
     }
 
-    const minimap::Texture* texture_for(zCTexture* source) {
+    const minimap::Texture* texture_for(zCTexture* source, std::span<const minimap::MapVertex> points) {
         if (!source) return nullptr;
         auto name = compiled_world_texture_name(*source);
         if (name.empty() || unavailable_textures.contains(name)) {
             missing_texture = true;
             return nullptr;
         }
-        auto& [textures, order] = detailed ? detail_textures : world_textures;
-        auto entry = textures.find(name);
-        if (entry == textures.end()) {
-            const char* failure = nullptr;
-            auto texture = read_compiled_world_texture(name, &failure, detailed);
-            ++reads;
-            if (failure) {
-                ++unavailable;
-                char message[224];
-                std::snprintf(message, sizeof(message), "union-hud: texture=%.160s unavailable: %s",
-                    name.c_str(), failure);
-                log_line(message);
-                if (unavailable_textures.size() < 4096) unavailable_textures.insert(name);
-                missing_texture = true;
-                return nullptr;
-            }
-            const std::size_t limit = detailed ? 128 : 512;
-            if (textures.size() >= limit) {
-                textures.erase(order.front());
-                order.pop_front();
-            }
-            order.push_back(name);
-            try { entry = textures.emplace(std::move(name), std::move(texture)).first; }
-            catch (...) { order.pop_back(); throw; }
-        }
-        if (entry->second.empty()) {
+        const auto side = preview.texture_side(points, detailed);
+        auto key = name;
+        key.push_back(char(std::countr_zero(side)));
+        if (auto* cached = world_textures.find(key)) return cached;
+        const char* failure = nullptr;
+        auto texture = read_compiled_world_texture(name, &failure, side);
+        ++reads;
+        if (texture.empty()) {
+            ++unavailable;
+            char message[224];
+            std::snprintf(message, sizeof(message), "union-hud: texture=%.160s unavailable: %s",
+                name.c_str(), failure ? failure : "empty mip");
+            log_line(message);
+            if (unavailable_textures.size() < 4096) unavailable_textures.insert(name);
             missing_texture = true;
             return nullptr;
         }
-        return &entry->second;
+        return world_textures.insert(std::move(key), std::move(texture));
     }
 #elif defined(GOTHIC_MINIMAP_CAPTURE_TEXTURES)
-    const minimap::Texture* texture_for(zCTexture* source) {
+    const minimap::Texture* texture_for(zCTexture* source, std::span<const minimap::MapVertex>) {
         if (!source) return nullptr;
         const auto key = reinterpret_cast<std::uintptr_t>(source);
         auto entry = textures.find(key);
@@ -315,7 +333,7 @@ struct Capture {
             preview.add(points[0].position, points[i].position, points[i + 1].position, color);
 #else
         auto* source = !flat && material ? material->texture : nullptr;
-        const auto* texture = have_uv ? texture_for(source) : nullptr;
+        const auto* texture = have_uv ? texture_for(source, points) : nullptr;
         if (!flat && material && !source) color = {material->color.r, material->color.g, material->color.b};
 #ifdef GOTHIC_MINIMAP_UNION_HUD
         // The mip is read directly from VDFS; ZenGin may not have cached the texture
@@ -1200,7 +1218,7 @@ void prepare_visit_preview(const zCBspTree& tree, std::uint64_t id) {
     if (!visit_preview) {
         const auto region = visit.region();
         visit_preview.emplace(Vec3{float(region.x), 0, float(region.z)}, Vec3{}, false, region.radius, true);
-        visit_preview->detailed = false; // Use small texture mips for the single-page fallback.
+        visit_preview->detailed = false; // Allow the smallest mip for the single-page fallback.
         visit_preview->fingerprint = false;
     }
     if (visit_preview->step_tile(tree, Clock::now() + std::chrono::microseconds(200), true)) {
@@ -1357,10 +1375,7 @@ void reset_tile_capture() noexcept {
     tile_job.reset();
     decoration_job.reset();
     detail_job.reset();
-    world_textures.textures.clear();
-    world_textures.order.clear();
-    detail_textures.textures.clear();
-    detail_textures.order.clear();
+    world_textures = {};
     unavailable_textures.clear();
     world_token = leaf_token = 0;
     world_leaf_count = 0;

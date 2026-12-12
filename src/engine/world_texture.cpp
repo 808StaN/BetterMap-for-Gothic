@@ -30,7 +30,7 @@ minimap::Texture read_world_texture(const zCTexture& source) {
     return read_compiled_world_texture(compiled_world_texture_name(source));
 }
 
-minimap::Texture read_compiled_world_texture(const std::string& compiled, const char** failure, bool detailed) {
+minimap::Texture read_compiled_world_texture(const std::string& compiled, const char** failure, unsigned target_side) {
     if (failure) *failure = nullptr;
     const auto fail = [failure](const char* reason) {
         if (failure) *failure = reason;
@@ -90,7 +90,7 @@ minimap::Texture read_compiled_world_texture(const std::string& compiled, const 
         if (read(handle, out.data(), int(out.size())) != int(out.size())) return false;
         position += int(out.size());
         return true;
-    }, detailed, failure);
+    }, target_side, failure);
 }
 
 }

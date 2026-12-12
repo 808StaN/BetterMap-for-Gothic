@@ -73,6 +73,28 @@ Preview::Preview(Region region, const InteriorPlan* interior, int side)
     }
 }
 
+unsigned Preview::texture_side(std::span<const MapVertex> points, bool detailed) const {
+    unsigned target = detailed ? 64 : 32;
+    if (points.size() < 3) return target;
+    // Estimate pixels per UV repeat, independent of tile clipping and mesh subdivision.
+    // Sum squared edge lengths so a single collapsed UV edge cannot force a huge mip.
+    double world = 0, uv = 0;
+    const auto* previous = &points.back();
+    for (const auto& point : points) {
+        const double dx = double(point.position.x) - previous->position.x;
+        const double dz = double(point.position.z) - previous->position.z;
+        const double du = point.uv.x - previous->uv.x, dv = point.uv.y - previous->uv.y;
+        world += dx * dx + dz * dz;
+        uv += du * du + dv * dv;
+        previous = &point;
+    }
+    if (!(uv > 1e-14) || !std::isfinite(uv) || !std::isfinite(world)) return target;
+    const double scale = side_ / (2 * region_.radius);
+    const double footprint = world * scale * scale / uv;
+    while (target < Texture::max_mip_side && target * target < footprint) target *= 2;
+    return target;
+}
+
 void Preview::add(Vec3 a, Vec3 b, Vec3 c, Rgb color) {
     rasterize({a, {}}, {b, {}}, {c, {}}, color, nullptr, false, 1);
 }

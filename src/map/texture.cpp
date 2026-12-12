@@ -184,10 +184,10 @@ Texture Texture::decode_ztex(std::span<const Byte> data, bool detailed) {
         if (offset > data.size() || out.size() > data.size() - offset) return false;
         std::copy_n(data.data() + offset, out.size(), out.data());
         return true;
-    }, detailed);
+    }, detailed ? 64 : 32);
 }
 
-Texture Texture::read_ztex(std::size_t length, const ReadAt& read, bool detailed, const char** failure) {
+Texture Texture::read_ztex(std::size_t length, const ReadAt& read, unsigned target_side, const char** failure) {
     if (failure) *failure = nullptr;
     const auto fail = [&](const char* reason) {
         if (failure) *failure = reason;
@@ -225,10 +225,10 @@ Texture Texture::read_ztex(std::size_t length, const ReadAt& read, bool detailed
         }
         offset += 256 * 4;
     }
-    // ZTEX stores the smallest mip first. The detailed map uses the next larger mip.
+    // ZTEX stores the smallest mip first. Choose by projected texture footprint.
     // If even the smallest mip is oversized, reduce it while decoding.
     int selected = 0;
-    const unsigned preferred_side = detailed ? 64 : 32;
+    const unsigned preferred_side = std::bit_floor(std::clamp(target_side, 32u, max_mip_side));
     while (selected + 1 < int(levels) && (std::max(width, height) >> selected) > preferred_side) ++selected;
     std::size_t start = 0, selected_size = 0;
     int selected_w = 0, selected_h = 0, selected_pitch = 0;
@@ -250,7 +250,8 @@ Texture Texture::read_ztex(std::size_t length, const ReadAt& read, bool detailed
     } else {
         // HD packs without small mips: sample a bounded grid of whole texels/DXT blocks.
         // Read one source row at a time, never allocate the full source image.
-        const int w = std::min(selected_w, 512), h = std::min(selected_h, 512);
+        const int grid = std::max(512, int(preferred_side));
+        const int w = std::min(selected_w, grid), h = std::min(selected_h, grid);
         const int pitch = w / block * bytes;
         const int dx = selected_w / w, dy = selected_h / h;
         std::vector<Byte> row(selected_pitch);
@@ -264,7 +265,8 @@ Texture Texture::read_ztex(std::size_t length, const ReadAt& read, bool detailed
         selected_w = w; selected_h = h; selected_pitch = pitch;
     }
     int reduction = 1;
-    while (std::max(selected_w, selected_h) / reduction > max_side) reduction *= 2;
+    const int limit = std::max(max_side, int(preferred_side));
+    while (std::max(selected_w, selected_h) / reduction > limit) reduction *= 2;
     return decode_mip(format, selected_w, selected_h, selected_pitch, pixels,
         format == F::pal8 ? std::span<const Byte>(palette) : std::span<const Byte>(), reduction);
 }

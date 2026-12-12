@@ -278,8 +278,8 @@ ScrollbarColors sample_scrollbar_colors(const Layout& layout) {
         if (type == MENU_ITEM_CHOICEBOX) choice = control.m_parBackPic.ToChar();
         if (type == MENU_ITEM_SLIDER) grip = control.m_parUserString[0].ToChar();
     }
-    const auto button = read_compiled_world_texture(compiled_texture_name(choice), nullptr, true);
-    const auto handle = read_compiled_world_texture(compiled_texture_name(grip), nullptr, true);
+    const auto button = read_compiled_world_texture(compiled_texture_name(choice), nullptr, 64);
+    const auto handle = read_compiled_world_texture(compiled_texture_name(grip), nullptr, 64);
     ColorSample track, edge, thumb;
     for (int y = 0; y < 32; ++y) {
         for (int x = 0; x < 32; ++x) {

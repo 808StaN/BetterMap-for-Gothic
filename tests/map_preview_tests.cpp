@@ -662,12 +662,31 @@ int main() {
         } else return false;
         return true;
     };
-    check(Texture::read_ztex(hd_size, read_hd, false).sample_repeat(0, 0).color == Rgb{255, 0, 0} &&
+    check(Texture::read_ztex(hd_size, read_hd, 32).sample_repeat(0, 0).color == Rgb{255, 0, 0} &&
         transferred == 548, "4K terrain reads only header and 32px mip");
     transferred = 0;
-    check(Texture::read_ztex(hd_size, read_hd, true).sample_repeat(0, 0).color == Rgb{255, 0, 0} &&
+    check(Texture::read_ztex(hd_size, read_hd, 64).sample_repeat(0, 0).color == Rgb{255, 0, 0} &&
         transferred == 2084, "4K detailed terrain reads only header and 64px mip");
-    check(Texture::read_ztex(hd_size - 1, read_hd, false).empty(), "reject truncated HD tail even when mip exists");
+    check(Texture::read_ztex(hd_size - 1, read_hd, 32).empty(), "reject truncated HD tail even when mip exists");
+    const Preview normal_view({0, 0, 128}), close_view({0, 0, 128}, nullptr, true);
+    std::array<MapVertex, 3> terrain_uv{{{{0, 0, 0}, {0, 0}}, {{64, 0, 0}, {0.125, 0}}, {{0, 0, 64}, {0, 0.125}}}};
+    const auto close_side = close_view.texture_side(terrain_uv, true);
+    check(normal_view.texture_side(terrain_uv, false) == 512 && close_side == 1024,
+        "a fraction of a large terrain texture scales with tile resolution");
+    terrain_uv[1].uv.x = terrain_uv[2].uv.y = 8;
+    check(normal_view.texture_side(terrain_uv, false) == 32 && close_view.texture_side(terrain_uv, true) == 64,
+        "repeated ground texture on the same geometry keeps small mips");
+    terrain_uv[1].uv.x = terrain_uv[2].uv.y = 0;
+    check(normal_view.texture_side(terrain_uv, false) == 32, "collapsed UVs do not request HD mips");
+    const auto large_surface = Texture::read_ztex(hd_size, [&](std::size_t offset, std::span<std::uint8_t> out) {
+        if (!offset) return read_hd(offset, out);
+        if (offset != 174788 || out.size() != 524288) return false;
+        out[1] = 0xf8;
+        return true;
+    }, close_side);
+    check(large_surface.sample_repeat(0.5 / 1024, 0.5 / 1024).color == Rgb{255, 0, 0} &&
+        large_surface.sample_repeat(4.5 / 1024, 0.5 / 1024).color == Rgb{},
+        "a single DXT block stays distinct in a 1024px terrain mip");
     hd[13] = hd[17] = 32; hd[20] = 1;
     unsigned rows = 0;
     const auto single_hd = Texture::read_ztex(36 + 8192 * 8192 / 2, [&](std::size_t offset, std::span<std::uint8_t> out) {
@@ -678,7 +697,7 @@ int main() {
             for (std::size_t i = 0; i < out.size(); i += 8) out[i + 1] = 0xf8;
         }
         return true;
-    }, false);
+    }, 32);
     check(rows == 128 && single_hd.sample_repeat(0, 0).color == Rgb{255, 0, 0},
         "8K single-mip texture uses bounded DXT row sampling");
 

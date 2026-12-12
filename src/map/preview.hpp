@@ -37,6 +37,7 @@ public:
     explicit Preview(Region region, const InteriorPlan* interior = nullptr, bool detailed = false);
     Preview(Region region, int side);
     Preview(Region region, const InteriorPlan* interior, int side);
+    unsigned texture_side(std::span<const MapVertex> points, bool detailed) const;
     static constexpr float interior_below_floor = 95;
     static constexpr float interior_above_floor = 53;
     static constexpr float prop_floor_tolerance = 45;

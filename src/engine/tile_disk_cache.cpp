@@ -70,7 +70,7 @@ std::uint64_t map_installation_fingerprint(const fs::path& system, bool workshop
     }
     std::sort(assets.begin(), assets.end());
     TileFingerprint hash;
-    hash.add(2); // Texture reader revision: invalidate tiles and atlases baked without HD materials.
+    hash.add(3); // Rebuild tiles and atlases baked with fixed 32/64px material mips.
     for (const auto& asset : assets) {
         hash.add_text<wchar_t>(asset.lexically_relative(root).native());
         hash.add_wide(fs::file_size(asset));

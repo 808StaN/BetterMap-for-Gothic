@@ -282,7 +282,7 @@ minimap::Texture classic_face(int variant, int color) {
     if (variant < 0 || color < 0) return {};
     const auto load = [variant](int skin) {
         auto texture = read_compiled_world_texture("HUM_HEAD_V" + std::to_string(variant) +
-            "_C" + std::to_string(skin) + "-C.TEX", nullptr, true);
+            "_C" + std::to_string(skin) + "-C.TEX", nullptr, 64);
         if (texture.empty()) return texture;
         for (int y = 0; y < 4; ++y)
             for (int x = 0; x < 4; ++x)
@@ -325,7 +325,7 @@ struct Portrait {
         auto entry = textures.find(texture);
         if (entry == textures.end()) {
             if (textures.size() >= 32) return nullptr;
-            auto decoded = read_compiled_world_texture(compiled_world_texture_name(*texture), nullptr, true);
+            auto decoded = read_compiled_world_texture(compiled_world_texture_name(*texture), nullptr, 64);
             entry = textures.emplace(texture, std::move(decoded)).first;
         }
         return entry->second.empty() ? nullptr : &entry->second;
