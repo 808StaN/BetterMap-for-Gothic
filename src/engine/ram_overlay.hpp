@@ -18,6 +18,7 @@ struct RamTiles {
 
 inline constexpr int ram_line_count = 5;
 inline char ram_lines[ram_line_count][64]{};
+inline bool debug_shortcut_held{};
 inline std::size_t hd_disk_files{};
 void count_atlas_pixels(RamTiles& result);
 void update_ram_overlay(std::size_t texture_bytes) noexcept;

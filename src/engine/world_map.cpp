@@ -3079,7 +3079,7 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     const bool autorun = take_world_map_autorun_request() && !live && !worlds_open && !npc_search.open && !pin_dialog;
     const bool pressed = toggle_key && zinput && focused() && zinput->KeyPressed(toggle_key);
     const bool was_pressed = std::exchange(toggle_held, pressed);
-    const bool toggle = pressed && !was_pressed;
+    const bool toggle = pressed && !was_pressed && !(toggle_key == KEY_F7 && debug_shortcut_held);
 #ifdef __G1
     const bool map_time_active = view && !ogame->IsOnPause() && ogame->timeStep == 0;
 #else

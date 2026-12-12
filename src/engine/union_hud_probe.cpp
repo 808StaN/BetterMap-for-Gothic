@@ -1241,9 +1241,11 @@ public:
 RamView* ram_panel{};
 zCView* ram_root{};
 ULONGLONG ram_next{};
+bool ram_enabled{}, f7_down{};
 }
 
 void remove_ram_overlay() noexcept {
+    ram_lines[0][0] = '\0';
     auto* panel = std::exchange(ram_panel, nullptr);
     auto* root = std::exchange(ram_root, nullptr);
     ram_next = 0;
@@ -1253,6 +1255,16 @@ void remove_ram_overlay() noexcept {
 }
 
 void update_ram_overlay(std::size_t texture_bytes) noexcept {
+    // Keep F7 reserved until release, even if Shift is released first.
+    const bool down = hWndApp && GetForegroundWindow() == hWndApp && zinput && zinput->KeyPressed(KEY_F7);
+    if (!down) debug_shortcut_held = false;
+    if (down && !f7_down && GetAsyncKeyState(VK_SHIFT) < 0) {
+        debug_shortcut_held = true;
+        ram_enabled = !ram_enabled;
+        if (!ram_enabled) remove_ram_overlay();
+    }
+    f7_down = down;
+    if (!ram_enabled) return;
     if (ram_root != screen) remove_ram_overlay();
     const auto now = GetTickCount64();
     if (!screen || now < ram_next) return;
@@ -1655,6 +1667,10 @@ void update_union_hud_zoom_input(bool gameplay) noexcept {
 
     zoom_out_blocked &= out;
     zoom_in_blocked &= in;
+    if (debug_shortcut_held) {
+        if (zoom_out_key == KEY_F7) zoom_out_blocked = true;
+        if (zoom_in_key == KEY_F7) zoom_in_blocked = true;
+    }
     const int direction = int(in && !zoom_in_blocked) - int(out && !zoom_out_blocked);
     if (direction == 0) {
         if (std::exchange(zoom_adjusting, false)) zoom_notice_until = now + 1500;
