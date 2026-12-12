@@ -13,12 +13,12 @@ namespace minimap {
 struct Vec3 { float x, y, z; };
 struct Point { double x, y; };
 struct MapVertex { Vec3 position; Point uv; };
-inline constexpr Rgb map_background{25, 26, 28};
+inline constexpr Rgb map_background{24, 24, 24};
 
 // Old RGB caches baked the empty terrain color directly into their pixels.
 inline void normalize_cached_background(std::vector<Rgb>& pixels) {
     for (auto& pixel : pixels)
-        if (pixel == Rgb{25, 27, 24}) pixel = map_background;
+        if (pixel == Rgb{25, 27, 24} || pixel == Rgb{25, 26, 28}) pixel = map_background;
 }
 
 // ZenGin uses Y as elevation. This diagnostic orientation is +Z up, +X right.

@@ -79,6 +79,7 @@ oCGame* paused_game{};
 int previous_status_visibility{};
 zCRenderer* texture_renderer{};
 zCTexture* white{};
+zCTexture* background_texture{};
 zCTexture* hero_arrow{};
 zCTexture* mouse_arrow{};
 zCTexture* destination_pin{};
@@ -1224,6 +1225,13 @@ void quad(zCTexture* texture, const MapRect& rect, const MapRect& uv, Rgb color)
 
 void fill(const MapRect& rect, Rgb color) { quad(white, rect, {0, 0, 1, 1}, color); }
 
+void fill_map_background(const MapRect& rect) {
+    // Sample the same texture format as the terrain so RGB565 expansion
+    // cannot produce a seam against an unquantized vertex color.
+    if (background_texture) quad(background_texture, rect, {0, 0, 1, 1}, untinted);
+    else fill(rect, map_background);
+}
+
 void draw_exploration_fog(zCRenderer& renderer, std::uint64_t now) {
     const auto visible = camera.visible_world();
     const auto cover = [&](double left, double top, double right, double bottom) {
@@ -1234,7 +1242,7 @@ void draw_exploration_fog(zCRenderer& renderer, std::uint64_t now) {
         if (right <= left || bottom <= top) return;
         const auto first = camera.project({left, top});
         const auto last = camera.project({right, bottom});
-        fill({first.x, first.y, last.x, last.y}, map_background);
+        fill_map_background({first.x, first.y, last.x, last.y});
     };
     constexpr double side = minimap::exploration_cell_side;
     double top = visible.top;
@@ -2179,7 +2187,7 @@ public:
         renderer.SetAlphaBlendFactor(1.0f);
         renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
 
-        fill({0, 0, double(psizex), double(psizey)}, map_background);
+        fill_map_background({0, 0, double(psizex), double(psizey)});
         const auto now = GetTickCount64();
         const auto surface_color = !enclosed_world && surface_dimming && interior_overlay_available()
             ? minimap::hud_mix_rgb(untinted, {}, surface_dimming) : untinted;
@@ -2199,7 +2207,7 @@ public:
             try {
                 draw_exploration_fog(renderer, now);
             } catch (...) {
-                fill(port, map_background);
+                fill_map_background(port);
             }
             renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
             for (const auto& [key, edge] : fog_textures)
@@ -2413,6 +2421,7 @@ void release_textures() {
     release_texture(visit_texture);
     release_map_npc_portrait_texture();
     release_texture(white);
+    release_texture(background_texture);
     release_texture(npc_marker);
     release_texture(search_icon);
     release_texture(hero_arrow);
@@ -2540,6 +2549,8 @@ bool prepare_textures() {
         pixels.fill(untinted);
         white = upload_world_map_rgb(pixels.data(), 32);
         if (!white) return false;
+        pixels.fill(map_background);
+        background_texture = upload_world_map_rgb(pixels.data(), 32, white);
         // Surface tiles use the same validated format as the white texture.
         const auto surface_format = white->GetTextureInfo().texFormat;
         log_line(surface_format == zRND_TEX_FORMAT_ARGB_8888
