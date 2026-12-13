@@ -1,7 +1,6 @@
 #include <Windows.h>
 
 #include "engine/tile_disk_cache.hpp"
-#include "engine/cache_directory.hpp"
 #include "core/log.hpp"
 
 #include <algorithm>
@@ -203,9 +202,8 @@ class TileDiskCache {
     void run() noexcept {
         try {
             wchar_t path[32768];
-            if (!system_path(path, ARRAYSIZE(path), L"BetterMapTileCache-v1")) return;
+            if (!system_path(path, ARRAYSIZE(path), L"BetterMapTileCache")) return;
             const fs::path directory(path);
-            migrate_cache_directory(directory, L"GothicMinimapTileCache-v1");
             fs::create_directory(directory);
             const auto flags = GetFileAttributesW(path);
             if (flags == INVALID_FILE_ATTRIBUTES || (flags & FILE_ATTRIBUTE_REPARSE_POINT)) return;

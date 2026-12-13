@@ -50,7 +50,7 @@ struct TestInstallation {
 
     std::vector<fs::path> slots() const {
         std::vector<fs::path> files;
-        const auto cache = system_directory / L"BetterMapTileCache-v1";
+        const auto cache = system_directory / L"BetterMapTileCache";
         if (fs::exists(cache)) {
             for (const auto& entry : fs::directory_iterator(cache)) {
                 if (entry.path().extension() == L".tile") files.push_back(entry.path());
@@ -137,10 +137,8 @@ int main() try {
 
     stop_tile_disk_cache();
     fs::last_write_time(installation.staged, fs::last_write_time(installation.staged) + 1h);
-    fs::rename(system_directory / L"BetterMapTileCache-v1", system_directory / L"GothicMinimapTileCache-v1");
     start_tile_disk_cache();
     const auto valid = restore(world, {original, {100, 100}});
-    check(fs::exists(file_path), "legacy minimap cache was not migrated");
     check(valid.tiles.size() == 1 && valid.tiles.front().geometry == geometry &&
         valid.tiles.front().tile.key == original && *valid.tiles.front().tile.pixels == *pixels,
         "cached pixels or geometry stamp did not survive a worker restart, or a missing key was accepted");
