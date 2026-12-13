@@ -260,11 +260,6 @@ const minimap::WorldMapInterior* shown_interior() {
     return interior_view ? world_map_interior_plan() : nullptr;
 }
 
-bool shown_on_map(Vec3 position) {
-    const auto* plan = shown_interior();
-    return plan ? plan->shows(position, 105, !enclosed_world) : !enclosed_world;
-}
-
 void update_interior_bounds(bool reset) {
     const auto* plan = shown_interior();
     const auto origin = world_map_interior_feet().value_or(hero_position);
@@ -877,10 +872,7 @@ std::vector<std::size_t> pins_in_world() {
 }
 
 bool pin_on_map(const map_pins::Pin& pin) {
-    if (pin.hidden || pin.world != world_identity || !exploration_visible(pin.point.x, -pin.point.y)) return false;
-    if (pin.floor && shown_interior())
-        return shown_on_map({float(pin.point.x), *pin.floor, float(-pin.point.y)});
-    return !enclosed_world && !shown_interior();
+    return !pin.hidden && pin.world == world_identity && exploration_visible(pin.point.x, -pin.point.y);
 }
 
 constexpr double custom_marker_size = minimap::destination_pin_canvas * minimap::destination_pin_scale;
@@ -1782,13 +1774,7 @@ void draw_pin_interface(zCFont* font, const PinsLayout& layout, const std::vecto
 
 bool show_destination_pin() {
     if (live || !destination || !exploration_visible(destination->x, -destination->y)) return false;
-    if (!interior_view) return true;
-    if (npc_destination) return selected_npc() != nullptr;
-    const auto x = float(destination->x), z = float(-destination->y);
-    if (destination_floor) return shown_on_map({x, *destination_floor, z});
-    const auto* plan = shown_interior();
-    const bool covered = plan && plan->floor_at(x, z).has_value();
-    return enclosed_world ? covered : !covered;
+    return !npc_destination || selected_npc() != nullptr;
 }
 
 bool cursor_over_map_ui(const SearchLayout& search, MapRect mode_button,

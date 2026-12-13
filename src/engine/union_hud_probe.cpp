@@ -80,9 +80,7 @@ struct FloorTile {
 };
 std::map<minimap::TileKey, TerrainTile> tiles;
 std::map<minimap::TileKey, FloorTile> interior_tiles;
-bool showing_floor{};
 std::uint64_t pins_world{};
-bool pins_enclosed_world{};
 bool floor_available{};
 unsigned minimap_dimming{};
 struct SurfaceDimming {
@@ -416,8 +414,6 @@ void draw_navigation_pin(zCRenderer& renderer, Point target, Point center, doubl
 void draw_minimap_pins(Point center, double edge, double pixels_per_unit, HudRotation rotation,
         std::optional<std::size_t> custom_pin, double marker_fraction) {
     if (!custom_pin_art || map_pins::current.empty()) return;
-    const bool indoors = showing_floor || pins_enclosed_world;
-    const auto* plan = indoors ? world_map_interior_plan() : nullptr;
     const double size = navigation_pin_size(edge);
     for (std::size_t i = 0; i < map_pins::current.size(); ++i) {
         if (custom_pin == i) continue;
@@ -437,12 +433,6 @@ void draw_minimap_pins(Point center, double edge, double pixels_per_unit, HudRot
         // Leave room inside the dial for the shield above its anchor.
         if (std::hypot(offset.x, offset.y - size / 2) + size * 0.6 > edge) continue;
         if (!exploration_visible(point.x, -point.y)) continue;
-        // Only static indoor pins belong to a floor. NPC height follows the
-        // character, and surface pins remain landmarks across the doorway.
-        if (!pin.npc && pin.floor) {
-            if (!indoors) continue;
-            if (plan && !plan->shows({float(point.x), *pin.floor, float(-point.y)}, 105, true)) continue;
-        }
         map_pins::draw_marker(custom_pin_art, {center.x + offset.x, center.y + offset.y}, pin.icon, size);
     }
 }
@@ -1478,7 +1468,6 @@ static InteriorTilePixels floor_at_time(const FloorTile& tile, ULONGLONG now) {
 }
 
 void set_union_hud_interior(std::optional<InteriorTileSet> next, bool switch_floor) {
-    showing_floor = next.has_value();
     floor_available = next && !next->empty();
     const auto now = animations_enabled ? terrain_time_ms() : 0;
     bool changed{};
@@ -1873,7 +1862,6 @@ static void redraw_terrain(minimap::Vec3 position, minimap::Vec3 direction, doub
 void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double capture_ms,
         bool enclosed_world, std::uint64_t world_identity) noexcept {
     pins_world = world_identity;
-    pins_enclosed_world = enclosed_world;
     const auto now = terrain_time_ms();
     const auto dimming = floor_available && !enclosed_world ? minimap_dimming : 0u;
     if (surface_dimming.target != dimming || (enclosed_world && surface_dimming.at(now))) {
@@ -1904,9 +1892,7 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
 void __cdecl remove_union_hud_probe() noexcept {
     tiles.clear();
     interior_tiles.clear();
-    showing_floor = false;
     pins_world = 0;
-    pins_enclosed_world = false;
     floor_available = false;
     surface_dimming = {};
     live_position = {};
