@@ -1591,6 +1591,8 @@ static void set_map_animations(bool enabled) {
     }
 }
 
+static void refresh_hud_textures(double capture_ms, bool menu_preview) noexcept;
+
 void read_union_hud_options(bool menu_preview) {
     if (!zoptions) return;
     if (!menu_preview) save_zoom_option();
@@ -1609,13 +1611,10 @@ void read_union_hud_options(bool menu_preview) {
     const auto dimming_weight = unsigned(std::lround((std::isfinite(dimming) ? std::clamp(dimming, 0.0f, 1.0f) : 0.75f) * 255));
     minimap_dimming = dimming_mode == 1 || dimming_mode == 2 ? dimming_weight : 0;
     set_world_map_surface_dimming(dimming_mode != 1 && dimming_mode != 3 ? dimming_weight : 0);
+    const bool exploration = zoptions->ReadInt(section, "ExplorationMode", 1) != 0;
+    const bool fog_changed = exploration_enabled() != exploration;
+    if (fog_changed) set_exploration_enabled(exploration);
     if (!menu_preview) {
-        const bool exploration = zoptions->ReadInt(section, "ExplorationMode", 1) != 0;
-        if (exploration_enabled() != exploration) {
-            set_exploration_enabled(exploration);
-            release_panel();
-            next_upload = 0;
-        }
         set_map_animations(zoptions->ReadInt(section, "MapAnimations", 1) != 0);
         set_world_map_animations(animations_enabled);
         set_exploration_animations(animations_enabled);
@@ -1632,14 +1631,24 @@ void read_union_hud_options(bool menu_preview) {
     }
     zoptions->m_bReadTemp = previous_read_mode;
 
-    hud_size_percent = size_index >= 0 && size_index <= 6 ? 50 + 25 * size_index : 100;
+    const int size_percent = size_index >= 0 && size_index <= 6 ? 50 + 25 * size_index : 100;
+    if (fog_changed || hud_size_percent != size_percent) {
+        hud_size_percent = size_percent;
+        if (terrain_worker) terrain_worker->discard();
+        tiles_changed = true;
+        next_upload = 0;
+    }
     switch (inventory) {
     case 1: inventory_behavior = InventoryBehavior::keep_position; break;
     case 2: inventory_behavior = InventoryBehavior::hide; break;
     default: inventory_behavior = InventoryBehavior::move_left; break;
     }
 
-    if (menu_preview && view && parent == screen) refresh_union_hud_presentation();
+    if (menu_preview && view && parent == screen && refresh_union_hud_presentation() &&
+            screen && zrenderer && union_hud_surface_ready() && !renderer_surface_lost(*zrenderer) &&
+            (hud_dimensions() != attached_dimensions || tiles_changed) && terrain_time_ms() >= next_upload) {
+        refresh_hud_textures(0, true);
+    }
     switch (compass_index) {
     case 1: compass_labels = CompassLabels::all; break;
     case 2: compass_labels = CompassLabels::none; break;
@@ -1690,10 +1699,7 @@ void update_union_hud_zoom_input(bool gameplay) noexcept {
     show_zoom_notice(zoom, now);
 }
 
-static void redraw_terrain(minimap::Vec3 position, minimap::Vec3 direction, double capture_ms) noexcept {
-    live_position = position;
-    const auto heading = minimap::heading_on_map(direction);
-    if (!follow_heading || heading.x != 0 || heading.y != 0) live_heading = heading;
+static void redraw_terrain(minimap::Vec3 position, double capture_ms, bool menu_preview) noexcept {
     if ((interior_tiles.empty() && tiles.empty()) || !screen || !zrenderer) return;
     if (view && parent != screen) release_panel();
     const auto dimensions = hud_dimensions();
@@ -1769,7 +1775,7 @@ static void redraw_terrain(minimap::Vec3 position, minimap::Vec3 direction, doub
         } else retry_later();
         return;
     }
-    if (!terrain_worker && !worker_start_failed && changed && now >= next_upload) {
+    if (!menu_preview && !terrain_worker && !worker_start_failed && changed && now >= next_upload) {
         try {
             terrain_worker = new TerrainWorker;
         } catch (...) {
@@ -1779,7 +1785,8 @@ static void redraw_terrain(minimap::Vec3 position, minimap::Vec3 direction, doub
     }
 
     const TerrainFrame* frame = nullptr;
-    if (terrain_worker) {
+    // The paused game loop cannot collect a worker frame for a menu preview.
+    if (terrain_worker && !menu_preview) {
         if (terrain_worker->take(terrain_frame)) {
             if (!terrain_frame.composed) {
                 retry_later();
@@ -1874,8 +1881,16 @@ void redraw_union_hud(minimap::Vec3 position, minimap::Vec3 direction, double ca
         tiles_changed = true;
         next_upload = 0;
     }
-    redraw_terrain(position, direction, capture_ms);
+    live_position = position;
+    const auto heading = minimap::heading_on_map(direction);
+    if (!follow_heading || heading.x != 0 || heading.y != 0) live_heading = heading;
+    refresh_hud_textures(capture_ms, false);
+}
+
+static void refresh_hud_textures(double capture_ms, bool menu_preview) noexcept {
+    redraw_terrain(live_position, capture_ms, menu_preview);
     if (!hud_visible || !union_hud_surface_ready() || renderer_surface_lost(*zrenderer)) return;
+    const auto now = terrain_time_ms();
     prepare_navigation_textures();
     int width{}, height{};
     view->GetPixelSize(width, height);

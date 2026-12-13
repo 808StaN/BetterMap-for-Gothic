@@ -2377,9 +2377,9 @@ public:
                 draw_npc_tooltip(font, now);
             }
         }
+        draw_controls(font, controls);
+        draw_world_menu(font, menu);
         draw_pin_interface(font, pins, indices);
-        if (!pin_dialog) draw_controls(font, controls);
-        if (!pin_dialog) draw_world_menu(font, menu);
         if (MapRect{0, 0, double(psizex - 1), double(psizey - 1)}.contains(cursor)) {
             constexpr Point heading{-0.5, -0.8660254037844386};
             constexpr double offset = marker_size * (0.5 - minimap::arrow_tip_uv);
@@ -3373,6 +3373,7 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     if ((interior_changed && interior_view) || (opening && (enclosed_world || world_map_interior_plan())))
         show_interior(true);
     if (interior_view && enclosed_world) update_interior_bounds(false);
+    if (opening) camera.center_on_hero({position.x, -position.z});
     auto* font = view->GetFont();
     const auto search = search_layout(font);
     const auto mode_button = interior_button(font, search);

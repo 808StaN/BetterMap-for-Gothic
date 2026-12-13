@@ -204,6 +204,12 @@ struct WorldMapCamera {
     MapRect bounds{}; // X east, -Z south, as in the minimap.
     Point center{};
     double zoom = 1;
+    std::optional<Point> opening_focus{};
+
+    void center_on_hero(Point hero) {
+        opening_focus = hero;
+        center = hero;
+    }
 
     double scale() const {
         return (std::min)(viewport.width() / bounds.width(), viewport.height() / bounds.height()) * zoom;
@@ -233,11 +239,14 @@ struct WorldMapCamera {
     }
 
     void constrain() {
-        const auto axis_center = [](double low, double high, double half, double value) {
-            return high - low <= 2 * half ? (low + high) * 0.5 : std::clamp(value, low + half, high - half);
+        // Allow just enough margin to keep the hero centered even at a map edge.
+        const auto axis_center = [](double low, double high, double half, double value, double focus) {
+            const double mid = (low + high) * 0.5;
+            return std::clamp(value, (std::min)({low + half, mid, focus}), (std::max)({high - half, mid, focus}));
         };
-        center = {axis_center(bounds.left, bounds.right, viewport.width() / (2 * scale()), center.x),
-            axis_center(bounds.top, bounds.bottom, viewport.height() / (2 * scale()), center.y)};
+        const auto focus = opening_focus.value_or(Point{(bounds.left + bounds.right) * 0.5, (bounds.top + bounds.bottom) * 0.5});
+        center = {axis_center(bounds.left, bounds.right, viewport.width() / (2 * scale()), center.x, focus.x),
+            axis_center(bounds.top, bounds.bottom, viewport.height() / (2 * scale()), center.y, focus.y)};
     }
 
     void pan(Point delta) {

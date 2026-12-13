@@ -877,6 +877,16 @@ int main() {
     const auto starting_bounds = starting_view.visible_world();
     check(starting_bounds.right == atlas.bounds.right && starting_bounds.bottom == atlas.bounds.bottom,
         "first world map view near a world edge stays inside the map");
+    starting_view.pan({120, 90});
+    const double saved_zoom = starting_view.zoom;
+    starting_view.center_on_hero({-5990, 2950});
+    starting_view.constrain();
+    const auto reopened = starting_view.project({-5990, 2950});
+    check(reopened.x == 625 && reopened.y == 345 && starting_view.zoom == saved_zoom,
+        "reopening centers the current hero even at the edge and preserves zoom across layout");
+    starting_view.pan({-40, 20});
+    check(starting_view.center.x > -5990 && starting_view.center.y < 2950,
+        "opening focus allows manual panning");
     atlas.constrain();
     const Point cursor{775, 420};
     const auto pin = atlas.unproject(cursor);
