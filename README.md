@@ -1,6 +1,8 @@
 # BetterMap – World Map and Minimap for Gothic I & II
 
-BetterMap is a Union plugin that draws a map from the world you're playing in. Follow a route through Khorinis, look up a character by name, or mark a cave you want to explore later. You don't need to buy an in-game map or install a separate map pack for each world.
+BetterMap is a Union plugin that adds a dynamic world map and minimap to Gothic I & II. Navigate the world with ease using built-in route planning, character search, and customizable map markers. Maps are generated automatically, without the need for in-game maps or additional map files.
+
+For a more immersive experience, we recommend leaving **Exploration Mode** on. You'll uncover the map step by step as you travel. Prefer to see the entire world map from the start? Turn it off in **Union → Better Map**.
 
 [Installation](#installation) · [Compatibility](#compatibility) · [Features](#features) · [Controls](#controls) · [Settings](#settings) · [FAQ](#faq)
 
@@ -12,23 +14,27 @@ BetterMap is a Union plugin that draws a map from the world you're playing in. F
 2. Close the game and copy **`BetterMap.vdf`** into `Data/Plugins/` inside the game's installation folder. Both games use the same file.
 3. Start a new game or load a save. Press **F7** to open the world map. Open **Union → Better Map** to change the language, key bindings or minimap layout.
 
-**Upgrading?** Keep only one copy of BetterMap. Remove older BetterMap or GothicMinimap plugin packages from `Data/` and `Data/Plugins/`, including diagnostic builds. If you previously installed `BetterMap.dll` or `GothicMinimap.dll` separately in `System/Autorun/`, remove that copy too.
-
 ## Compatibility
 
-| Game or mod | What to know |
-| --- | --- |
-| **Gothic I Classic** | Supported on 1.08k_mod with Union. |
-| **Gothic II: Night of the Raven** | Supported on 2.6 (fix) with Union. |
-| **The Chronicles of Myrtana: Archolos** | Uses the Gothic II version of the engine. Install the same VDF in the Archolos game folder. |
-| **Returning: New Balance** | The package uses the plugin filename expected by New Balance. Compatibility can vary by mod version and installed plugins. |
-| **Other mods and total conversions** | BetterMap generates maps from the loaded terrain, including custom worlds. The mod must run on a supported engine and allow Union plugins. Individual mods may have their own restrictions or conflicting shortcuts. |
+BetterMap works with **Gothic I** and **Gothic II: Night of the Raven** and requires **Union**.
+
+It has been tested with a wide range of mods and total conversions, including **Returning: New Balance**, **The Chronicles of Myrtana: Archolos**, and **Golden Gate**.
+
+Since BetterMap generates maps directly from the game world, it should work with most mods out of the box, without any additional configuration or custom map files.
+
+If you encounter any compatibility issues, please leave a comment on the **BetterMap Steam Workshop page** or [open an issue on GitHub](https://github.com/808StaN/BetterMap-for-Gothic/issues). Please include the mod name and version.
 
 | Gothic I · Valley of Mines | The Chronicles of Myrtana · Archolos |
 | :---: | :---: |
 | [![The Colony with its camps, rivers and mountain paths](docs/screenshots/Gothic1_Worldmap.jpg)](docs/screenshots/Gothic1_Worldmap.jpg) | [![The coast, city and surrounding forests of Archolos](docs/screenshots/Archolos_Worldmap.jpg)](docs/screenshots/Archolos_Worldmap.jpg) |
 
 ## Features
+
+### Automatic Map Generation & Caching
+
+The first time you visit a world (ZEN), BetterMap generates its map and saves it to disk. On later visits, it loads the saved map instead of generating it again, even after you restart the game.
+
+If BetterMap detects changes to the world or installed mods that make the saved map outdated, it automatically rebuilds the map.
 
 ### Plan a route and follow it on the minimap
 
