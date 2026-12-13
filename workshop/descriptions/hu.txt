@@ -56,3 +56,13 @@ Valami nem működik? Írd meg hozzászólásban a mod nevét és verzióját, v
 
 [h2]Beállítások[/h2]
 Az [b]Union → Better Map[/b] menüben testre szabhatod a minitérkép megjelenését és működését, a felfedezési módot, a gyorsbillentyűket és az animációkat.
+
+[h2]Forráskód és letöltések[/h2]
+A BetterMap forráskódját és a bővítmény kézzel telepíthető legújabb verzióját a GitHubon találod.
+
+Ha a Steam Műhelyen kívül szeretnéd használni a BetterMapet, töltsd le a [b]BetterMap.vdf[/b] fájlt, és kövesd a telepítési útmutatót.
+
+[list]
+[*][url=https://github.com/808StaN/BetterMap-for-Gothic]Forráskód és dokumentáció[/url]
+[*][url=https://github.com/808StaN/BetterMap-for-Gothic/releases/latest]A legújabb verzió letöltése[/url]
+[/list]

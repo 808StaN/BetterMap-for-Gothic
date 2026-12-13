@@ -56,3 +56,13 @@ Como BetterMap genera los mapas directamente a partir del mundo del juego, deber
 
 [h2]Ajustes[/h2]
 En [b]Union → Better Map[/b] puedes ajustar el aspecto y el comportamiento del minimapa, el modo de exploración, los atajos de teclado y las animaciones.
+
+[h2]Código fuente y descargas[/h2]
+En GitHub encontrarás el código fuente de BetterMap y la última versión del complemento para instalarlo manualmente.
+
+Para usar BetterMap fuera de Steam Workshop, descarga el archivo [b]BetterMap.vdf[/b] y sigue las instrucciones de instalación.
+
+[list]
+[*][url=https://github.com/808StaN/BetterMap-for-Gothic]Código fuente y documentación[/url]
+[*][url=https://github.com/808StaN/BetterMap-for-Gothic/releases/latest]Descargar la última versión[/url]
+[/list]

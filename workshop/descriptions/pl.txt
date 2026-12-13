@@ -56,3 +56,13 @@ Coś nie działa? Podaj w komentarzu nazwę i wersję moda oraz opisz, jak odtwo
 
 [h2]Ustawienia[/h2]
 Wszystkie ustawienia znajdziesz w menu [b]Union → Better Map[/b]. Dostosuj wygląd i zachowanie minimapy, tryb eksploracji, skróty klawiszowe oraz animacje.
+
+[h2]Kod źródłowy i pliki[/h2]
+Kod źródłowy BetterMap oraz najnowsza wersja wtyczki do ręcznej instalacji są dostępne na GitHubie.
+
+Jeśli chcesz korzystać z BetterMap poza Warsztatem Steam, pobierz plik [b]BetterMap.vdf[/b] i postępuj zgodnie z instrukcją instalacji.
+
+[list]
+[*][url=https://github.com/808StaN/BetterMap-for-Gothic]Kod źródłowy i dokumentacja[/url]
+[*][url=https://github.com/808StaN/BetterMap-for-Gothic/releases/latest]Pobierz najnowszą wersję[/url]
+[/list]

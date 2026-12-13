@@ -56,3 +56,13 @@ Found a problem? Leave a comment with the mod name, version and steps to reprodu
 
 [h2]Settings[/h2]
 Open [b]Union → Better Map[/b] to customize the minimap’s appearance and behavior, Exploration Mode, key bindings and animations.
+
+[h2]Source Code & Downloads[/h2]
+The BetterMap source code and the latest version of the plugin for manual installation are available on GitHub.
+
+To use BetterMap outside the Steam Workshop, download [b]BetterMap.vdf[/b] and follow the installation instructions.
+
+[list]
+[*][url=https://github.com/808StaN/BetterMap-for-Gothic]Source code and documentation[/url]
+[*][url=https://github.com/808StaN/BetterMap-for-Gothic/releases/latest]Download the latest version[/url]
+[/list]

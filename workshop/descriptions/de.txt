@@ -56,3 +56,13 @@ Etwas funktioniert nicht? Schreib den Namen und die Version der Mod in die Komme
 
 [h2]Einstellungen[/h2]
 Unter [b]Union → Better Map[/b] kannst du Aussehen und Verhalten der Minikarte, Erkundungsmodus, Tastenbelegung und Animationen anpassen.
+
+[h2]Quellcode und Downloads[/h2]
+Auf GitHub findest du den Quellcode von BetterMap und die neueste Version des Plugins zur manuellen Installation.
+
+Wenn du BetterMap außerhalb des Steam Workshops nutzen möchtest, lade [b]BetterMap.vdf[/b] herunter und folge der Installationsanleitung.
+
+[list]
+[*][url=https://github.com/808StaN/BetterMap-for-Gothic]Quellcode und Dokumentation[/url]
+[*][url=https://github.com/808StaN/BetterMap-for-Gothic/releases/latest]Neueste Version herunterladen[/url]
+[/list]
