@@ -1,7 +1,13 @@
 # BetterMap on Steam Workshop
 
 Run these commands from the repository root in Windows PowerShell. The two
-games share a VDF but have separate Workshop items and IDs.
+games share a VDF but have separate Workshop items. Both already exist;
+use **Updates** for future releases.
+
+| Game | Workshop ID |
+| --- | --- |
+| Gothic I | [3855509298](https://steamcommunity.com/sharedfiles/filedetails/?id=3855509298) |
+| Gothic II | [3855509413](https://steamcommunity.com/sharedfiles/filedetails/?id=3855509413) |
 
 ## Prepare a release
 
@@ -44,6 +50,6 @@ Preview first and append `-Upload` to send the update. Updates replace the
 content and preview, leaving the page title and localized descriptions alone.
 
 ```powershell
-.\workshop\update-g1.bat -ModId YOUR_G1_ID -ChangeNote "Map fixes"
-.\workshop\update-g2.bat -ModId YOUR_G2_ID -ChangeNote "Map fixes"
+.\workshop\update-g1.bat -ModId 3855509298 -ChangeNote "Map fixes"
+.\workshop\update-g2.bat -ModId 3855509413 -ChangeNote "Map fixes"
 ```
