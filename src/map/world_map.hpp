@@ -2,6 +2,7 @@
 
 #include "map/hud_tile.hpp"
 
+#include <optional>
 #include <span>
 
 namespace minimap {
@@ -43,13 +44,38 @@ inline double world_map_max_zoom(double fit_scale, int overview_level) {
     return (std::max)(1.0, (std::min)(sample_limit, std::ldexp(8.0, overview_level)));
 }
 
-inline int world_map_detail_level(double pixels_per_unit, double viewport_span, int overview_level, int finest_level) {
+inline int world_map_detail_level(double pixels_per_unit, double viewport_span, int overview_level, int finest_level,
+        std::optional<int> previous = {}) {
     // Keep texels near screen size while limiting the number of visible tiles
     // at high display resolutions. Negative levels split the usual HUD tiles.
     const double pixels_per_tile = (std::max)(320.0, viewport_span / 4);
     const auto exact = std::log2(pixels_per_tile / (pixels_per_unit * hud_tile_side));
+    if (previous && *previous >= finest_level && *previous <= overview_level && std::abs(exact - *previous) <= 0.56)
+        return *previous;
     return std::clamp(int(std::round(exact)), finest_level, overview_level);
 }
+
+struct WorldMapLod {
+    int target{};
+    double from{};
+    std::uint64_t start{};
+
+    double displayed(std::uint64_t now) const {
+        return std::lerp(from, double(target), (std::min)(1.0, (now - start) / 180.0));
+    }
+
+    void update(int level, std::uint64_t now, bool animate) {
+        if (animate && level == target) return;
+        from = animate ? displayed(now) : double(level);
+        target = level;
+        start = now;
+    }
+
+    static double opacity(int level, double displayed_level) {
+        // Coarser layers stay underneath as fallback while finer tiles load.
+        return std::clamp(level + 1.0 - displayed_level, 0.0, 1.0);
+    }
+};
 
 inline TileKey world_map_tile_at(double x, double z, int level) {
     const double side = world_map_tile_side(level);

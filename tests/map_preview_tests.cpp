@@ -13,6 +13,7 @@
 #include "engine/visited_worlds.hpp"
 #include "engine/world_archive.hpp"
 #include "engine/ocean_crop.hpp"
+#include "engine/map_material.hpp"
 
 #include <array>
 #include <cmath>
@@ -29,6 +30,9 @@ int main() {
 
     {
         using namespace BETTERMAP_ENGINE_NAMESPACE;
+        check(sun_blocker_name("SUN_BLOCKER_2000") && sun_blocker_name("sun_blocker") &&
+            !sun_blocker_name("SUN_BLOCKERSTONE") && !sun_blocker_name("NW_SUN_BLOCKER_2000") &&
+            !sun_blocker_name(nullptr), "only omit the SUN_BLOCKER material family");
         const WorldGeometry full{0, 0, {-100000, -5000, -100000}, {100000, 5000, 100000}};
         OceanCrop inland(full);
         inland.add_water({0, 0, 0}, {10000, 0, 0}, {0, 0, 10000});
@@ -875,6 +879,23 @@ int main() {
     }
     check(world_map_detail_level(0.073, 1200, 4, -4) == 0,
         "smaller world map viewports pick sharper tiles before visible upscaling");
+    {
+        const double boundary = 400.0 / (hud_tile_side * std::sqrt(2.0));
+        check(world_map_detail_level(boundary * .99, 1600, 6, -4, 0) == 0 &&
+            world_map_detail_level(boundary * 1.01, 1600, 6, -4, 1) == 1 &&
+            world_map_detail_level(boundary / 1.25, 1600, 6, -4, 0) == 1,
+            "LOD ignores scale jitter but follows a wheel step");
+        WorldMapLod lod;
+        lod.update(-2, 100, false);
+        lod.update(-1, 200, true);
+        check(lod.opacity(-2, lod.displayed(290)) == .5 && lod.opacity(-1, lod.displayed(290)) == 1,
+            "zoom out fades cached detail over a solid fallback");
+        lod.update(-2, 290, true);
+        check(lod.displayed(290) == -1.5 && lod.displayed(470) == -2, "reverse a fade without a jump");
+        lod.update(3, 500, false);
+        check(lod.opacity(-2, lod.displayed(500)) == 0 && lod.opacity(3, lod.displayed(500)) == 1,
+            "disabled animations immediately hide HD at wide zoom");
+    }
     const auto zoomed_level = world_map_detail_level(1.0, 1600, 6, -3);
     const auto zoomed_key = world_map_tile_at(-1, -401, zoomed_level);
     const auto zoomed_tile = world_map_tile_region(zoomed_key, zoomed_level);

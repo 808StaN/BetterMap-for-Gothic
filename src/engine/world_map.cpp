@@ -7,6 +7,7 @@
 #include "engine/interior_map.hpp"
 #include "engine/renderer_surface.hpp"
 #include "engine/world_map.hpp"
+#include "engine/map_material.hpp"
 #include "engine/world_texture.hpp"
 #include "map/atlas_schedule.hpp"
 #include "engine/ram_overlay.hpp"
@@ -156,6 +157,8 @@ std::string world_map_title() {
     return tr("World Map") + world_map_suffix;
 }
 WorldMapCamera camera;
+minimap::WorldMapLod surface_lod;
+std::uint64_t lod_world{};
 WorldMapCamera surface_camera;
 std::optional<WorldMapCamera> interior_camera;
 MapRect world_bounds{};
@@ -1149,13 +1152,15 @@ int finest_level() {
     return (std::min)(pyramid->finest_level(), minimap::world_map_local_finest_level);
 }
 
-int detail_level(const WorldMapCamera& viewpoint) {
+int detail_level(const WorldMapCamera& viewpoint, std::optional<int> previous = {}) {
+    const bool atlas_only = !live && viewpoint.zoom <= std::sqrt(viewpoint.maximum_zoom(overview_level));
     return minimap::world_map_detail_level(viewpoint.scale(),
-        (std::max)(viewpoint.viewport.width(), viewpoint.viewport.height()), overview_level, finest_level());
+        (std::max)(viewpoint.viewport.width(), viewpoint.viewport.height()), overview_level,
+        atlas_only ? pyramid->finest_level() : finest_level(), previous);
 }
 
-int baseline_level(const WorldMapCamera& viewpoint) {
-    return (std::max)(pyramid->finest_level(), detail_level(viewpoint));
+int baseline_level(int level) {
+    return (std::max)(pyramid->finest_level(), level);
 }
 
 WorldMapCamera wider_view(const WorldMapCamera& viewpoint) {
@@ -1170,7 +1175,7 @@ bool fading(const AtlasTile& tile, ULONGLONG now) {
 }
 
 bool has_sharper_coverage(AtlasKey id, MapRect area, ULONGLONG now) {
-    return minimap::world_map_has_sharper_coverage(id, area, finest_level(), [&](AtlasKey child) {
+    return minimap::world_map_has_sharper_coverage(id, area, surface_lod.target, [&](AtlasKey child) {
         const auto it = tiles.find(child);
         return it != tiles.end() && it->second.texture && !fading(it->second, now);
     });
@@ -1178,10 +1183,10 @@ bool has_sharper_coverage(AtlasKey id, MapRect area, ULONGLONG now) {
 
 auto eviction_candidate(bool for_baseline) {
     const auto visible = view ? camera.visible_world() : MapRect{};
-    const int baseline = view ? baseline_level(camera) : overview_level;
+    const int baseline = view ? baseline_level(surface_lod.target) : overview_level;
     const auto wider = view ? wider_view(camera) : WorldMapCamera{};
     const auto wider_area = view ? wider.visible_world() : MapRect{};
-    const int wider_baseline = view ? baseline_level(wider) : overview_level;
+    const int wider_baseline = view ? baseline_level(detail_level(wider)) : overview_level;
     const auto protects_zoom_out = [&](AtlasKey id) {
         return view && id.level == wider_baseline && minimap::world_map_tile_overlaps(id, wider_area);
     };
@@ -1205,7 +1210,7 @@ auto eviction_candidate(bool for_baseline) {
     for (auto it = tiles.begin(); it != tiles.end(); ++it) {
         const auto id = it->first;
         if (id.level == overview_level || id.level == baseline || (!for_baseline && protects_zoom_out(id))) continue;
-        if (has_sharper_coverage(id, visible, now)) return it;
+        if (id.level < surface_lod.target || has_sharper_coverage(id, visible, now)) return it;
         if (for_baseline && (oldest == tiles.end() || it->second.last_seen < oldest->second.last_seen)) oldest = it;
     }
     return oldest;
@@ -2090,15 +2095,17 @@ void draw_terrain_tile(zCTexture* texture, minimap::Region region, Rgb color = u
 
 void draw_surface_atlas(zCRenderer& renderer, ULONGLONG now, Rgb color) {
     const auto visible = camera.visible_world();
-    // Draw resident tiles from coarsest to sharpest. Zoom controls what to
-    // fetch, but never hides the detail we already have.
+    const auto displayed = surface_lod.displayed(now);
     for (auto it = tiles.rbegin(); it != tiles.rend(); ++it) {
         const auto& [id, tile] = *it;
+        double opacity = minimap::WorldMapLod::opacity(id.level, displayed);
+        if (opacity <= 0) break; // Remaining levels are finer still.
         if (!tile.texture || !minimap::world_map_tile_overlaps(id, visible)) continue;
-        const bool blend = fading(tile, now);
+        if (fading(tile, now)) opacity *= minimap::hud_fade_weight(now - tile.fade_start, detail_fade_ms) / 255.0;
+        const bool blend = opacity < 1;
         if (blend) {
             renderer.SetAlphaBlendSource(zRND_ALPHA_SOURCE_CONSTANT);
-            renderer.SetAlphaBlendFactor(minimap::hud_fade_weight(now - tile.fade_start, detail_fade_ms) / 255.0f);
+            renderer.SetAlphaBlendFactor(float(opacity));
             renderer.SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
         }
         draw_terrain_tile(tile.texture, minimap::world_map_tile_region(id.key, id.level), color);
@@ -2686,7 +2693,7 @@ bool prepare_textures() {
     // existing limit of one terrain texture upload per frame.
     const bool interior_first = interior_view && frame % 2 != 0;
     if (interior_first && prepare_interior_textures(now, visible)) return true;
-    const int baseline = baseline_level(camera);
+    const int baseline = baseline_level(surface_lod.target);
     auto next = tiles.end();
     const Point hero{hero_position.x, -hero_position.z};
     const auto focus = !live && visible.contains(hero) ? hero : camera.center;
@@ -2696,6 +2703,7 @@ bool prepare_textures() {
     };
     for (auto it = tiles.begin(); it != tiles.end(); ++it) {
         const auto& [id, tile] = *it;
+        if (id.level < surface_lod.target) continue;
         if (!minimap::world_map_tile_overlaps(id, visible)) continue;
         it->second.last_seen = frame;
         if (!tile.texture && now >= tile.retry_upload &&
@@ -2769,7 +2777,7 @@ WorldGeometry surface_extent(const zCBspTree& tree, WorldGeometry full) {
             if (water != (poly->material && poly->material->matGroup == zMAT_GROUP_WATER)) continue;
             if (!water && poly->material) {
                 auto [it, inserted] = invisible.try_emplace(poly->material, false);
-                if (inserted) it->second = invisible_ocean_helper(*poly->material);
+                if (inserted) it->second = sun_blocker(poly->material) || invisible_ocean_helper(*poly->material);
                 if (it->second) {
                     ++skipped;
                     continue;
@@ -3338,8 +3346,12 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     update_npc_search(roster_changed, search.rows);
     read_pointer(width, height, search, mode_button, font);
     if (npc_search.dirty) update_npc_search(false, search.rows);
-    // Keep markers stable around the visibility threshold when zoom or screen size changes slightly.
-    show_npc_markers = camera.scale() >= (show_npc_markers ? 0.040 : 0.045);
+    const bool same_map = !opening && lod_world == world_identity;
+    const int level = same_map ? detail_level(camera, surface_lod.target) : detail_level(camera);
+    surface_lod.update(level, GetTickCount64(), same_map && animations_enabled);
+    lod_world = world_identity;
+    // Keep the visibility dead band, two wheel steps farther out.
+    show_npc_markers = camera.scale() >= (show_npc_markers ? 0.040 : 0.045) / (wheel_zoom * wheel_zoom);
     if (live) stream_visited_map();
     if (!live && route_dirty) {
         release_route_textures();
@@ -3512,8 +3524,8 @@ std::optional<WorldMapTileRequest> world_map_tile_request(Vec3 hero) {
         return request;
     };
 
-    const int baseline = baseline_level(viewpoint);
-    const int desired = detail_level(viewpoint);
+    const int desired = surface_lod.target;
+    const int baseline = baseline_level(desired);
     if (!visit_preview_only && baseline != overview_level && (tiles.size() < tile_limit || eviction_candidate(true) != tiles.end())) {
         if (auto request = missing(viewpoint, baseline, true)) return request;
     }
@@ -3521,10 +3533,8 @@ std::optional<WorldMapTileRequest> world_map_tile_request(Vec3 hero) {
 
     if (!visit_preview_only && view && viewpoint.zoom > 1) {
         const auto wider = wider_view(viewpoint);
-        if (auto request = missing(wider, baseline_level(wider), true)) return request;
+        if (auto request = missing(wider, baseline_level(detail_level(wider)), true)) return request;
     }
-    // The full atlas now supplies opening quality. Only manual zoom needs local HD.
-    if (!live && viewpoint.zoom <= std::sqrt(viewpoint.maximum_zoom(overview_level))) return {};
     if (desired != baseline) {
         if (auto request = missing(viewpoint, desired, false)) return request;
         // A visited world cannot generate a missing tile. Fill gaps from
@@ -3541,7 +3551,7 @@ void skip_world_map_detail(AtlasKey id) { unavailable_detail.insert(id); }
 void set_world_map_tile(int level, HudTile tile) {
     const AtlasKey id{level, tile.key};
     if (tiles.size() >= tile_limit && !tiles.contains(id)) {
-        const bool for_baseline = view && level == baseline_level(camera) &&
+        const bool for_baseline = view && level == baseline_level(surface_lod.target) &&
             minimap::world_map_tile_overlaps(id, camera.visible_world());
         const auto oldest = eviction_candidate(for_baseline);
         if (oldest == tiles.end()) return;

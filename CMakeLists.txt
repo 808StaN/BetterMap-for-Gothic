@@ -87,7 +87,7 @@ function(add_union_probe target directory)
     target_compile_features(${target} PRIVATE cxx_std_20)
     target_compile_definitions(${target} PRIVATE GOTHIC_MINIMAP_UNION_LOOP ${ARGN})
     target_compile_options(${target} PRIVATE /W3)
-    set_target_properties(${target} PROPERTIES OUTPUT_NAME BetterMap
+    set_target_properties(${target} PROPERTIES OUTPUT_NAME NB_UNION_PLUGIN_ALLOWED_03
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${directory}"
         ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${directory}")
 endfunction()
@@ -125,10 +125,10 @@ endif()
 
 if(NOT BETTERMAP_G1 AND NOT BETTERMAP_MP)
     add_minimap(GothicMinimap)
-    set_target_properties(GothicMinimap PROPERTIES OUTPUT_NAME BetterMap)
+    set_target_properties(GothicMinimap PROPERTIES OUTPUT_NAME NB_UNION_PLUGIN_ALLOWED_03)
     add_minimap(GothicMinimapDiag)
     target_compile_definitions(GothicMinimapDiag PRIVATE GOTHIC_MINIMAP_DIAG)
-    set_target_properties(GothicMinimapDiag PROPERTIES OUTPUT_NAME BetterMap
+    set_target_properties(GothicMinimapDiag PROPERTIES OUTPUT_NAME NB_UNION_PLUGIN_ALLOWED_03
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/diagnostic"
         ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/diagnostic")
 

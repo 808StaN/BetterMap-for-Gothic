@@ -2,6 +2,7 @@
 
 #include "core/log.hpp"
 #include "engine/interior_map.hpp"
+#include "engine/map_material.hpp"
 #include "map/hud_tile.hpp"
 #include "map/interior_plan.hpp"
 #include "map/world_map_interior.hpp"
@@ -227,7 +228,8 @@ void advance_enclosed_geometry(const zCBspTree& tree, WorldInteriorSurvey& surve
     if (!poly || poly->flags.portalPoly || poly->flags.ghostOccluder || !poly->vertex ||
             !(poly->polyPlane.normal[1] >= 0.42f) || poly->polyNumVert > zMAX_POLY_VERTS ||
             survey.triangle + 1 >= poly->polyNumVert ||
-            (poly->material && (poly->material->noCollDet || poly->material->matGroup == zMAT_GROUP_WATER))) {
+            (poly->material && (poly->material->noCollDet || poly->material->matGroup == zMAT_GROUP_WATER)) ||
+            sun_blocker(poly->material)) {
         ++survey.polygon;
         survey.triangle = 1;
         return;

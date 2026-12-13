@@ -30,7 +30,7 @@ Requires Git, CMake 3.21+, Visual Studio 2022 or Build Tools 2022 with x86 C++ t
 .\scripts\package-vdf.ps1 -UnionHud -VdfsTool 'C:\path\to\GothicVDFS.exe'
 ```
 
-The release DLL is `build/mp-x86/union-hud/Release/BetterMap.dll`. The `MP` preset checks the PE architecture, map logic and both games' disk caches. Verify registration and rendering in each game separately. For single-engine troubleshooting, build with `-Game G1` or `-Game G2A` and package with `-G1Hud` or `-G2AHud` respectively.
+All builds use `NB_UNION_PLUGIN_ALLOWED_03.dll` for New Balance compatibility. The release DLL is `build/mp-x86/union-hud/Release/NB_UNION_PLUGIN_ALLOWED_03.dll`. The `MP` preset checks the PE architecture, map logic and both games' disk caches. Verify registration and rendering in each game separately. For single-engine troubleshooting, build with `-Game G1` or `-Game G2A` and package with `-G1Hud` or `-G2AHud` respectively.
 
 For the Gothic II standalone geometry proof, use:
 
@@ -43,9 +43,9 @@ For the Gothic II standalone geometry proof, use:
 .\scripts\package-vdf.ps1 -VdfsTool 'C:\path\to\GothicVDFS.exe'
 ```
 
-If discovery cannot pick one Union installation, pass `-GamePath` (the game root) or set `GOTHIC2_GAME_PATH` locally. Set `-GameArguments` on `run.ps1` to choose a mod profile when needed. Close Gothic before deployment. The deployment script writes only `System/Autorun/BetterMap.dll` in the game and refuses to replace an unknown DLL. Union is not bundled or installed by these scripts.
+If discovery cannot pick one Union installation, pass `-GamePath` (the game root) or set `GOTHIC2_GAME_PATH` locally. Set `-GameArguments` on `run.ps1` to choose a mod profile when needed. Close Gothic before deployment. The deployment script writes only `System/Autorun/NB_UNION_PLUGIN_ALLOWED_03.dll` in the game and refuses to replace an unknown DLL. Union is not bundled or installed by these scripts.
 
-The build output is `build/g2a-x86/Release/BetterMap.dll`. Confirm the engine callback via a fresh `active: G2A oCGame::Init returned` entry in `System/BetterMapStandalone.log`. To uninstall the loose DLL version, close Gothic and remove only the project's DLL. The VDF packages the same binary; it does not change engine compatibility. No GD3D11 or mod support is claimed until tested separately.
+The build output is `build/g2a-x86/Release/NB_UNION_PLUGIN_ALLOWED_03.dll`. Confirm the engine callback via a fresh `active: G2A oCGame::Init returned` entry in `System/BetterMapStandalone.log`. To uninstall the loose DLL version, close Gothic and remove only the project's DLL. The VDF packages the same binary; it does not change engine compatibility. No GD3D11 or mod support is claimed until tested separately.
 
 ## Geometry proof
 

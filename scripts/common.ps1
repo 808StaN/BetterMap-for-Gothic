@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $Preset = 'g2a-x86'
 $BuildRoot = Join-Path $RepoRoot "build\$Preset"
-$PluginName = 'BetterMap.dll'
+$PluginName = 'NB_UNION_PLUGIN_ALLOWED_03.dll'
 $PluginPath = Join-Path $BuildRoot "Release\$PluginName"
 
 function Invoke-Tool([string]$Name, [string[]]$Arguments) {

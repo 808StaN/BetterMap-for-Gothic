@@ -3,6 +3,7 @@
 
 #include "core/log.hpp"
 #include "engine/bsp_capture.hpp"
+#include "engine/map_material.hpp"
 #include "engine/renderer_surface.hpp"
 #ifndef GOTHIC_MINIMAP_UNION_BMP
 #include "engine/hud.hpp"
@@ -157,7 +158,7 @@ struct PolygonSurface {
 
 bool map_polygon(const zCPolygon& poly) {
     return !poly.flags.portalPoly && !poly.flags.ghostOccluder && poly.vertex &&
-        poly.polyNumVert >= 3 && poly.polyNumVert <= zMAX_POLY_VERTS;
+        poly.polyNumVert >= 3 && poly.polyNumVert <= zMAX_POLY_VERTS && !sun_blocker(poly.material);
 }
 
 bool read_polygon_surface(const zCPolygon& poly, bool flat, PolygonSurface& surface) {
@@ -438,7 +439,7 @@ struct TileModels {
             const zVEC3* reference_positions = nullptr) {
         if (!mesh.subMeshList || submesh >= mesh.numSubMeshes) return true;
         const auto& part = mesh.subMeshList[submesh];
-        if (!part.triList.GetArray() || face >= part.triList.GetNum()) {
+        if (!part.triList.GetArray() || face >= part.triList.GetNum() || (face == 0 && sun_blocker(part.material))) {
             ++submesh;
             face = 0;
             return false;
