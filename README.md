@@ -1,28 +1,135 @@
-# Better Map – World Map & Minimap
+# BetterMap – World Map and Minimap for Gothic I & II
 
-Click **World Map: …** at the top left of the full-screen map to browse worlds from the loaded save. The current world comes first. The gold diamond marks the displayed map. Reopening the map returns to the player. On another map, search centers on the last known NPC position; routing and autorun are available only in the current world.
+BetterMap is a Union plugin that draws a map from the world you're playing in. Follow a route through Khorinis, look up a character by name, or mark a cave you want to explore later. You don't need to buy an in-game map or install a separate map pack for each world.
 
-The list comes from world `.SAV` archives in that slot and new visits during play. `BetterMap.worlds` stores per-save snapshots, including NPC positions and a terrain preview. Older saves can use matching cached atlases. If no exploration data exists for a previously visited world, the browser shows terrain only, without marking it explored. **Revisit** means the plugin needs another visit to capture terrain.
+[Installation](#installation) · [Compatibility](#compatibility) · [Features](#features) · [Controls](#controls) · [Settings](#settings) · [FAQ](#faq)
 
-Zooming into a visited map loads previously cached detail tiles. New detail can only be captured in the active world. Generated NPC portraits are shared by image content in `System/BetterMapPortraits`; each saved NPC references its last available portrait. Snapshots from before portrait caching need another visit to populate those references.
+![A route winding through the countryside outside Khorinis on the Gothic II world map](docs/screenshots/Gothic2_RouteWorldmap.jpg)
 
-Native Union plugin for Gothic I Classic (1.08k_mod) and Gothic II: Night of the Raven 2.6 (fix), including The Chronicles of Myrtana. The MP x2 build contains both engine adapters in one MSVC Win32 DLL. At startup only the matching adapter registers with Union. Check `System/BetterMap.log` for `registered G1` or `registered G2A`.
+## Installation
 
-## Installation and upgrades
+1. Make sure **Union** is installed and enabled for the game or mod you want to play. On Steam, launch Gothic I through the Workshop launcher with Union enabled.
+2. Close the game and copy **`BetterMap.vdf`** into `Data/Plugins/` inside the game's installation folder. Both games use the same file.
+3. Start a new game or load a save. Press **F7** to open the world map. Open **Union → Better Map** to change the language, key bindings or minimap layout.
 
-With Union installed, put the same `dist/BetterMap.vdf` in either game's `Data/Plugins` directory. On Steam, launch Gothic I through the Workshop launcher with Union enabled. When upgrading, close the game and move older variants (`BetterMap-G1.vdf`, `BetterMap-G2A.vdf`, `GothicMinimap-UnionHud.vdf` or diagnostics) out of `Data` and `Data/Plugins`. Move any loose `System/Autorun/GothicMinimap.dll` or `BetterMap.dll` out of the game directory as well. Keep just one plugin variant installed.
+**Upgrading?** Keep only one copy of BetterMap. Remove older BetterMap or GothicMinimap plugin packages from `Data/` and `Data/Plugins/`, including diagnostic builds. If you previously installed `BetterMap.dll` or `GothicMinimap.dll` separately in `System/Autorun/`, remove that copy too.
 
-Open **Better Map** in the Union menu. The plugin stores settings and key bindings in `[BetterMap]`. To uninstall, close the game and remove `BetterMap.vdf`.
+## Compatibility
 
-Use Left/Right on **Language** to switch the interface immediately. On first launch or when migrating from `Language=auto`, BetterMap selects `[CORE] Language` from `System/SystemPack.ini` and saves the result under `[BetterMap] Language`. Subsequent launches use the saved code (`en`, `pl`, `de`, `ru`, `uk`, `cs`, `es`, `it`, `fr`, `hu`). Unknown or missing game languages and untranslated entries fall back to English. All translations ship in the DLL. Gothic uses the installed game's fonts, so Cyrillic is transliterated on Latin installations and some accents may be simplified.
+| Game or mod | What to know |
+| --- | --- |
+| **Gothic I Classic** | Supported on 1.08k_mod with Union. |
+| **Gothic II: Night of the Raven** | Supported on 2.6 (fix) with Union. |
+| **The Chronicles of Myrtana: Archolos** | Uses the Gothic II version of the engine. Install the same VDF in the Archolos game folder. |
+| **Returning: New Balance** | The package uses the plugin filename expected by New Balance. Compatibility can vary by mod version and installed plugins. |
+| **Other mods and total conversions** | BetterMap generates maps from the loaded terrain, including custom worlds. The mod must run on a supported engine and allow Union plugins. Individual mods may have their own restrictions or conflicting shortcuts. |
 
-**Exploration Mode** is on by default. It hides unexplored terrain and NPCs on the world map and minimap. With **Map animations** enabled, fog over newly discovered terrain fades out over 250 ms. Use Left/Right on **Exploration Radius** in the Better Map menu to choose 10–100 m in 5 m steps (default 25 m, saved as `[BetterMap] ExplorationRadiusMeters`). A smaller radius never hides terrain already discovered. Turning Exploration Mode off shows the full map while discoveries continue in the background. Discoveries are tracked per world and stored in `BetterMap.exploration` inside the game's save slot. Loading an older save restores its discoveries; starting a new game starts a fresh map.
+| Gothic I · Valley of Mines | The Chronicles of Myrtana · Archolos |
+| :---: | :---: |
+| [![The Colony with its camps, rivers and mountain paths](docs/screenshots/Gothic1_Worldmap.jpg)](docs/screenshots/Gothic1_Worldmap.jpg) | [![The coast, city and surrounding forests of Archolos](docs/screenshots/Archolos_Worldmap.jpg)](docs/screenshots/Archolos_Worldmap.jpg) |
 
-## Build and deploy
+## Features
 
-See the [implementation plan](docs/plan.md), [engine research](docs/research.md), and [verification record](docs/verification.md).
+### Plan a route and follow it on the minimap
 
-Requires Git, CMake 3.21+, Visual Studio 2022 or Build Tools 2022 with x86 C++ tools, a Windows SDK with x86 libraries, and an existing Union installation for testing. CMake downloads the pinned SDK sources on first configuration; no Visual Studio project or developer shell is needed.
+Press **F7** to open the map centered on your character. Drag to look around and scroll to zoom in. **Double-click** your destination, then close the map. The route appears on the minimap so you can follow it while playing.
+
+When autorun is available, press **Enter** during gameplay to follow the route automatically. To clear the route, right-click on the world map.
+
+![The circular minimap showing the active route while walking through Khorinis](docs/screenshots/Gothic2_RouteMinimap.jpg)
+
+### Explore at your own pace
+
+**Exploration Mode** starts enabled. It hides unexplored terrain and characters on both maps. You uncover the world as you travel, starting with a **25 m** discovery radius. You can adjust it from **10 to 100 m** in 5 m steps. Reducing the radius keeps everything you've already discovered.
+
+Prefer to see the whole world? Turn Exploration Mode off. BetterMap keeps tracking your travels in the background, so you can switch back at any time.
+
+| Exploration Mode | Interior view |
+| :---: | :---: |
+| [![Only the stretch of road already explored is visible](docs/screenshots/Gothic2_ExploreMode.jpg)](docs/screenshots/Gothic2_ExploreMode.jpg) | [![Interior rooms and corridors stand out against dimmed outdoor terrain](docs/screenshots/Gothic2_Interiors.jpg)](docs/screenshots/Gothic2_Interiors.jpg) |
+
+Indoors, you can dim the surrounding terrain to make rooms and passages easier to read. Adjust the effect under **Appearance**.
+
+### Find a character
+
+Open **Find a character** or press **Ctrl + F** on the map. Type part of a name, then click a result or press **Enter** to plan a route in your current world. Hover over a marker to see character details. Use the **Non-enemies** and **Enemies** filters to reduce clutter.
+
+| Search by name | Inspect a character |
+| :---: | :---: |
+| [![Character search results with distances and a route shortcut](docs/screenshots/Gothic2_CharacterSearch.jpg)](docs/screenshots/Gothic2_CharacterSearch.jpg) | [![A character marker displaying a portrait, name and distance](docs/screenshots/Gothic2_CharacterInfo.jpg)](docs/screenshots/Gothic2_CharacterInfo.jpg) |
+
+### Mark places worth revisiting
+
+**Shift + left-click** a location to drop a pin. Pick an icon, give it a title and add a note, such as “Come back with a lockpick.” Open **Pins** to browse your markers. Pins appear on both maps and stay visible when you change floors.
+
+![The Add pin window with a choice of icons, a title and a description](docs/screenshots/Gothic2_Pins.jpg)
+
+### Browse worlds you've visited
+
+Click **World Map** in the upper-left corner to switch between worlds visited in your current save. The current world comes first, and a gold diamond marks the map you're viewing.
+
+On another world's map, character search takes you to the character's **last known position**. Routes and autorun are available only in the world you're in. Close and reopen the map to return to your character.
+
+![The world selector with NEWWORLD and OLDWORLD available in the same Gothic II save](docs/screenshots/Gothic2_ZenSwap.jpg)
+
+## Controls
+
+Click **Controls** in the lower-left corner of the world map for a quick reminder.
+
+| Default input | Action |
+| --- | --- |
+| **F7** | Open or close the world map |
+| **Page Down / Page Up** | Zoom the minimap in / out |
+| **Left-drag** | Pan the world map |
+| **Mouse wheel** | Zoom the world map |
+| **Double left-click** | Set a destination |
+| **Right-click** | Clear the route |
+| **Enter** during gameplay | Start autorun when available |
+| **Ctrl + F** | Find a character |
+| **Hover** over a marker | Show character or pin details |
+| **Shift + left-click** | Add a pin or edit an existing one |
+| **Shift + right-click** | Delete a pin |
+| **Esc** | Close the current panel or map |
+
+## Settings
+
+Open **Union → Better Map**. Use **Left / Right** to change a setting. You can preview minimap size and Exploration Mode changes while the menu is open.
+
+| Exploration and minimap | Controls and appearance |
+| :---: | :---: |
+| [![Language, exploration radius, minimap position, size and orientation settings](docs/screenshots/Gothic2_Settings1.jpg)](docs/screenshots/Gothic2_Settings1.jpg) | [![Key bindings, map animations and indoor darkening settings](docs/screenshots/Gothic2_Settings2.jpg)](docs/screenshots/Gothic2_Settings2.jpg) |
+
+- **Minimap:** change its position, size and orientation. Choose how it behaves during combat, looting and dialogue.
+- **Controls:** rebind the world map and minimap zoom keys if another mod uses the same shortcuts.
+- **Appearance:** toggle map animations and adjust how much the surroundings darken indoors.
+- **Language:** choose English, Polish, German, Russian, Ukrainian, Czech, Spanish, Italian, French or Hungarian. BetterMap uses the game's language on first launch and falls back to English. Available fonts may affect accents and Cyrillic text.
+
+## FAQ
+
+**Do I need to start a new game?**
+
+No. You can load an existing save. BetterMap stores discoveries separately for each world in your save slot. Loading an earlier save restores the exploration progress from that save.
+
+**Why does a world say “Revisit”?**
+
+Your save lists the world, but BetterMap still needs to capture its terrain. Visit it again to fill in the map. When browsing another world, you can only zoom into details that were previously recorded there.
+
+**Why does the map take time to appear on the first visit?**
+
+BetterMap generates terrain as you play and caches it on disk for later sessions. Changing game or mod assets can trigger a rebuild.
+
+**What if the minimap or settings are missing?**
+
+Check that Union is active for the profile you launched and that `BetterMap.vdf` is in that installation's `Data/Plugins/` folder. Look for `registered G1` or `registered G2A` in `System/BetterMap.log`. If you report a problem, include your game and mod versions, renderer, the steps to reproduce it and the relevant log lines.
+
+**How do I uninstall BetterMap?**
+
+Close the game and remove `Data/Plugins/BetterMap.vdf`.
+
+<details>
+<summary><strong>For developers: build, package and verify</strong></summary>
+
+On Windows, install Git, CMake 3.21+, Visual Studio 2022 or Build Tools 2022 with x86 C++ tools, and a Windows SDK with x86 libraries. CMake downloads the pinned SDK sources on first configuration. Use GothicVDFS to package the plugin and an existing Union installation for in-game testing.
 
 ```powershell
 .\scripts\setup.ps1
@@ -30,55 +137,10 @@ Requires Git, CMake 3.21+, Visual Studio 2022 or Build Tools 2022 with x86 C++ t
 .\scripts\package-vdf.ps1 -UnionHud -VdfsTool 'C:\path\to\GothicVDFS.exe'
 ```
 
-All builds use `NB_UNION_PLUGIN_ALLOWED_03.dll` for New Balance compatibility. The release DLL is `build/mp-x86/union-hud/Release/NB_UNION_PLUGIN_ALLOWED_03.dll`. The `MP` preset checks the PE architecture, map logic and both games' disk caches. Verify registration and rendering in each game separately. For single-engine troubleshooting, build with `-Game G1` or `-Game G2A` and package with `-G1Hud` or `-G2AHud` respectively.
+The `MP` build combines both engine adapters in `NB_UNION_PLUGIN_ALLOWED_03.dll`. The package script produces `dist/BetterMap.vdf`. Automated checks cover map logic, language handling, disk caches and the PE32 x86 binary. Verify registration and rendering in each game separately.
 
-For the Gothic II standalone geometry proof, use:
+For single-engine troubleshooting, use `-Game G1` or `-Game G2A` and package with `-G1Hud` or `-G2AHud`, respectively.
 
-```powershell
-.\scripts\build.ps1 -Game G2A
-.\scripts\deploy.ps1 -WhatIf
-.\scripts\deploy.ps1
-.\scripts\run.ps1
-.\scripts\package.ps1
-.\scripts\package-vdf.ps1 -VdfsTool 'C:\path\to\GothicVDFS.exe'
-```
+[Diagnostic builds](docs/diagnostics.md) · [Verification record](docs/verification.md) · [Engine research](docs/research.md) · [Implementation plan](docs/plan.md)
 
-If discovery cannot pick one Union installation, pass `-GamePath` (the game root) or set `GOTHIC2_GAME_PATH` locally. Set `-GameArguments` on `run.ps1` to choose a mod profile when needed. Close Gothic before deployment. The deployment script writes only `System/Autorun/NB_UNION_PLUGIN_ALLOWED_03.dll` in the game and refuses to replace an unknown DLL. Union is not bundled or installed by these scripts.
-
-The build output is `build/g2a-x86/Release/NB_UNION_PLUGIN_ALLOWED_03.dll`. Confirm the engine callback via a fresh `active: G2A oCGame::Init returned` entry in `System/BetterMapStandalone.log`. To uninstall the loose DLL version, close Gothic and remove only the project's DLL. The VDF packages the same binary; it does not change engine compatibility. No GD3D11 or mod support is claimed until tested separately.
-
-## Geometry proof
-
-Start a new game or load a save. The first valid gameplay frame in each load starts a local capture. Check `System/BetterMapStandalone.log` for the ZEN name, player position and direction, and scan statistics. Check `System/GothicMinimap/bsp-*.bmp` for a 256 x 256 preview covering an 80 m square around the initial position. Image right is +X and image top is +Z (a coordinate convention, not a claim about geographic north). The gold arrow shows the player's initial heading. No paper map or INI change is needed.
-
-The preview shows the highest static BSP surface in each pixel, using its original compiled texture and fixed slope shading. Missing or unsupported textures use a fallback color. Roofs and terrain can hide the interior, and separately placed VOBs are not rendered. The BMP is written once per load. The HUD scrolls under the live heading arrow and refreshes its local capture as you move. Pass `-GothicMinimapFlat` to compare against the original material-group colors, or `-NoGothicMinimapHud` to hide the HUD while keeping diagnostics.
-
-## Compatibility diagnostics
-
-`package-vdf.ps1 -Diagnostic -VdfsTool <path>` produces `dist/BetterMap-Diagnostic.vdf`. It replaces, not supplements, the regular VDF or loose DLL in a test installation. It has the same internal DLL name and logs to `System/BetterMapDiag.log`.
-
-Start with mode 0, with no hooks or HUD. The diagnostic build reads `System/GothicMinimapDiag.mode` at process startup. This optional ASCII file contains one digit, with an optional newline. A missing or invalid file selects mode 0. Modes 0 through 5 are cumulative; mode 6 is an independent probe:
-
-| Mode | Additional behavior |
-| --- | --- |
-| 0 | Records DLL attach only; does not check the engine or install hooks |
-| 1 | Checks the engine, hooks initialization and world loading |
-| 2 | Hooks `oCGame::Render`, without capturing the map |
-| 3 | Hooks D3D `EndFrame`, without drawing |
-| 4 | Enables BSP capture and cleanup, without drawing |
-| 5 | Enables the full minimap HUD |
-| 6 | Mode 1 plus the D3D `EndFrame` hook only; no `oCGame::Render` hook, capture or HUD |
-
-Restart the same mod with the same launcher and renderer for each mode and repeat the same menu or world-loading steps. Stop at the first mode that fails and report it with the latest log entries or note that no log was produced. A missing log alone does not distinguish an early crash, loader rejection, and inability to write the log. This is a diagnostic build, not a compatibility fix.
-
-`package-vdf.ps1 -UnionLoop -VdfsTool <path>` produces `dist/BetterMap-UnionLoop.vdf`, a separate Union 1.0m probe. Use it instead of the regular plugin or mode-based diagnostic VDF. It does not read a mode file or install any plugin detours. Load a save, check `System/BetterMapUnionLoop.log` for `first Game_Loop callback` in the current process, and exit normally. This checks callback delivery only; there is no BSP capture or HUD.
-
-`package-vdf.ps1 -UnionBsp -VdfsTool <path>` produces `dist/BetterMap-UnionBsp.vdf`. Use it as the only minimap variant. It reads a bounded sample once after the callback sees a player in a world with BSP: up to 64 leaves and eight polygon references per leaf. Check `System/BetterMapUnionBsp.log` for `union-bsp: sample readable`. The counts are references, not unique polygons. It does not generate an image or use the renderer.
-
-`package-vdf.ps1 -UnionBmp -VdfsTool <path>` produces `dist/BetterMap-UnionBmp.vdf`. Use it as the only minimap variant. Once per process it attempts a 256 x 256 flat-color preview around the player in one `Game_Loop` callback, without texture reads or renderer calls. The scan has a soft 25 ms limit plus the usual work caps; writing the BMP is outside that budget. Check `System/BetterMapUnionBmp.log` and `System/GothicMinimap/union-bsp-*.bmp`.
-
-`package-vdf.ps1 -UnionPair -VdfsTool <path>` produces `dist/BetterMap-UnionPair.vdf`. It writes a flat `union-bsp-*.bmp` first, then attempts a `union-textured-*.bmp` from the same player position in a separate scan. Each scan has its own soft 25 ms limit and may be truncated independently. The second scan reuses the game's mounted VDFS and attempts up to 32 textures. Check `System/BetterMapUnionPair.log` for each scan's coverage, truncation and the texture counts. Neither scan installs render hooks or draws a HUD.
-
-`deploy-union-pair.ps1 -GamePath <path> -VdfsTool <path>` builds, tests, packages and deploys this variant. Use `-Plugins` for `Data/Plugins`, and provide `-PreviousVdf <name> -PreviousSha256 <trusted-hash>` when replacing an installed variant. The script keeps a verified backup outside the game and prints its path. Close Gothic before deploying; `-WhatIf` checks the deployment target without changing it.
-
-Pass `-UnionHud` to the deploy or package script for the main `BetterMap.vdf` release. Check `System/BetterMap.log` for per-tile coverage, texture reads and scan stop reasons.
+</details>
