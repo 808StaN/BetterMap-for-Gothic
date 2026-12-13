@@ -11,6 +11,7 @@
 #include "map/world_map_interior.hpp"
 #include "map/world_map_walk.hpp"
 #include "engine/visited_worlds.hpp"
+#include "engine/world_map_pins.hpp"
 #include "engine/world_archive.hpp"
 #include "engine/ocean_crop.hpp"
 #include "engine/map_material.hpp"
@@ -27,6 +28,41 @@ int main() {
     const auto check = [&failures](bool condition, const char* message) {
         if (!condition) { std::cerr << message << '\n'; ++failures; }
     };
+
+    {
+        using namespace BETTERMAP_ENGINE_NAMESPACE;
+        std::istringstream legacy("BetterMapPins 1 77 1\n42 1 2 0 0 6 0 \"Legacy\" \"\"\n");
+        check(map_pins::read(legacy, 77) && !map_pins::pending.at(0).npc, "load existing static pins");
+        map_pins::current = map_pins::pending;
+        auto pin = map_pins::current.front();
+        pin.npc = map_pins::NpcLink{"TRADER_01", true, MapNpcId{123, 10}};
+        map_pins::current.push_back(pin);
+        std::stringstream save;
+        check(map_pins::write(save, 77) && map_pins::read(save, 77) &&
+            !map_pins::pending.at(1).npc->session, "NPC identity survives without an engine token");
+        map_pins::current = std::exchange(map_pins::pending, {});
+        MapNpc trader{};
+        trader.id = {456, 20};
+        trader.script_instance = "TRADER_01";
+        trader.position = {30, 40, 50};
+        std::array roster{trader, trader};
+        roster[1].id.token = 789;
+        map_pins::refresh_links(42, roster);
+        auto& tracked = map_pins::current.back();
+        check(!tracked.npc->session && tracked.point.x == 1, "ambiguous NPC keeps last known point");
+        roster[1].script_instance = "TRADER_02";
+        map_pins::refresh_links(43, roster);
+        check(!tracked.npc->session, "do not bind across worlds");
+        map_pins::refresh_links(42, roster);
+        check(tracked.npc->session == trader.id && tracked.point.y == -50 && tracked.floor == 40,
+            "restore tracked NPC after load");
+        roster[0].position.x = 80;
+        map_pins::refresh_links(42, roster);
+        map_pins::refresh_links(42, {});
+        check(tracked.point.x == 80 && map_pins::current.front().point.x == 1,
+            "only linked pins follow movement and keep the last location when unavailable");
+        map_pins::current.clear();
+    }
 
     {
         using namespace BETTERMAP_ENGINE_NAMESPACE;

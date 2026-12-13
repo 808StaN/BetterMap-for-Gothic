@@ -14,13 +14,13 @@ SOURCE = ROOT / "assets/world-map-pins.svg"
 TARGET = ROOT / "src/engine/world_map_pin_art.hpp"
 SOURCE_CELL = 32
 SOURCE_COLUMNS = 8
-ICON_COUNT = 24
+ICON_COUNT = 33
 SIDE = 512
-CELL = 96
+CELL = 80
 GUTTER = 2
 STRIDE = CELL + 2 * GUTTER
-PLATE = 21
-ACTIVE_PLATE = 23
+PLATE = 30
+ACTIVE_PLATE = 32
 
 
 def main():
@@ -62,7 +62,7 @@ def main():
         "",
         "#include <cstdint>",
         "",
-        "namespace Gothic_II_Addon::pin_art {",
+        "namespace BETTERMAP_ENGINE_NAMESPACE::pin_art {",
         f"inline constexpr int side = {SIDE}, cell = {CELL}, stride = {STRIDE}, gutter = {GUTTER};",
         f"inline constexpr int plate = {PLATE}, active_plate = {ACTIVE_PLATE};",
         "struct Run { int count; std::uint32_t argb; };",

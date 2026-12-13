@@ -239,10 +239,15 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force) {
         if (key.empty()) continue;
         const MapNpcId id{reinterpret_cast<std::uintptr_t>(npc), npc->GetInstance()};
         observe_map_npc_portrait(*npc, id);
-        const auto* prior = home ? find_map_npc(id) : nullptr;
-        const auto previous = prior && !prior->approximate ? prior->position : *position;
+        const auto* prior = find_map_npc(id);
+        const auto previous = home && prior && !prior->approximate ? prior->position : *position;
         next.push_back({id, text, std::move(key), *position, previous, !home,
             attitude_to_hero(*npc, hero, scripts, bandit_disguise)});
+        if (prior) next.back().script_instance = prior->script_instance;
+        else if (id.instance >= 0) {
+            const auto symbol = npc->GetInstanceName();
+            if (const auto* name = symbol.ToChar()) next.back().script_instance = name;
+        }
         estimated += !home;
     }
     std::ranges::sort(next, {}, &MapNpc::id);

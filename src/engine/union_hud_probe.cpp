@@ -414,23 +414,35 @@ void draw_navigation_pin(zCRenderer& renderer, Point target, Point center, doubl
 }
 
 void draw_minimap_pins(Point center, double edge, double pixels_per_unit, HudRotation rotation,
-        std::optional<std::size_t> custom_pin) {
+        std::optional<std::size_t> custom_pin, double marker_fraction) {
     if (!custom_pin_art || map_pins::current.empty()) return;
     const bool indoors = showing_floor || pins_enclosed_world;
     const auto* plan = indoors ? world_map_interior_plan() : nullptr;
     const double size = navigation_pin_size(edge);
-    const auto& origin = front_projection.position;
     for (std::size_t i = 0; i < map_pins::current.size(); ++i) {
         if (custom_pin == i) continue;
         const auto& pin = map_pins::current[i];
-        if (pin.hidden || pin.world != pins_world || pin.floor.has_value() != indoors) continue;
-        const auto offset = rotation.to_screen({(pin.point.x - origin.x) * pixels_per_unit,
-            (pin.point.y + origin.z) * pixels_per_unit});
+        if (pin.hidden || pin.world != pins_world) continue;
+        auto point = pin.point;
+        auto origin = front_projection.position;
+        if (pin.npc && pin.npc->session) {
+            if (const auto* npc = find_map_npc(*pin.npc->session); npc && npc->script_instance == pin.npc->symbol) {
+                const auto position = npc->marker_position(marker_fraction);
+                point = {position.x, -position.z};
+                origin = live_position;
+            }
+        }
+        const auto offset = rotation.to_screen({(point.x - origin.x) * pixels_per_unit,
+            (point.y + origin.z) * pixels_per_unit});
         // Leave room inside the dial for the shield above its anchor.
         if (std::hypot(offset.x, offset.y - size / 2) + size * 0.6 > edge) continue;
-        const auto x = float(pin.point.x), z = float(-pin.point.y);
-        if (!exploration_visible(pin.point.x, -pin.point.y)) continue;
-        if (pin.floor && (!plan || !plan->shows({x, *pin.floor, z}, 105, false))) continue;
+        if (!exploration_visible(point.x, -point.y)) continue;
+        // Only static indoor pins belong to a floor. NPC height follows the
+        // character, and surface pins remain landmarks across the doorway.
+        if (!pin.npc && pin.floor) {
+            if (!indoors) continue;
+            if (plan && !plan->shows({float(point.x), *pin.floor, float(-point.y)}, 105, true)) continue;
+        }
         map_pins::draw_marker(custom_pin_art, {center.x + offset.x, center.y + offset.y}, pin.icon, size);
     }
 }
@@ -494,7 +506,8 @@ public:
             constexpr float radius = 8;
             const auto reach = (std::max)(0.0, edge - radius - 2) / pixels_per_unit;
             for (const auto& npc : map_npcs()) {
-                if (!map_npc_category_visible(npc.hostile()) || navigation.npc == npc.id) continue;
+                if (!map_npc_category_visible(npc.hostile()) ||
+                        (navigation.npc == npc.id && !navigation.custom_pin)) continue;
                 if (std::abs(npc.position.x - live_position.x) > reach + 160 ||
                         std::abs(npc.position.z - live_position.z) > reach + 160) continue;
                 const auto point = npc.marker_position(marker_fraction);
@@ -506,7 +519,7 @@ public:
                     npc.attitude, hud_depth());
             }
         }
-        draw_minimap_pins(center, edge, pixels_per_unit, rotation, navigation.custom_pin);
+        draw_minimap_pins(center, edge, pixels_per_unit, rotation, navigation.custom_pin, marker_fraction);
         if (bezel_texture) draw_hud_quad(renderer, bezel_texture, center, half, rotation);
         draw_compass_labels(renderer, GetFont(), center, half, rotation);
         if (navigation.destination) {
