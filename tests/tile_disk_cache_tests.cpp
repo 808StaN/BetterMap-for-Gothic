@@ -18,19 +18,26 @@ using namespace std::chrono_literals;
 fs::path system_directory;
 
 struct TestInstallation {
-    fs::path root;
+    fs::path steamapps, root, source, staged;
     TestInstallation() {
-        root = fs::temp_directory_path() / (L"GothicMinimapCacheTest-" +
+        steamapps = fs::temp_directory_path() / (L"GothicMinimapCacheTest-" +
             std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
-        fs::create_directory(root);
-        fs::create_directory(root / L"Data");
+        root = steamapps / L"common/Gothic";
+        fs::create_directories(root / L"Data");
         system_directory = root / L"System";
         fs::create_directory(system_directory);
 #ifdef BETTERMAP_G1
+        source = steamapps / L"workshop/content/65540/123/Data/Union.vdf";
         std::ofstream(system_directory / L"GothicMod.exe") << "test executable";
 #else
+        source = steamapps / L"workshop/content/39510/123/Data/Union.vdf";
         std::ofstream(system_directory / L"Gothic2.exe") << "test executable";
 #endif
+        fs::create_directories(source.parent_path());
+        std::ofstream(source, std::ios::binary) << std::string(256, '\0') << "PSVDSC_V2.00" << std::string(64, '\0');
+        staged = root / L"Data/union.vdf";
+        fs::copy_file(source, staged);
+        std::fstream(staged, std::ios::in | std::ios::out | std::ios::binary).seekp(280).put('A');
         std::ofstream(root / L"Data" / L"worlds.mod") << "first asset version";
     }
 
@@ -38,7 +45,7 @@ struct TestInstallation {
         stop_atlas_disk();
         stop_tile_disk_cache();
         std::error_code error;
-        fs::remove_all(root, error);
+        fs::remove_all(steamapps, error);
     }
 
     std::vector<fs::path> slots() const {
@@ -96,6 +103,16 @@ void log_line(const char* line) noexcept { std::fprintf(stderr, "%s\n", line); }
 
 int main() try {
     TestInstallation installation;
+    const auto assets = [] { return map_installation_fingerprint(system_directory, true); };
+    const auto original_assets = assets();
+    const auto source_time = fs::last_write_time(installation.source);
+    fs::last_write_time(installation.source, source_time + 1h);
+    check(assets() != original_assets, "Workshop source update did not invalidate cache");
+    fs::last_write_time(installation.source, source_time);
+    std::fstream(installation.staged, std::ios::in | std::ios::out | std::ios::binary).seekp(280).put('B');
+    check(assets() != original_assets, "Workshop load priority change did not invalidate cache");
+    std::fstream(installation.staged, std::ios::in | std::ios::out | std::ios::binary).seekp(280).put('A');
+    check(assets() == original_assets, "restoring Workshop priority did not restore cache key");
     std::vector<std::uint32_t> face(npc_portrait_size * npc_portrait_size, 0xffaa1100u);
     const auto key = cache_portrait(face);
     check(key && read_cached_portrait(key) == face && cache_portrait(face) == key,
@@ -119,6 +136,7 @@ int main() try {
     const auto file_path = installation.slots().front();
 
     stop_tile_disk_cache();
+    fs::last_write_time(installation.staged, fs::last_write_time(installation.staged) + 1h);
     fs::rename(system_directory / L"BetterMapTileCache-v1", system_directory / L"GothicMinimapTileCache-v1");
     start_tile_disk_cache();
     const auto valid = restore(world, {original, {100, 100}});
@@ -174,6 +192,7 @@ int main() try {
     publish_atlas_archive();
     await_atlas(AtlasDiskOperation::publish);
     stop_atlas_disk();
+    fs::last_write_time(installation.staged, fs::last_write_time(installation.staged) + 1h);
     open_atlas_archive(world, geometry, 2);
     check(await_atlas(AtlasDiskOperation::open).ready, "completed bake was lost on restart");
     const auto browser_result = [] {

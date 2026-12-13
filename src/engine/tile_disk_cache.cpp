@@ -4,11 +4,14 @@
 #include "engine/cache_directory.hpp"
 #include "core/log.hpp"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -44,6 +47,41 @@ std::uint32_t map_tile_checksum(const std::vector<Rgb>& pixels) noexcept {
     return hash;
 }
 
+namespace {
+// Steam stages Workshop volumes in Data on each launch. Their filesystem
+// timestamps are transient, but the VDF timestamp at offset 280 sets priority.
+using VolumeHeader = std::array<char, 296>;
+std::optional<VolumeHeader> volume_header(const fs::path& path) {
+    VolumeHeader bytes{};
+    std::ifstream file(path, std::ios::binary);
+    if (!file.read(bytes.data(), bytes.size()) ||
+            std::string_view(bytes.data() + 256, 12) != "PSVDSC_V2.00") return {};
+    return bytes;
+}
+
+std::wstring volume_name(const fs::path& path) {
+    auto name = path.filename().wstring();
+    for (auto& ch : name) if (ch >= L'A' && ch <= L'Z') ch += L'a' - L'A';
+    return name;
+}
+
+using WorkshopSources = std::multimap<std::wstring, fs::path>;
+std::optional<VolumeHeader> staged_volume(const WorkshopSources& sources, const fs::path& path, std::uintmax_t size) {
+    const auto [first, last] = sources.equal_range(volume_name(path));
+    if (first == last) return {};
+    const auto staged = volume_header(path);
+    if (!staged) return {};
+    for (auto it = first; it != last; ++it) {
+        if (fs::file_size(it->second) != size) continue;
+        auto original = volume_header(it->second);
+        if (!original) continue;
+        std::copy_n(staged->begin() + 280, 4, original->begin() + 280);
+        if (*original == *staged) return staged;
+    }
+    return {};
+}
+}
+
 std::uint64_t map_installation_fingerprint(const fs::path& system, bool workshop) {
     const auto root = system.parent_path();
 #ifdef BETTERMAP_G1
@@ -55,7 +93,9 @@ std::uint64_t map_installation_fingerprint(const fs::path& system, bool workshop
 #endif
     std::vector<fs::path> assets{system / executable};
     std::vector directories{root / L"Data", root / L"_work/Data"};
-    if (workshop) directories.push_back(root.parent_path().parent_path() / workshop_path);
+    const auto workshop_root = root.parent_path().parent_path() / workshop_path;
+    if (workshop) directories.push_back(workshop_root);
+    WorkshopSources sources;
     for (const auto& data : directories) {
         if (!fs::exists(data)) continue;
         for (const auto& entry : fs::recursive_directory_iterator(data)) {
@@ -65,16 +105,29 @@ std::uint64_t map_installation_fingerprint(const fs::path& system, bool workshop
                     entry.is_regular_file() &&
                     _wcsicmp(entry.path().filename().c_str(), L"GothicMinimap-UnionHud.vdf") != 0 &&
                     _wcsicmp(entry.path().filename().c_str(), L"BetterMap-G1.vdf") != 0 &&
-                    _wcsicmp(entry.path().filename().c_str(), L"BetterMap.vdf") != 0)
+                    _wcsicmp(entry.path().filename().c_str(), L"BetterMap.vdf") != 0) {
                 assets.push_back(entry.path());
+                if (data == workshop_root && (_wcsicmp(ext.c_str(), L".vdf") == 0 || _wcsicmp(ext.c_str(), L".mod") == 0))
+                    sources.emplace(volume_name(entry.path()), entry.path());
+            }
         }
     }
     std::sort(assets.begin(), assets.end());
     TileFingerprint hash;
     hash.add(4); // Rebuild minimap tiles and live atlases baked with SUN_BLOCKER geometry.
     for (const auto& asset : assets) {
-        hash.add_text<wchar_t>(asset.lexically_relative(root).native());
-        hash.add_wide(fs::file_size(asset));
+        const auto relative = asset.lexically_relative(root);
+        hash.add_text<wchar_t>(relative.native());
+        const auto size = fs::file_size(asset);
+        hash.add_wide(size);
+        // The original Workshop files are hashed separately, including mtime.
+        // Only replace the mtime of a matching staged copy, never the source.
+        if (!sources.empty() && *relative.begin() == L"Data") {
+            if (const auto staged = staged_volume(sources, asset, size)) {
+                hash.add_text<char>({staged->data(), staged->size()});
+                continue;
+            }
+        }
         hash.add_wide(fs::last_write_time(asset).time_since_epoch().count());
     }
     return hash.value;
