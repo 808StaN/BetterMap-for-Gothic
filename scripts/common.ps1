@@ -20,7 +20,7 @@ function Get-RegistryValue([string]$Key, [string]$Name) {
     if ($item) { $item.GetValue($Name) }
 }
 
-function Get-GameCandidates {
+function Get-SteamLibraries {
     $steamRoots = @(
         Get-RegistryValue 'HKCU:\Software\Valve\Steam' 'SteamPath'
         Get-RegistryValue 'HKLM:\Software\Valve\Steam' 'InstallPath'
@@ -39,7 +39,11 @@ function Get-GameCandidates {
             }
         }
     }
-    foreach ($library in ($libraries | Sort-Object -Unique)) {
+    $libraries | Where-Object { $_ } | Sort-Object -Unique
+}
+
+function Get-GameCandidates {
+    foreach ($library in Get-SteamLibraries) {
         Get-ChildItem -LiteralPath (Join-Path $library 'steamapps\common') -Directory -ErrorAction SilentlyContinue |
             Where-Object Name -Match '^Gothic II(?: [\u2013\u2014-] kopia)?$' |
             ForEach-Object FullName

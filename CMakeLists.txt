@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(BetterMap VERSION 0.4.0 LANGUAGES C CXX)
+project(BetterMap VERSION 1.0.0 LANGUAGES C CXX RC)
 
 if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "X86")
     message(FATAL_ERROR "BetterMap requires MSVC x86. Use --preset g2a-x86 or g1-x86.")
@@ -143,6 +143,8 @@ endif()
 
 set(hud_definitions GOTHIC_MINIMAP_UNION_BMP GOTHIC_MINIMAP_UNION_PAIR GOTHIC_MINIMAP_UNION_HUD)
 add_union_probe(GothicMinimapUnionHud union-hud ${hud_definitions})
+configure_file(src/engine/version.rc.in version.rc @ONLY)
+target_sources(GothicMinimapUnionHud PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/version.rc")
 set_source_files_properties(src/localization/language.cpp PROPERTIES COMPILE_OPTIONS "/utf-8;/constexpr:steps2000000")
 target_sources(GothicMinimapUnionHud PRIVATE src/localization/language.cpp src/engine/ram_counter.cpp)
 set(hud_sources
