@@ -1,5 +1,6 @@
 /build/
 /dist/
+/workshop/content/
 /.vs/
 /CMakeUserPresets.json
 *.dll

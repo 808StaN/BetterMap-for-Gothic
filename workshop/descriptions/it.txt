@@ -1,0 +1,25 @@
+[b]BetterMap[/b] aggiunge una mappa del mondo e una minimappa personalizzabile a Gothic I e Gothic II: La notte del corvo. Cerca i personaggi per nome, pianifica percorsi e segna i luoghi in cui vuoi tornare. Non devi acquistare una mappa nel gioco.
+
+[h2]Esplora al tuo ritmo[/h2]
+Ti consigliamo di lasciare attiva la [b]Modalità esplorazione[/b]. A ogni viaggio scoprirai una nuova parte della mappa. Ogni salvataggio conserva le tue scoperte. Preferisci vedere tutta la mappa fin dall’inizio? Disattiva questa modalità in [b]Union → Better Map[/b].
+
+[h2]Come iniziare[/h2]
+Iscriviti a [b]Union[/b] e [b]BetterMap[/b] nel Workshop del tuo gioco. Attiva entrambi nel launcher di Steam Workshop e carica un salvataggio o inizia una nuova partita.
+
+[list]
+[*]Premi [b]F7[/b] per aprire la mappa del mondo. Trascina la mappa per spostarla e usa la rotellina per regolare lo zoom.
+[*]Fai [b]doppio clic[/b] sulla destinazione e segui il percorso sulla minimappa. Fai clic con il tasto destro sulla mappa per cancellare il percorso.
+[*]Dopo aver tracciato il percorso, chiudi la mappa e premi [b]Invio[/b] per attivare la corsa automatica, se disponibile.
+[*]Premi [b]Ctrl + F[/b] per cercare un personaggio. Seleziona un risultato per tracciare un percorso nel mondo attuale.
+[*]Usa [b]Maiusc + clic sinistro[/b] per aggiungere o modificare un segnaposto con un’icona e una nota. Per eliminarlo usa [b]Maiusc + clic destro[/b].
+[*]Fai clic su [b]Mappa del mondo[/b] in alto a sinistra per consultare le mappe dei mondi visitati in questa partita.
+[/list]
+
+In [b]Union → Better Map[/b] puoi regolare dimensioni, posizione e orientamento della minimappa, riassegnare i tasti e scegliere tra 10 lingue per l’interfaccia.
+
+[h2]Mappe e mod[/h2]
+La prima volta che visiti un mondo, BetterMap genera la mappa in base al terreno. In seguito la carica dal disco, anche dopo aver riavviato il gioco. Se la mappa non è più aggiornata a causa di modifiche al mondo o a una mod, BetterMap la rigenera automaticamente.
+
+BetterMap dovrebbe funzionare con la maggior parte delle mod compatibili con Union. Tra le mod provate ci sono [b]Returning: New Balance[/b], [b]The Chronicles of Myrtana: Archolos[/b] e [b]Golden Gate[/b].
+
+Qualcosa non funziona? Lascia un commento con il nome e la versione della mod e i passaggi per riprodurre il problema.

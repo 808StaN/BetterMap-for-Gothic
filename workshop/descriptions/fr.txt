@@ -1,0 +1,25 @@
+[b]BetterMap[/b] ajoute une carte du monde et une mini-carte personnalisable à Gothic I et Gothic II : La Nuit des Corbeaux. Recherchez des personnages par leur nom, tracez des itinéraires et marquez les lieux où vous souhaitez revenir. Pas besoin d’acheter une carte en jeu.
+
+[h2]Explorez à votre rythme[/h2]
+Nous vous conseillons de laisser le [b]Mode exploration[/b] activé. Chaque voyage dévoile une nouvelle partie de la carte. Chaque sauvegarde conserve vos découvertes. Vous préférez voir toute la carte dès le départ ? Désactivez ce mode dans [b]Union → Better Map[/b].
+
+[h2]Premiers pas[/h2]
+Abonnez-vous à [b]Union[/b] et à [b]BetterMap[/b] dans le Workshop de votre jeu. Activez les deux dans le lanceur du Steam Workshop, puis chargez une sauvegarde ou commencez une nouvelle partie.
+
+[list]
+[*]Appuyez sur [b]F7[/b] pour ouvrir la carte du monde. Faites glisser la carte pour la déplacer et utilisez la molette pour zoomer.
+[*][b]Double-cliquez[/b] sur votre destination et suivez l’itinéraire sur la mini-carte. Un clic droit sur la carte efface l’itinéraire.
+[*]Une fois l’itinéraire tracé, fermez la carte et appuyez sur [b]Entrée[/b] pour activer la course automatique si elle est disponible.
+[*]Appuyez sur [b]Ctrl + F[/b] pour chercher un personnage. Sélectionnez un résultat pour tracer un itinéraire dans le monde actuel.
+[*]Utilisez [b]Maj + clic gauche[/b] pour ajouter ou modifier un repère avec une icône et une note. [b]Maj + clic droit[/b] le supprime.
+[*]Cliquez sur [b]Carte du monde[/b] en haut à gauche pour consulter les cartes des mondes visités dans cette partie.
+[/list]
+
+Dans [b]Union → Better Map[/b], vous pouvez régler la taille, la position et l’orientation de la mini-carte, modifier les raccourcis et choisir parmi 10 langues d’interface.
+
+[h2]Cartes et mods[/h2]
+Lors de votre première visite, BetterMap crée la carte du monde à partir du terrain. Par la suite, la carte se charge depuis le disque, même après un redémarrage du jeu. Si une modification du monde ou une mise à jour d’un mod rend la carte obsolète, BetterMap la recrée automatiquement.
+
+BetterMap devrait fonctionner avec la plupart des mods compatibles avec Union. Nous l’avons testé notamment avec [b]Returning: New Balance[/b], [b]The Chronicles of Myrtana: Archolos[/b] et [b]Golden Gate[/b].
+
+Un problème ? Indiquez en commentaire le nom et la version du mod ainsi que les étapes à suivre pour reproduire le problème.

@@ -1,0 +1,25 @@
+[b]BetterMap[/b] ergänzt Gothic I und Gothic II: Die Nacht des Raben um eine Weltkarte und eine anpassbare Minikarte. Suche Figuren nach Namen, plane Routen und markiere Orte, zu denen du zurückkehren möchtest. Du musst im Spiel keine Karte kaufen.
+
+[h2]Erkunde die Welt in deinem Tempo[/h2]
+Wir empfehlen, den [b]Erkundungsmodus[/b] aktiviert zu lassen. Mit jedem Ausflug deckst du mehr von der Karte auf. Deine Entdeckungen gehören zum jeweiligen Spielstand. Du möchtest von Anfang an die ganze Karte sehen? Schalte den Modus unter [b]Union → Better Map[/b] aus.
+
+[h2]Erste Schritte[/h2]
+Abonniere [b]Union[/b] und [b]BetterMap[/b] für dein Spiel. Aktiviere beide im Steam-Workshop-Launcher und lade einen Spielstand oder starte ein neues Spiel.
+
+[list]
+[*][b]F7[/b] öffnet die Weltkarte. Ziehe die Karte mit der Maus und zoome mit dem Mausrad.
+[*]Wähle dein Ziel per [b]Doppelklick[/b] und folge der Route auf der Minikarte. Ein Rechtsklick auf die Karte löscht die Route.
+[*]Schließe nach der Routenplanung die Karte und drücke die [b]Eingabetaste[/b], um automatisch loszulaufen, sofern die Funktion verfügbar ist.
+[*][b]Strg + F[/b] öffnet die Figurensuche. Wähle einen Treffer, um in der aktuellen Welt eine Route zu planen.
+[*]Mit [b]Umschalt + Linksklick[/b] setzt oder bearbeitest du einen Marker mit Symbol und Notiz. [b]Umschalt + Rechtsklick[/b] entfernt ihn.
+[*]Klicke oben links auf [b]Weltkarte[/b], um die in diesem Spielstand besuchten Welten anzusehen.
+[/list]
+
+Unter [b]Union → Better Map[/b] kannst du Größe, Position und Ausrichtung der Minikarte anpassen, Tasten neu belegen und zwischen 10 Sprachen wählen.
+
+[h2]Karten und Mods[/h2]
+Beim ersten Besuch erstellt BetterMap die Karte aus dem Gelände der Spielwelt. Danach lädt es sie auch nach einem Neustart von der Festplatte. Ist die Karte nach Änderungen an der Welt oder einer Mod veraltet, wird sie automatisch neu erstellt.
+
+BetterMap sollte mit den meisten Mods funktionieren, die Union unterstützen. Getestet wurde es unter anderem mit [b]Returning: New Balance[/b], [b]The Chronicles of Myrtana: Archolos[/b] und [b]Golden Gate[/b].
+
+Etwas funktioniert nicht? Schreib den Namen und die Version der Mod in die Kommentare und beschreibe, wie sich das Problem nachstellen lässt.

@@ -1,0 +1,25 @@
+[b]BetterMap[/b] añade un mapa del mundo y un minimapa personalizable a Gothic I y Gothic II: La Noche del Cuervo. Busca personajes por nombre, traza rutas y marca los lugares a los que quieras volver. No hace falta comprar un mapa en el juego.
+
+[h2]Explora a tu ritmo[/h2]
+Te recomendamos dejar activado el [b]Modo de exploración[/b]. Con cada viaje descubrirás un poco más del mapa. Cada partida guarda sus propios descubrimientos. ¿Prefieres ver el mapa completo desde el principio? Desactiva este modo en [b]Union → Better Map[/b].
+
+[h2]Primeros pasos[/h2]
+Suscríbete a [b]Union[/b] y [b]BetterMap[/b] en el Workshop de tu juego. Activa ambos en el lanzador de Steam Workshop y carga una partida o empieza una nueva.
+
+[list]
+[*]Pulsa [b]F7[/b] para abrir el mapa del mundo. Arrastra el mapa para desplazarte y usa la rueda del ratón para cambiar el zoom.
+[*]Haz [b]doble clic[/b] en tu destino y sigue la ruta en el minimapa. Haz clic derecho en el mapa para borrar la ruta.
+[*]Una vez trazada la ruta, cierra el mapa y pulsa [b]Intro[/b] para correr automáticamente si la opción está disponible.
+[*]Pulsa [b]Ctrl + F[/b] para buscar un personaje. Selecciona un resultado para trazar una ruta en el mundo actual.
+[*]Usa [b]Mayús + clic izquierdo[/b] para añadir o editar un marcador con un icono y una nota. Usa [b]Mayús + clic derecho[/b] para eliminarlo.
+[*]Haz clic en [b]Mapa del mundo[/b], arriba a la izquierda, para consultar los mundos que has visitado en esta partida.
+[/list]
+
+En [b]Union → Better Map[/b] puedes ajustar el tamaño, la posición y la orientación del minimapa, reasignar teclas y elegir entre 10 idiomas para la interfaz.
+
+[h2]Mapas y mods[/h2]
+La primera vez que visitas un mundo, BetterMap genera el mapa a partir del terreno. Después lo carga desde el disco, incluso si reinicias el juego. Si el mapa se queda desactualizado por cambios en el mundo o en un mod, BetterMap vuelve a generarlo automáticamente.
+
+BetterMap debería funcionar con la mayoría de los mods compatibles con Union. Lo hemos probado con [b]Returning: New Balance[/b], [b]The Chronicles of Myrtana: Archolos[/b] y [b]Golden Gate[/b], entre otros.
+
+¿Algo no funciona? Deja un comentario con el nombre y la versión del mod y los pasos para reproducir el problema.
