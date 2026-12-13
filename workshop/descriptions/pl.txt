@@ -1,25 +1,58 @@
-[b]BetterMap[/b] dodaje mapę świata i konfigurowalną minimapę do Gothic I oraz Gothic II: Noc Kruka. Wyszukuj postacie po imieniu, wyznaczaj trasy i zaznaczaj miejsca, do których chcesz wrócić. Nie musisz kupować mapy w grze.
+[b]BetterMap[/b] dodaje dynamiczną mapę świata oraz konfigurowalną minimapę do Gothic I i Gothic II: Noc Kruka. Odkrywaj świat, planuj trasy, wyszukuj postacie i zaznaczaj interesujące miejsca.
 
 [h2]Odkrywaj świat we własnym tempie[/h2]
-Polecamy zostawić włączony [b]Tryb eksploracji[/b]. Z każdą wyprawą odsłaniasz kolejny fragment mapy, a gra zapamiętuje odkryte miejsca w danym zapisie. Wolisz widzieć całą mapę od początku? Wyłącz ten tryb w menu [b]Union → Better Map[/b].
+Żeby lepiej wczuć się w świat gry, polecam pozostawić włączony [b]Tryb eksploracji[/b]. Podczas podróży odkrywasz mapę krok po kroku. Wolisz widzieć całą mapę od początku? Wyłącz ten tryb w ustawieniach wtyczki.
 
-[h2]Jak zacząć?[/h2]
-Zasubskrybuj [b]Union[/b] i [b]BetterMap[/b] dla swojej wersji gry. Włącz oba dodatki w launcherze Warsztatu Steam i wczytaj zapis lub rozpocznij nową grę.
-
+[h2]Najważniejsze funkcje[/h2]
 [list]
-[*][b]F7[/b] otwiera mapę świata. Przeciągaj ją myszą, a kółkiem zmieniaj przybliżenie.
-[*][b]Kliknij dwukrotnie[/b] cel i podążaj trasą widoczną na minimapie. Aby usunąć trasę, kliknij mapę prawym przyciskiem myszy.
-[*]Po wyznaczeniu trasy zamknij mapę i naciśnij [b]Enter[/b], żeby włączyć automatyczny bieg, jeśli jest dostępny.
-[*][b]Ctrl + F[/b] otwiera wyszukiwarkę postaci. Wybierz wynik, żeby wyznaczyć trasę w bieżącym świecie.
-[*][b]Shift + LPM[/b] pozwala dodać lub edytować pinezkę z ikoną i notatką. [b]Shift + PPM[/b] usuwa pinezkę.
-[*]Kliknij [b]Mapa świata[/b] w lewym górnym rogu, żeby przeglądać światy odwiedzone w tym zapisie.
+[*][b]Dynamiczna mapa świata[/b] – powstaje automatycznie na podstawie terenu w grze.
+[*][b]Konfigurowalna minimapa[/b] – dostosuj rozmiar, położenie, orientację i zachowanie minimapy.
+[*][b]Tryb eksploracji[/b] – odkrywaj mapę stopniowo i dostosuj promień odkrywania.
+[*][b]Planowanie tras[/b] – wyznacz trasę do wybranego miejsca i śledź ją na minimapie.
+[*][b]Autorun[/b] – automatycznie podążaj wyznaczoną trasą.
+[*][b]Wyszukiwanie postaci[/b] – znajdź postać po imieniu i wyznacz do niej trasę w bieżącym świecie.
+[*][b]Informacje o postaciach[/b] – najedź na znacznik, żeby zobaczyć portret i szczegóły postaci.
+[*][b]Własne pinezki[/b] – oznaczaj miejsca za pomocą ikon, nazw i notatek.
+[*][b]Widok wnętrz[/b] – przyciemnij otoczenie, żeby lepiej widzieć układ pomieszczeń.
+[*][b]Przełączanie światów[/b] – przeglądaj mapy światów odwiedzonych w danym zapisie.
+[*][b]Język interfejsu[/b] – zmieniaj język bez restartowania gry.
 [/list]
 
-W menu [b]Union → Better Map[/b] zmienisz rozmiar, położenie i orientację minimapy, przypiszesz własne klawisze i wybierzesz jeden z 10 języków interfejsu.
-
-[h2]Mapy i mody[/h2]
+[h2]Automatyczne generowanie map[/h2]
 Przy pierwszej wizycie BetterMap tworzy mapę na podstawie terenu. Później wczytuje ją z dysku, również po restarcie gry. Jeśli zmiany w świecie lub aktualizacja moda sprawią, że mapa stanie się nieaktualna, wtyczka wygeneruje ją ponownie.
 
-BetterMap powinien działać z większością modów obsługujących Union. Wtyczkę testowaliśmy m.in. z [b]Returning: New Balance[/b], [b]Kronikami Myrtany: Archolos[/b] i [b]Złotymi Wrotami[/b].
+[h2]Kompatybilność[/h2]
+BetterMap działa z [b]Gothic I[/b] oraz [b]Gothic II: Noc Kruka[/b] i wymaga [b]Union[/b].
+
+Wtyczkę testowałem z wieloma modami, w tym z dużymi modyfikacjami typu total conversion. Wśród nich są [b]Returning: New Balance[/b], [b]Kroniki Myrtany: Archolos[/b] i [b]Złote Wrota[/b].
+
+BetterMap tworzy mapy bezpośrednio na podstawie świata gry, więc powinien działać z większością modów bez dodatkowej konfiguracji ani osobnych plików map.
 
 Coś nie działa? Podaj w komentarzu nazwę i wersję moda oraz opisz, jak odtworzyć problem.
+
+[h2]Instalacja[/h2]
+[olist]
+[*]Zasubskrybuj [b]Union[/b] oraz [b]BetterMap[/b].
+[*]Włącz oba dodatki w launcherze Warsztatu Steam.
+[*]Wczytaj istniejący zapis lub rozpocznij nową grę.
+[/olist]
+
+[b]Nie musisz rozpoczynać nowej gry.[/b]
+
+[h2]Sterowanie[/h2]
+[list]
+[*][b]F7[/b] – otwórz lub zamknij mapę świata
+[*][b]Page Up / Page Down[/b] – oddal lub przybliż minimapę
+[*][b]Przeciąganie LPM[/b] – przesuń mapę
+[*][b]Kółko myszy[/b] – zmień przybliżenie mapy
+[*][b]Dwukrotne kliknięcie LPM[/b] – wyznacz trasę
+[*][b]PPM[/b] – usuń trasę
+[*][b]Enter[/b] – po zamknięciu mapy uruchom autorun, jeśli jest dostępny
+[*][b]Ctrl + F[/b] – wyszukaj postać
+[*][b]Shift + LPM[/b] – dodaj lub edytuj pinezkę
+[*][b]Shift + PPM[/b] – usuń pinezkę
+[*][b]Esc[/b] – zamknij panel lub mapę
+[/list]
+
+[h2]Ustawienia[/h2]
+Wszystkie ustawienia znajdziesz w menu [b]Union → Better Map[/b]. Dostosuj wygląd i zachowanie minimapy, tryb eksploracji, skróty klawiszowe oraz animacje.

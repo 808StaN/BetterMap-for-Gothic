@@ -1,25 +1,58 @@
-[b]BetterMap[/b] aggiunge una mappa del mondo e una minimappa personalizzabile a Gothic I e Gothic II: La notte del corvo. Cerca i personaggi per nome, pianifica percorsi e segna i luoghi in cui vuoi tornare. Non devi acquistare una mappa nel gioco.
+[b]BetterMap[/b] aggiunge una mappa del mondo dinamica e una minimappa personalizzabile a Gothic I e Gothic II: La notte del corvo. Esplora il mondo, pianifica percorsi, cerca personaggi e segna i luoghi di interesse.
 
 [h2]Esplora al tuo ritmo[/h2]
-Ti consigliamo di lasciare attiva la [b]Modalità esplorazione[/b]. A ogni viaggio scoprirai una nuova parte della mappa. Ogni salvataggio conserva le tue scoperte. Preferisci vedere tutta la mappa fin dall’inizio? Disattiva questa modalità in [b]Union → Better Map[/b].
+Per immergerti nel mondo di gioco, ti consiglio di lasciare attiva la [b]Modalità esplorazione[/b]. Scoprirai la mappa passo dopo passo durante i tuoi viaggi. Preferisci vederla tutta fin dall’inizio? Disattiva questa modalità nelle impostazioni del plugin.
 
-[h2]Come iniziare[/h2]
-Iscriviti a [b]Union[/b] e [b]BetterMap[/b] nel Workshop del tuo gioco. Attiva entrambi nel launcher di Steam Workshop e carica un salvataggio o inizia una nuova partita.
-
+[h2]Funzioni principali[/h2]
 [list]
-[*]Premi [b]F7[/b] per aprire la mappa del mondo. Trascina la mappa per spostarla e usa la rotellina per regolare lo zoom.
-[*]Fai [b]doppio clic[/b] sulla destinazione e segui il percorso sulla minimappa. Fai clic con il tasto destro sulla mappa per cancellare il percorso.
-[*]Dopo aver tracciato il percorso, chiudi la mappa e premi [b]Invio[/b] per attivare la corsa automatica, se disponibile.
-[*]Premi [b]Ctrl + F[/b] per cercare un personaggio. Seleziona un risultato per tracciare un percorso nel mondo attuale.
-[*]Usa [b]Maiusc + clic sinistro[/b] per aggiungere o modificare un segnaposto con un’icona e una nota. Per eliminarlo usa [b]Maiusc + clic destro[/b].
-[*]Fai clic su [b]Mappa del mondo[/b] in alto a sinistra per consultare le mappe dei mondi visitati in questa partita.
+[*][b]Mappa del mondo dinamica[/b] – viene generata in base al terreno del mondo di gioco.
+[*][b]Minimappa personalizzabile[/b] – regola dimensioni, posizione, orientamento e comportamento.
+[*][b]Modalità esplorazione[/b] – scopri la mappa gradualmente e scegli il raggio di esplorazione.
+[*][b]Pianificazione dei percorsi[/b] – scegli una destinazione e segui il percorso sulla minimappa.
+[*][b]Corsa automatica[/b] – lascia che il personaggio segua il percorso da solo.
+[*][b]Ricerca dei personaggi[/b] – cerca un personaggio per nome e traccia un percorso per raggiungerlo nel mondo attuale.
+[*][b]Dettagli dei personaggi[/b] – passa il cursore su un indicatore per vedere il ritratto e le informazioni sul personaggio.
+[*][b]Segnaposto personalizzati[/b] – contrassegna i luoghi con icone, nomi e note.
+[*][b]Vista degli interni[/b] – oscura l’ambiente circostante per distinguere meglio stanze e corridoi.
+[*][b]Cambio di mappa[/b] – consulta le mappe dei mondi visitati in questa partita.
+[*][b]Lingua dell’interfaccia[/b] – cambia lingua senza riavviare il gioco.
 [/list]
 
-In [b]Union → Better Map[/b] puoi regolare dimensioni, posizione e orientamento della minimappa, riassegnare i tasti e scegliere tra 10 lingue per l’interfaccia.
-
-[h2]Mappe e mod[/h2]
+[h2]Generazione automatica delle mappe[/h2]
 La prima volta che visiti un mondo, BetterMap genera la mappa in base al terreno. In seguito la carica dal disco, anche dopo aver riavviato il gioco. Se la mappa non è più aggiornata a causa di modifiche al mondo o a una mod, BetterMap la rigenera automaticamente.
 
-BetterMap dovrebbe funzionare con la maggior parte delle mod compatibili con Union. Tra le mod provate ci sono [b]Returning: New Balance[/b], [b]The Chronicles of Myrtana: Archolos[/b] e [b]Golden Gate[/b].
+[h2]Compatibilità[/h2]
+BetterMap funziona con [b]Gothic I[/b] e [b]Gothic II: La notte del corvo[/b] e richiede [b]Union[/b].
+
+Ho provato BetterMap con numerose mod e conversioni totali, tra cui [b]Returning: New Balance[/b], [b]The Chronicles of Myrtana: Archolos[/b] e [b]Golden Gate[/b].
+
+Poiché BetterMap genera le mappe direttamente dal mondo di gioco, dovrebbe funzionare con la maggior parte delle mod senza configurazioni aggiuntive o file di mappe dedicati.
 
 Qualcosa non funziona? Lascia un commento con il nome e la versione della mod e i passaggi per riprodurre il problema.
+
+[h2]Installazione[/h2]
+[olist]
+[*]Iscriviti a [b]Union[/b] e [b]BetterMap[/b].
+[*]Attiva entrambi nel launcher di Steam Workshop.
+[*]Carica un salvataggio o inizia una nuova partita.
+[/olist]
+
+[b]Non è necessario iniziare una nuova partita.[/b]
+
+[h2]Comandi[/h2]
+[list]
+[*][b]F7[/b] – apri o chiudi la mappa del mondo
+[*][b]Pag Su / Pag Giù[/b] – riduci o aumenta lo zoom della minimappa
+[*][b]Trascinamento con il tasto sinistro[/b] – sposta la mappa
+[*][b]Rotellina del mouse[/b] – regola lo zoom della mappa
+[*][b]Doppio clic sinistro[/b] – scegli una destinazione
+[*][b]Clic destro[/b] – cancella il percorso
+[*][b]Invio[/b] – avvia la corsa automatica dopo aver chiuso la mappa, se disponibile
+[*][b]Ctrl + F[/b] – cerca un personaggio
+[*][b]Shift + Clic sinistro[/b] – aggiungi o modifica un segnaposto
+[*][b]Shift + Clic destro[/b] – elimina un segnaposto
+[*][b]Esc[/b] – chiudi il pannello o la mappa
+[/list]
+
+[h2]Impostazioni[/h2]
+In [b]Union → Better Map[/b] puoi personalizzare l’aspetto e il comportamento della minimappa, la modalità esplorazione, le scorciatoie da tastiera e le animazioni.

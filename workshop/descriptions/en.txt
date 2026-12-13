@@ -1,25 +1,58 @@
-[b]BetterMap[/b] adds a world map and a customizable minimap to Gothic I and Gothic II: Night of the Raven. Find characters by name, plan a route and mark places you want to revisit. No need to buy an in-game map.
+[b]BetterMap[/b] adds a dynamic world map and a customizable minimap to Gothic I and Gothic II: Night of the Raven. Explore the world, plan routes, find characters and mark places worth revisiting.
 
 [h2]Explore at your own pace[/h2]
-We recommend keeping [b]Exploration Mode[/b] on. Each journey reveals a little more of the map, and your discoveries stay with your save. Prefer to see the whole world from the start? Turn the mode off under [b]Union → Better Map[/b].
+For a more immersive experience, I recommend leaving [b]Exploration Mode[/b] on. Each journey reveals a little more of the map. Prefer to see the whole world from the start? Turn it off in the plugin settings.
 
-[h2]Getting started[/h2]
-Subscribe to [b]Union[/b] and [b]BetterMap[/b] for your game. Enable both in the Steam Workshop launcher and load a save or start a new game.
-
+[h2]Key features[/h2]
 [list]
-[*][b]F7[/b] opens the world map. Drag to pan and scroll to zoom.
-[*][b]Double-click[/b] a destination and follow the route on the minimap. Right-click the map to clear it.
-[*]With a route set, close the map and press [b]Enter[/b] to start autorun when available.
-[*][b]Ctrl + F[/b] finds a character. Select a result to plan a route in your current world.
-[*][b]Shift + left-click[/b] adds or edits a pin with an icon and a note. [b]Shift + right-click[/b] removes it.
-[*]Click [b]World Map[/b] in the upper left to browse worlds visited in this save.
+[*][b]Dynamic world map[/b] – see a map generated directly from the terrain in your game.
+[*][b]Customizable minimap[/b] – adjust its size, position, orientation and behavior.
+[*][b]Exploration Mode[/b] – uncover the map as you travel and choose how far you can see around you.
+[*][b]Route planning[/b] – pick a destination and follow the route on the minimap.
+[*][b]Autorun[/b] – let your character follow the route automatically.
+[*][b]Character search[/b] – find a character by name and plan a route to them in your current world.
+[*][b]Character details[/b] – hover over a marker to see a portrait and character information.
+[*][b]Custom pins[/b] – mark places with icons, titles and notes.
+[*][b]Indoor view[/b] – dim the surroundings to make rooms and passages easier to see.
+[*][b]World switching[/b] – browse maps of worlds visited in your current save.
+[*][b]Interface language[/b] – switch languages without restarting the game.
 [/list]
 
-In [b]Union → Better Map[/b] you can change the minimap’s size, position and orientation, rebind keys and choose from 10 interface languages.
-
-[h2]Maps and mods[/h2]
+[h2]Automatic map generation[/h2]
 BetterMap builds each map from the terrain on your first visit, then loads it from disk even after a restart. If a world or mod update makes the map outdated, BetterMap rebuilds it automatically.
 
-It should work with most mods that support Union. Tested with [b]Returning: New Balance[/b], [b]The Chronicles of Myrtana: Archolos[/b] and [b]Golden Gate[/b], among others.
+[h2]Compatibility[/h2]
+BetterMap works with [b]Gothic I[/b] and [b]Gothic II: Night of the Raven[/b] and requires [b]Union[/b].
+
+I’ve tested BetterMap with a wide range of mods and total conversions, including [b]Returning: New Balance[/b], [b]The Chronicles of Myrtana: Archolos[/b] and [b]Golden Gate[/b].
+
+Since BetterMap generates maps directly from the game world, it should work with most mods without extra configuration or custom map files.
 
 Found a problem? Leave a comment with the mod name, version and steps to reproduce it.
+
+[h2]Installation[/h2]
+[olist]
+[*]Subscribe to [b]Union[/b] and [b]BetterMap[/b].
+[*]Enable both in the Steam Workshop launcher.
+[*]Load a save or start a new game.
+[/olist]
+
+[b]You can keep playing your existing save.[/b]
+
+[h2]Controls[/h2]
+[list]
+[*][b]F7[/b] – open or close the world map
+[*][b]Page Up / Page Down[/b] – zoom the minimap out or in
+[*][b]Left-drag[/b] – pan the map
+[*][b]Mouse wheel[/b] – zoom the world map
+[*][b]Double left-click[/b] – set a destination
+[*][b]Right-click[/b] – clear the route
+[*][b]Enter[/b] – start autorun when available after closing the map
+[*][b]Ctrl + F[/b] – find a character
+[*][b]Shift + Left-click[/b] – add or edit a pin
+[*][b]Shift + Right-click[/b] – delete a pin
+[*][b]Esc[/b] – close the panel or map
+[/list]
+
+[h2]Settings[/h2]
+Open [b]Union → Better Map[/b] to customize the minimap’s appearance and behavior, Exploration Mode, key bindings and animations.

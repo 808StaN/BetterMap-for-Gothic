@@ -1,25 +1,58 @@
-[b]BetterMap[/b] přidává do her Gothic I a Gothic II: Noc Havrana mapu světa a nastavitelnou minimapu. Vyhledávej postavy podle jména, plánuj trasy a označuj si místa, kam se chceš vrátit. Mapu si ve hře kupovat nemusíš.
+[b]BetterMap[/b] přidává do her Gothic I a Gothic II: Noc Havrana dynamickou mapu světa a nastavitelnou minimapu. Objevuj svět, plánuj trasy, vyhledávej postavy a označuj si zajímavá místa.
 
 [h2]Objevuj svět vlastním tempem[/h2]
-Doporučujeme nechat zapnutý [b]Režim průzkumu[/b]. S každou výpravou odkryješ další část mapy. Objevená místa se ukládají zvlášť pro každou uloženou pozici. Chceš vidět celou mapu hned od začátku? Vypni tento režim v nabídce [b]Union → Better Map[/b].
+Pro větší pocit z objevování doporučuji nechat zapnutý [b]Režim průzkumu[/b]. Na cestách tak budeš mapu odkrývat krok za krokem. Chceš vidět celou mapu hned od začátku? Vypni tento režim v nastavení pluginu.
 
-[h2]Jak začít[/h2]
-Ve Workshopu na Steamu se přihlas k odběru doplňků [b]Union[/b] a [b]BetterMap[/b] pro svou hru. Oba zapni ve spouštěči Workshopu a načti uloženou pozici nebo začni novou hru.
-
+[h2]Hlavní funkce[/h2]
 [list]
-[*]Klávesou [b]F7[/b] otevřeš mapu světa. Tažením myši mapu posuneš, kolečkem změníš přiblížení.
-[*][b]Dvakrát klikni[/b] na cíl a sleduj trasu na minimapě. Kliknutím pravým tlačítkem na mapu trasu zrušíš.
-[*]Po naplánování trasy zavři mapu a stiskni [b]Enter[/b]. Pokud je automatický běh dostupný, postava se rozběhne po trase.
-[*]Zkratkou [b]Ctrl + F[/b] otevřeš vyhledávání postav. Výběrem výsledku naplánuješ trasu v aktuálním světě.
-[*]Pomocí [b]Shift + levého tlačítka myši[/b] přidáš nebo upravíš značku s ikonou a poznámkou. Pomocí [b]Shift + pravého tlačítka myši[/b] ji odstraníš.
-[*]Kliknutím na [b]Mapa světa[/b] vlevo nahoře si prohlédneš světy navštívené v této uložené hře.
+[*][b]Dynamická mapa světa[/b] – vzniká automaticky podle terénu ve hře.
+[*][b]Nastavitelná minimapa[/b] – uprav si velikost, polohu, orientaci i chování minimapy.
+[*][b]Režim průzkumu[/b] – odkrývej mapu postupně a nastav si poloměr průzkumu.
+[*][b]Plánování tras[/b] – vyber cíl a sleduj trasu na minimapě.
+[*][b]Automatický běh[/b] – nech hrdinu běžet po naplánované trase.
+[*][b]Vyhledávání postav[/b] – najdi postavu podle jména a naplánuj k ní trasu v aktuálním světě.
+[*][b]Podrobnosti o postavách[/b] – najeď kurzorem na značku a zobrazí se portrét a informace o postavě.
+[*][b]Vlastní značky[/b] – označ místa ikonou, názvem a poznámkou.
+[*][b]Interiéry[/b] – ztmav okolí, aby byly místnosti a chodby lépe vidět.
+[*][b]Přepínání map[/b] – prohlížej si světy navštívené v této uložené hře.
+[*][b]Jazyk rozhraní[/b] – změň jazyk bez restartu hry.
 [/list]
 
-V nabídce [b]Union → Better Map[/b] si můžeš upravit velikost, polohu a orientaci minimapy, změnit klávesové zkratky a vybrat si z 10 jazyků rozhraní.
-
-[h2]Mapy a modifikace[/h2]
+[h2]Automatické vytváření map[/h2]
 Při první návštěvě světa vytvoří BetterMap mapu podle terénu. Příště ji načte z disku, a to i po restartu hry. Pokud už mapa po změně světa nebo aktualizaci modifikace neodpovídá terénu, plugin ji automaticky vytvoří znovu.
 
-BetterMap by měl fungovat s většinou modifikací podporujících Union. Vyzkoušeli jsme mimo jiné [b]Returning: New Balance[/b], [b]The Chronicles of Myrtana: Archolos[/b] a [b]Golden Gate[/b].
+[h2]Kompatibilita[/h2]
+BetterMap funguje s [b]Gothic I[/b] i [b]Gothic II: Noc Havrana[/b] a vyžaduje [b]Union[/b].
+
+Plugin jsem vyzkoušel s mnoha modifikacemi včetně kompletních přestaveb hry. Patří mezi ně [b]Returning: New Balance[/b], [b]The Chronicles of Myrtana: Archolos[/b] a [b]Golden Gate[/b].
+
+BetterMap vytváří mapy přímo z herního světa, takže by měl fungovat s většinou modifikací bez dalšího nastavování nebo zvláštních souborů s mapami.
 
 Něco nefunguje? Do komentáře napiš název a verzi modifikace a popiš, jak problém vyvolat.
+
+[h2]Instalace[/h2]
+[olist]
+[*]Přihlas se k odběru doplňků [b]Union[/b] a [b]BetterMap[/b].
+[*]Zapni oba ve spouštěči Workshopu na Steamu.
+[*]Načti uloženou pozici nebo začni novou hru.
+[/olist]
+
+[b]Novou hru začínat nemusíš.[/b]
+
+[h2]Ovládání[/h2]
+[list]
+[*][b]F7[/b] – otevřít nebo zavřít mapu světa
+[*][b]Page Up / Page Down[/b] – oddálit nebo přiblížit minimapu
+[*][b]Tažení levým tlačítkem[/b] – posunout mapu
+[*][b]Kolečko myši[/b] – změnit přiblížení mapy světa
+[*][b]Dvojklik levým tlačítkem[/b] – vybrat cíl
+[*][b]Pravé tlačítko myši[/b] – zrušit trasu
+[*][b]Enter[/b] – po zavření mapy spustit automatický běh, pokud je dostupný
+[*][b]Ctrl + F[/b] – najít postavu
+[*][b]Shift + Levé tlačítko myši[/b] – přidat nebo upravit značku
+[*][b]Shift + Pravé tlačítko myši[/b] – odstranit značku
+[*][b]Esc[/b] – zavřít panel nebo mapu
+[/list]
+
+[h2]Nastavení[/h2]
+V nabídce [b]Union → Better Map[/b] si můžeš upravit vzhled a chování minimapy, režim průzkumu, klávesové zkratky i animace.

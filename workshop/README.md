@@ -53,3 +53,12 @@ content and preview, leaving the page title and localized descriptions alone.
 .\workshop\update-g1.bat -ModId 3855509298 -ChangeNote "Map fixes"
 .\workshop\update-g2.bat -ModId 3855509413 -ChangeNote "Map fixes"
 ```
+
+Use `-TagsOnly` to sync categories, search tags and interface languages from
+`scripts/workshop.ps1` without sending the VDF or preview. Steam lists these
+languages separately from translated descriptions. Append `-Upload` to apply.
+
+```powershell
+.\workshop\update-g1.bat -ModId 3855509298 -TagsOnly
+.\workshop\update-g2.bat -ModId 3855509413 -TagsOnly
+```

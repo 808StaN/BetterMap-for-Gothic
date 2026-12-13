@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)][ValidateSet('publish','update')][string]$Action,
     [string]$ModId,
     [string]$ChangeNote,
+    [switch]$TagsOnly,
     [switch]$Upload
 )
 
@@ -19,23 +20,31 @@ $uploader = foreach ($library in Get-SteamLibraries) {
 }
 if (-not $uploader) { throw "Cannot find the Steam Workshop uploader for $folder. Check the Workshop branch in Steam." }
 
-$workshop = Join-Path $RepoRoot 'workshop'
-$content = Join-Path $workshop 'content'
-$preview = Join-Path $workshop 'graphics\preview.png'
-$vdf = Join-Path $content 'Data\Plugins\BetterMap.vdf'
-$files = @(Get-ChildItem -LiteralPath $content -Force -Recurse -File)
-if ($files.Count -ne 1 -or $files[0].FullName -ne $vdf -or $files[0].Length -eq 0) {
-    throw 'Workshop content must contain only Data\Plugins\BetterMap.vdf. Run prepare-release.ps1.'
+$tags = 'Addon,Utility,Enhancement,Plugin,Union,Map,Minimap,Navigation,English,German,Polish,Russian,Italian,Czech,French,Spanish,Ukrainian,Hungarian'
+$arguments = @($Action, "--game=$Game")
+if ($TagsOnly -and $Action -ne 'update') { throw '-TagsOnly requires an existing Workshop item.' }
+if ($TagsOnly -or $Action -eq 'publish') {
+    $arguments += "--tags=$tags"
 }
-if ((Get-FileHash -LiteralPath $vdf).Hash -ne (Get-FileHash -LiteralPath (Join-Path $RepoRoot 'dist\BetterMap.vdf')).Hash) {
-    throw 'Staged VDF differs from dist. Run prepare-release.ps1 again.'
+if (-not $TagsOnly) {
+    $workshop = Join-Path $RepoRoot 'workshop'
+    $content = Join-Path $workshop 'content'
+    $preview = Join-Path $workshop 'graphics\preview.png'
+    $vdf = Join-Path $content 'Data\Plugins\BetterMap.vdf'
+    $files = @(Get-ChildItem -LiteralPath $content -Force -Recurse -File)
+    if ($files.Count -ne 1 -or $files[0].FullName -ne $vdf -or $files[0].Length -eq 0) {
+        throw 'Workshop content must contain only Data\Plugins\BetterMap.vdf. Run prepare-release.ps1.'
+    }
+    if ((Get-FileHash -LiteralPath $vdf).Hash -ne (Get-FileHash -LiteralPath (Join-Path $RepoRoot 'dist\BetterMap.vdf')).Hash) {
+        throw 'Staged VDF differs from dist. Run prepare-release.ps1 again.'
+    }
+    if (-not (Test-Path -LiteralPath $preview -PathType Leaf)) { throw "Missing $preview" }
+    $arguments += "--content=$content", "--preview=$preview"
 }
-if (-not (Test-Path -LiteralPath $preview -PathType Leaf)) { throw "Missing $preview" }
 
-$arguments = @($Action, "--game=$Game", "--content=$content", "--preview=$preview")
 if ($Action -eq 'publish') {
     if ($ModId -or $ChangeNote) { throw 'Use update for an existing Workshop item.' }
-    $arguments += '--title=BetterMap - World Map and Minimap', '--tags=Addon,Utility,Plugin,Union'
+    $arguments += '--title=BetterMap - World Map and Minimap'
     $arguments += "--description=World map and minimap for $folder. Requires Union."
 } else {
     if ($ModId -notmatch '^[1-9][0-9]*$') { throw 'Specify -ModId with the Workshop item ID for this game.' }
