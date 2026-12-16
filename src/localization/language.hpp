@@ -9,5 +9,6 @@ namespace bettermap::language {
 const char* initialize(std::string_view game, std::string_view preference);
 const char* cycle(int direction);
 const std::string& display_name();
+unsigned game_code_page();
 const char* tr(const char* english);
 }

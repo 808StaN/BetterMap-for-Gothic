@@ -22,6 +22,8 @@ WorldMapRoute find_world_map_route(oCWorld& world, oCNpc& hero,
     minimap::Vec3 position, minimap::Point pin, float world_top, float world_bottom, bool resume_walking = false);
 WorldMapRoute find_world_map_npc_route(oCWorld& world, oCNpc& hero,
     minimap::Vec3 position, minimap::Vec3 target, bool resume_walking);
+WorldMapRoute find_world_map_item_route(oCWorld& world, oCNpc& hero,
+    minimap::Vec3 position, minimap::Vec3 target, bool resume_walking);
 WorldMapRoute find_world_map_floor_route(oCWorld& world, oCNpc& hero,
     minimap::Vec3 position, minimap::Vec3 target, bool resume_walking);
 }

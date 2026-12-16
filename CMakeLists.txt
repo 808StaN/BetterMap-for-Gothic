@@ -152,7 +152,7 @@ set(hud_sources
     src/engine/tile_disk_cache.cpp src/engine/interior_map.cpp src/engine/zoom_keys.cpp
     src/engine/settings_menu_scroll.cpp src/engine/exploration.cpp
     src/engine/world_map.cpp src/engine/world_map_autorun.cpp src/engine/world_map_route.cpp
-    src/engine/world_map_disk.cpp src/engine/world_map_npcs.cpp src/engine/world_map_portrait.cpp)
+    src/engine/world_map_disk.cpp src/engine/world_map_npcs.cpp src/engine/world_map_items.cpp src/engine/world_map_portrait.cpp)
 target_link_libraries(GothicMinimapUnionHud PRIVATE detours map_preview)
 if(BETTERMAP_MP)
     # Compile each adapter against only its own SDK headers. The final target

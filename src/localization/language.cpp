@@ -127,6 +127,7 @@ const char* cycle(int direction) {
 }
 
 const std::string& display_name() { return label; }
+unsigned game_code_page() { return languages[detected].page; }
 
 const char* tr(const char* english) {
     const auto it = translations.find(english);
