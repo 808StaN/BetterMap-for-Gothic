@@ -11,6 +11,7 @@
 #include "engine/world_map.hpp"
 #include "engine/world_map_disk.hpp"
 #include "engine/world_map_npcs.hpp"
+#include "engine/world_map_items.hpp"
 #include "engine/world_map_pins.hpp"
 #include "engine/zoom_keys.hpp"
 #include "map/hud_layout.hpp"
@@ -49,6 +50,7 @@ zCTexture* bezel_texture{};
 zCTexture* arrow_texture{};
 zCTexture* navigation_pin{};
 zCTexture* navigation_ink{};
+zCTexture* hud_item_icons{};
 zCTexture* custom_pin_art{};
 zCTexture* npc_marker{};
 bool navigation_textures_tried{};
@@ -495,6 +497,15 @@ public:
         if (navigation_ink) {
             constexpr float radius = 8;
             const auto reach = (std::max)(0.0, edge - radius - 2) / pixels_per_unit;
+            if (item_search.minimap && hud_item_icons) {
+                for (int index : item_search.locations) {
+                    const auto& p = item_search.items[index];
+                    const double dx = p.position.x - live_position.x, dy = live_position.z - p.position.z;
+                    if (dx * dx + dy * dy > reach * reach || !exploration_visible(p.position.x, p.position.z)) continue;
+                    const auto offset = rotation.to_screen({dx * pixels_per_unit, dy * pixels_per_unit});
+                    draw_item_icon(renderer, hud_item_icons, p.icon(), {center.x + offset.x, center.y + offset.y}, 6, hud_depth());
+                }
+            }
             for (const auto& npc : map_npcs()) {
                 if (!map_npc_category_visible(npc.hostile()) ||
                         (navigation.npc == npc.id && !navigation.custom_pin)) continue;
@@ -988,8 +999,10 @@ std::uint16_t pack_argb4444(std::uint32_t pixel) {
 }
 
 void prepare_navigation_textures() {
-    if (navigation_textures_tried || (!world_map_navigation().destination && map_npcs().empty())) return;
+    if (navigation_textures_tried || (!world_map_navigation().destination && map_npcs().empty() &&
+            !(item_search.minimap && item_search.active()))) return;
     navigation_textures_tried = true;
+    hud_item_icons = upload_item_icons();
     npc_marker = upload_map_npc_marker();
     navigation_ink = upload_surface(zRND_TEX_FORMAT_RGB_565, 16, nullptr,
         [](unsigned char* buffer, int pitch, int row_bytes) {
@@ -1140,6 +1153,7 @@ void release_panel() noexcept {
     if (auto* texture = std::exchange(arrow_texture, nullptr)) texture->Release();
     if (auto* texture = std::exchange(navigation_pin, nullptr)) texture->Release();
     if (auto* texture = std::exchange(navigation_ink, nullptr)) texture->Release();
+    if (auto* texture = std::exchange(hud_item_icons, nullptr)) texture->Release();
     if (auto* texture = std::exchange(custom_pin_art, nullptr)) texture->Release();
     if (auto* texture = std::exchange(npc_marker, nullptr)) texture->Release();
     if (route_layer.texture) route_layer.texture->Release();

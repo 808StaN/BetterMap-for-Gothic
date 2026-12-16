@@ -36,6 +36,14 @@ The first time you visit a world (ZEN), BetterMap generates its map and saves it
 
 If BetterMap detects changes to the world or installed mods that make the saved map outdated, it automatically rebuilds the map.
 
+### Find items
+
+Open **Find items** on the world map. Search by inventory name or the shorter name shown in the world. Check a category such as **Potions** to see matching items on the ground and inside containers. Results show quantities, distance and whether a chest is locked. Exploration Mode limits results and counts to discovered areas.
+
+Select **Chests** on its own to find non-empty containers. Hover over a chest or **Buried treasures** marker to preview its contents. Fixed dig rewards from Gothic II and the linked treasure chest in Archolos can be searched by name. Sites with no known reward show **Contents unknown**, distinct from confirmed empty sites.
+
+Click a group to zoom in. Double-click an item marker, click a search result, or choose **Nearest** to plan a route. **Show on minimap** also displays matching items while you play. **Done** keeps your filters active; **Clear** removes them.
+
 ### Plan a route and follow it on the minimap
 
 Press **F7** to open the map centered on your character. Drag to look around and scroll to zoom in. **Double-click** your destination, then close the map. The route appears on the minimap so you can follow it while playing.

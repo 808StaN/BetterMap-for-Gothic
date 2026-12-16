@@ -184,6 +184,12 @@ WorldMapRoute find_world_map_npc_route(oCWorld& world, oCNpc& hero, Vec3 positio
     return route;
 }
 
+WorldMapRoute find_world_map_item_route(oCWorld& world, oCNpc& hero, Vec3 position, Vec3 target,
+        bool resume_walking) {
+    // Items may sit on furniture above the walkable floor.
+    return find_route(world, hero, position, target, nearby_ground(world, target), true, resume_walking);
+}
+
 WorldMapRoute find_world_map_floor_route(oCWorld& world, oCNpc& hero, Vec3 position, Vec3 target,
         bool resume_walking) {
     // The survey stores an approximate floor height at the center of the grid

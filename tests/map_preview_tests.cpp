@@ -4,6 +4,8 @@
 #include "map/hud_tile.hpp"
 #include "map/interior_plan.hpp"
 #include "map/npc_navigation.hpp"
+#include "map/item_search.hpp"
+#include "map/treasure_script.hpp"
 #include "map/route_stroke.hpp"
 #include "map/world_map.hpp"
 #include "map/atlas_schedule.hpp"
@@ -246,6 +248,105 @@ int main() {
     check(advance_world_map_route(partial_walk, {2, 0.5f}, {100, 0, 85}).next == partial_walk.size(),
         "minimap runs out of line at the last available point of a partial route");
 
+    {
+        ItemSearch search;
+        search.items = {
+            {1, 10, ItemKind::plant, {}, "Szczaw kr\xF3lewski", "szczaw krolewski", 90},
+            {2, 20, ItemKind::food, {}, "Chleb", "chleb", 5},
+            {3, 10, ItemKind::plant, {}, "Szczaw kr\xF3lewski", "szczaw krolewski", 12},
+            {4, 30, ItemKind::other, {}, "Dar", "dar krolewski", 40}};
+        search.filter();
+        check(search.hits.empty() && search.counts[0] == 2, "Unfiltered map hides items but reports counts");
+        search.text = "KROL";
+        search.filter();
+        check(search.hits == std::vector<int>{2, 3, 0}, "Partial item name searches all categories nearest first");
+        search.categories.set(int(ItemKind::plant)).set(int(ItemKind::food));
+        search.text = "kr\xF3l";
+        search.filter();
+        check(search.hits == std::vector<int>{2, 0}, "Item name is intersected with the selected categories");
+        search.text.clear();
+        search.filter();
+        check(search.hits == std::vector<int>{1, 2, 0}, "Clearing text restores all checked groups");
+        search.items[1].position = {-10, 0, 0};
+        search.items[2].position = {10, 0, 0};
+        search.items[0].position = {42, 0, 0};
+        WorldMapCamera atlas;
+        atlas.viewport = {0, 0, 200, 200};
+        atlas.bounds = {-500, -500, 500, 500};
+        atlas.zoom = 5;
+        const auto& groups = search.groups_at(atlas.scale());
+        check(groups.size() == 2 && groups.front().count == 2 && groups.front().center.x == 0 &&
+            groups.front().index == 1, "Group across the world origin uses the centroid and nearest item");
+        atlas.pan({-96, 0});
+        const auto& shifted = search.groups_at(atlas.scale());
+        check(!atlas.viewport.contains(atlas.project(search.items[1].point())) &&
+            shifted.size() == 2 && shifted.front().count == 2 && atlas.project(shifted.front().center).x == 4,
+            "Panning one member off screen keeps the group attached to the terrain");
+        check(search.groups_at(2).size() == 3, "Zoom separates nearby items");
+        const auto& overview = search.groups_at(.5);
+        check(overview.size() == 1 && overview.front().count == 3 && overview.front().center.x == 14,
+            "Zooming out weights centroids by item count");
+        search.categories.reset(int(ItemKind::food));
+        search.filter();
+        check(search.groups_at(.5).front().count == 2, "Changing filters invalidates groups at the same scale");
+        check(plant_instance("ITPL_PERM_HERB") && plant_instance("ITFO_PLANTS_HERB_01") &&
+            !plant_instance("ITFO_BREAD"), "Herb families are separate from regular food");
+    }
+    {
+        // Indexed reference, insert with a literal waypoint, then a visual
+        // effect referencing the same instance and a second function after RET.
+        constexpr unsigned char body[]{
+            245, 1, 0, 0, 0, 2, 64, 42, 0, 0, 0, 65, 17, 0, 0, 0, 62, 8, 0, 0, 0,
+            67, 42, 0, 0, 0, 61, 23, 0, 0, 0, 60, 64, 0};
+        int calls{};
+        const auto inspect_call = [&](auto first, int waypoint, auto last) {
+            if (first.op == treasure::push_int && first.value == 42 && waypoint == 17 &&
+                    last.op == treasure::external && last.value == 8) ++calls;
+        };
+        check(treasure::inspect(body, inspect_call) && calls == 1, "Read dig reward once without running the script");
+        check(!treasure::inspect(std::span(body).first(19), inspect_call) && calls == 1,
+            "Truncated script operands are never treated as a reward");
+        ItemSearch loot;
+        loot.items = {
+            {1, 1, ItemKind::potion, {}, "Full health", "full health\npotion", 42},
+            {2, 1, ItemKind::potion, {}, "Full health", "full health\npotion", 128, ItemSource::chest, 3, true},
+            {2, 2, ItemKind::food, {}, "Apple", "apple", 128, ItemSource::chest},
+            {3, -1, ItemKind::treasure, {}, "Buried treasure", "buried treasure", 256, ItemSource::treasure}};
+        loot.categories.set(int(ItemKind::chest));
+        loot.filter();
+        check(loot.counts[int(ItemKind::chest)] == 1 && loot.locations == std::vector<int>{1} &&
+            loot.hits == std::vector<int>{1, 2}, "Chest-only filter shows one marker with both stacks");
+        loot.text = "health";
+        loot.filter();
+        check(loot.hits == std::vector<int>{1} && loot.items[1].label(1250) == "Full health \xD7" "3",
+            "Full name finds a matching stack in a locked chest");
+        loot.categories.reset();
+        loot.text = "Potion";
+        loot.filter();
+        check(loot.hits == std::vector<int>{0, 1}, "Short focus name matches ground and chest in distance order");
+        loot.text.clear();
+        loot.categories.set(int(ItemKind::potion));
+        loot.filter();
+        check(loot.locations == std::vector<int>{0, 1}, "Category includes chest contents but not unknown rewards");
+        loot.categories.reset().set(int(ItemKind::treasure));
+        loot.filter();
+        check(loot.hits == std::vector<int>{3} && loot.counts[int(ItemKind::treasure)] == 1,
+            "Dig sites can be selected without a regular item category");
+        loot.items.pop_back();
+        loot.items.push_back({3, 1, ItemKind::potion, {}, "Full health", "full health\npotion", 256, ItemSource::treasure});
+        loot.items.push_back({3, 4, ItemKind::other, {}, "Silver cup", "silver cup", 256, ItemSource::treasure});
+        loot.filter();
+        check(loot.locations == std::vector<int>{3} && loot.hits == std::vector<int>{3, 4},
+            "Several scripted rewards belong to the same treasure marker");
+        loot.categories.reset();
+        loot.text = "health";
+        loot.filter();
+        check(loot.hits == std::vector<int>{0, 1, 3}, "Inventory name finds loose, stored and buried items");
+        loot.items.resize(1);
+        loot.filter();
+        check(loot.locations == std::vector<int>{0} && !loot.counts[int(ItemKind::chest)] &&
+            !loot.counts[int(ItemKind::treasure)], "Looting clears the chest and dig site but keeps the loose potion");
+    }
     check(npc_search_key("  \xA3" "ukasz  \x8C" "wi\xEA" "ty ") == "lukasz swiety" &&
             npc_search_key("\xAF\xD3\xA3\xC6 \xA5\xCA\xD1\x8F") == "zolc aenz" &&
             npc_search_key(" \t ").empty(),
