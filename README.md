@@ -38,7 +38,13 @@ If BetterMap detects changes to the world or installed mods that make the saved 
 
 ### Find items
 
-Open **Find items** on the world map. Search by inventory name or the shorter name shown in the world. Check a category such as **Potions** to see matching items on the ground and inside containers. Results show quantities, distance and whether a chest is locked. Exploration Mode limits results and counts to discovered areas.
+Open **Find items** on the world map. Select one or more categories, such as **Plants** and **Chests**, to mark them on the map. To find a specific item, type part of its inventory name or the shorter name you see in the world. Results show distance, quantity and whether a container is locked.
+
+| Filter by category | Search by name |
+| :---: | :---: |
+| [![Plant and chest markers on the Gothic II map with both categories selected](docs/screenshots/Gothic2_ItemCategories.jpg)](docs/screenshots/Gothic2_ItemCategories.jpg) | [![Dragonroot search results listed by distance, with the closest plant 130 m away](docs/screenshots/Gothic2_ItemSearch.jpg)](docs/screenshots/Gothic2_ItemSearch.jpg) |
+
+Search covers items on the ground and inside containers. With **Exploration Mode** enabled, results and category counts only include areas you've discovered.
 
 Select **Chests** on its own to find non-empty containers. Hover over a chest or **Buried treasures** marker to preview its contents. Fixed dig rewards from Gothic II and the linked treasure chest in Archolos can be searched by name. Sites with no known reward show **Contents unknown**, distinct from confirmed empty sites.
 
