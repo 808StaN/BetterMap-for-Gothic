@@ -541,15 +541,24 @@ void update_navigation(oCWorld& world, oCNpc& hero, Vec3 position) {
     refresh_route();
 }
 
+bool item_result_has_subtitle(const minimap::GroundItem& item) {
+    return item.source != minimap::ItemSource::ground && item.instance >= 0;
+}
+
 struct SearchLayout {
+    static constexpr int max_item_results = 7;
     MapRect button, items, panel, field;
     std::array<MapRect, npc_filter_labels.size()> filters;
     double title_right;
     int rows, row_height, title_y, footer_y, results_gap;
+    int item_first{};
+    std::optional<std::array<int, max_item_results + 1>> item_offsets;
 
     MapRect row(int index) const {
-        const auto top = field.bottom + results_gap + index * row_height;
-        return {panel.left + 8, top, panel.right - 8, top + row_height};
+        const auto start = field.bottom + results_gap;
+        const auto top = item_offsets ? (*item_offsets)[index] : index * row_height;
+        const auto bottom = item_offsets ? (*item_offsets)[index + 1] : top + row_height;
+        return {panel.left + 8, start + top, panel.right - 8, start + bottom};
     }
     MapRect action(int index) const {
         const double width = (panel.width() - 16) / 3;
@@ -652,7 +661,10 @@ SearchLayout search_layout(zCFont* font) {
     const auto width = (std::min)(item_search.open ? 380.0 : 336.0, port.width() - 12);
     const auto font_height = font ? font->GetFontY() : 16;
     const bool item_results = item_search.open && !item_search.text.empty();
-    const auto row_height = item_results ? 2 * font_height + 8 : (std::max)(24, font_height + 2);
+    const auto row_height = (std::max)(24, font_height + 2);
+    const int subtitle_height = font_height + 1;
+    // Keep a stable page size when scrolling between single- and double-line results.
+    const int max_row_height = item_results ? row_height + subtitle_height : row_height;
     const auto field_height = (std::max)(24, font_height + 4);
     const int preferred_button_width = 2 * search_button_padding + search_icon_size + search_icon_gap +
         text_width(font, tr(search_label));
@@ -680,7 +692,7 @@ SearchLayout search_layout(zCFont* font) {
     };
     const double title_right = (filters_in_header ? filter_left : items.left) - 8;
     const auto panel_top = filters.back().bottom + 6;
-    const bool compact = port.bottom - panel_top < 60 + 2 * font_height + field_height + row_height;
+    const bool compact = port.bottom - panel_top < 60 + 2 * font_height + field_height + max_row_height;
     const auto top = compact && filters_in_header ? button.bottom + 2 : panel_top;
     const int title_y = int(top) + (compact ? 3 : 8);
     const int field_y = title_y + font_height + (compact ? 3 : 8);
@@ -688,11 +700,29 @@ SearchLayout search_layout(zCFont* font) {
     const MapRect field{left + 8, double(field_y), right - 8, double(field_y + field_height)};
     const int results_gap = compact ? 3 : 10, footer_gap = compact ? 3 : 6, bottom_gap = compact ? 3 : 10;
     const int fixed_bottom = int(field.bottom) + results_gap + footer_gap + font_height + bottom_gap;
-    const int rows = std::clamp(int((bottom_map_button_row(font).top - 6 - fixed_bottom) / row_height),
-        1, item_search.open ? (item_results ? 7 : int(minimap::item_labels.size()) + 1) : 8);
-    const int footer_y = int(field.bottom) + results_gap + rows * row_height + footer_gap;
-    return {button, items, {left, top, right, double(fixed_bottom + rows * row_height)}, field, filters, title_right,
-        rows, row_height, title_y, footer_y, results_gap};
+    const int rows = std::clamp(int((bottom_map_button_row(font).top - 6 - fixed_bottom) / max_row_height),
+        1, item_search.open ? (item_results ? SearchLayout::max_item_results : int(minimap::item_labels.size()) + 1) : 8);
+    SearchLayout layout{button, items, {left, top, right, 0}, field, filters, title_right,
+        rows, row_height, title_y, 0, results_gap};
+    int result_height = rows * row_height;
+    if (item_search.open) {
+        const int count = item_results ? int(item_search.hits.size()) : int(item_search.counts.size()) + 1;
+        layout.item_first = std::clamp(item_search.first, 0, (std::max)(0, count - rows));
+        if (item_results) {
+            auto& offsets = layout.item_offsets.emplace();
+            const int shown = (std::min)(rows, count - layout.item_first);
+            for (int i = 0; i < shown; ++i) {
+                const auto& item = item_search.items[item_search.hits[layout.item_first + i]];
+                offsets[i + 1] = offsets[i] + row_height;
+                if (item_result_has_subtitle(item)) offsets[i + 1] += subtitle_height;
+            }
+            if (!shown) offsets[1] = row_height; // Empty-results message.
+            result_height = offsets[(std::max)(1, shown)];
+        }
+    }
+    layout.footer_y = int(field.bottom) + results_gap + result_height + footer_gap;
+    layout.panel.bottom = fixed_bottom + result_height;
+    return layout;
 }
 
 struct WorldMenu {
@@ -759,17 +789,17 @@ void click_items(const SearchLayout& layout) {
         if (!s.hits.empty()) select_item(s.hits.front());
     } else if (clicked(layout.action(2))) {
         s.open = false;
-    } else for (int i = 0; i < layout.rows; ++i) {
+    } else for (int i = 0, count = s.text.empty() ? int(s.counts.size()) + 1 : int(s.hits.size());
+            i < layout.rows && layout.item_first + i < count; ++i) {
         if (!clicked(layout.row(i))) continue;
-        const int index = s.first + i;
+        const int index = layout.item_first + i;
         if (!s.text.empty()) {
             if (index < int(s.hits.size())) select_item(s.hits[index]);
         } else if (index == int(s.counts.size())) s.minimap = !s.minimap;
         else if (index < int(s.counts.size())) {
             s.categories.flip(index);
-            const int first = s.first;
             s.filter();
-            s.first = first;
+            s.first = layout.item_first;
             s.selected = index;
         }
         break;
@@ -1167,7 +1197,7 @@ void click_map(Point pixel) {
     }
 }
 
-void read_pointer(int width, int height, const SearchLayout& search, MapRect mode_button, zCFont* font) {
+void read_pointer(int width, int height, SearchLayout search, MapRect mode_button, zCFont* font) {
     const Point previous = std::exchange(cursor, cursor_position(width, height));
     const bool left = GetAsyncKeyState(VK_LBUTTON) < 0;
     const bool right = GetAsyncKeyState(VK_RBUTTON) < 0;
@@ -1231,8 +1261,10 @@ void read_pointer(int width, int height, const SearchLayout& search, MapRect mod
     } else if (wheel && !on_controls && on_panel(cursor)) {
         if (item_search.open) {
             const int count = item_search.text.empty() ? int(item_search.counts.size()) + 1 : int(item_search.hits.size());
-            item_search.first = std::clamp(item_search.first - wheel, 0, (std::max)(0, count - search.rows));
-            item_search.selected = std::clamp(item_search.selected, item_search.first, item_search.first + search.rows - 1);
+            item_search.first = std::clamp(search.item_first - wheel, 0, (std::max)(0, count - search.rows));
+            const int last_visible = (std::min)(count, item_search.first + search.rows) - 1;
+            item_search.selected = std::clamp(item_search.selected, item_search.first, (std::max)(0, last_visible));
+            search = search_layout(font);
         } else move_search_selection(-wheel, search.rows);
     } else if (wheel && filter < 0 && !on_mode_button && !on_controls && camera.viewport.contains(cursor)) {
         first_click.reset();
@@ -2119,9 +2151,9 @@ void draw_item_search(zCFont* font, const SearchLayout& layout) {
     fill(field, ink);
     const bool searching = !s.text.empty();
     const int count = searching ? int(s.hits.size()) : int(s.counts.size()) + 1;
-    for (int i = 0; i < layout.rows && s.first + i < count; ++i) {
+    for (int i = 0; i < layout.rows && layout.item_first + i < count; ++i) {
         const auto row = layout.row(i);
-        const int index = s.first + i;
+        const int index = layout.item_first + i;
         if (row.contains(cursor) || (searching && index == s.selected)) fill(row, search_highlight);
         if (!searching) {
             const double x = row.left + 5, top = center_of(row).y - 6;
@@ -2138,12 +2170,12 @@ void draw_item_search(zCFont* font, const SearchLayout& layout) {
     draw_text(font, right - text_width(font, total), layout.title_y, total, gold, right);
     std::string_view input = s.text;
     while (!input.empty() && text_width(font, input) > right - left - 40) input.remove_prefix(1);
-    draw_text(font, left, y(field), searching ? std::string(input) + "|" : tr("Type part of a name"),
+    draw_text(font, left, y(field), searching ? std::string(input) + "|" : tr("Type part of an item name"),
         searching ? ivory : gold, right - 24);
     if (searching) draw_text(font, right - 16, y(field), "X", layout.clear_text().contains(cursor) ? ivory : gold, right);
-    for (int i = 0; i < layout.rows && s.first + i < count; ++i) {
+    for (int i = 0; i < layout.rows && layout.item_first + i < count; ++i) {
         const auto row = layout.row(i);
-        const int index = s.first + i;
+        const int index = layout.item_first + i;
         if (!searching && index == int(s.counts.size())) {
             draw_text(font, left + 22, y(row), tr("Show on minimap"), gold, right);
             continue;
@@ -2155,8 +2187,8 @@ void draw_item_search(zCFont* font, const SearchLayout& layout) {
         const auto value = item ? std::to_string(int(std::round(item->meters))) + " m" :
             std::to_string(s.counts[index]);
         const int end = right - text_width(font, value);
-        const bool subtitle = item && item->source != minimap::ItemSource::ground && item->instance >= 0;
-        const int top = subtitle ? int(row.top + 3) : y(row);
+        const bool subtitle = item && item_result_has_subtitle(*item);
+        const int top = subtitle ? int(row.top + (layout.row_height - font->GetFontY()) / 2.0) : y(row);
         draw_text(font, int(x + 15), top, item ? item->label(s.page) : tr(minimap::item_labels[index]), ivory, end - 6);
         draw_text(font, end, top, value, gold, right);
         if (subtitle) draw_text(font, int(x + 15), top + font->GetFontY() + 1, item_location(*item), gold, right);
@@ -2182,9 +2214,9 @@ void draw_item_tooltip(zCFont* font, const ItemMarker& marker) {
         lines.push_back(item.label(item_search.page));
         lines.push_back(std::string(item_location(item)) + "  -  " + distance);
     } else {
-        const auto name = item_search.container_names.find(item.token);
-        std::string title = name == item_search.container_names.end() ? item_location(item) : name->second;
-        if (name != item_search.container_names.end() && item.locked)
+        const auto name = item_search.site_names.find(item.token);
+        std::string title = name == item_search.site_names.end() ? item_location(item) : name->second;
+        if (name != item_search.site_names.end() && item.source == minimap::ItemSource::chest && item.locked)
             title += std::string(" (") + tr("Locked") + ")";
         lines.push_back(title + "  -  " + distance);
         int extra = 0;
@@ -3650,10 +3682,10 @@ bool update_world_map(oCWorld& world, Vec3 position, Vec3 heading) {
     if (interior_view && enclosed_world) update_interior_bounds(false);
     if (opening) camera.center_on_hero({position.x, -position.z});
     auto* font = view->GetFont();
+    if (item_search.dirty) item_search.filter();
     const auto search = search_layout(font);
     const auto mode_button = interior_button(font, search);
     update_npc_search(roster_changed, search.rows);
-    if (item_search.dirty) item_search.filter();
     if (std::exchange(item_confirm, false) && item_search.open && !item_search.hits.empty()) {
         const int index = item_search.text.empty() ? 0 : item_search.selected;
         if (index < int(item_search.hits.size())) select_item(item_search.hits[index]);

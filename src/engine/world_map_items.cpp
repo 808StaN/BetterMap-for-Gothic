@@ -158,6 +158,40 @@ bool dig_site(oCMobInter& mob) {
     return name && (!_stricmp(name, "B_SCGETTREASURE") || !_stricmp(name, "B_ARCHOLOSTREASURES"));
 }
 
+bool dig_site_is_buried(oCWorld& world, const oCMobInter& mob) {
+    const auto& bounds = mob.bbox3D;
+    for (int axis = 0; axis < 3; ++axis)
+        if (!std::isfinite(bounds.mins[axis]) || !std::isfinite(bounds.maxs[axis]) ||
+                bounds.mins[axis] >= bounds.maxs[axis]) return false;
+
+    // Test above the whole mound, leaving room for ordinary ground clipping.
+    // Keep probes local so terrain above a cave is not treated as its floor.
+    const float top = bounds.maxs[1] + 8;
+    const float bottom = bounds.mins[1] - 100;
+    constexpr float cover_reach = 600;
+    constexpr int flags = zTRACERAY_STAT_POLY | zTRACERAY_VOB_IGNORE | zTRACERAY_POLY_IGNORE_TRANSP;
+    const auto hits_ground = [&](float x, float z, float dy, int sides) {
+        const auto previous = world.traceRayReport;
+        const bool hit = world.TraceRayNearestHit(zVEC3(x, top, z), zVEC3(0, dy, 0),
+            static_cast<zCVob*>(nullptr), flags | sides) != 0;
+        const auto* poly = hit ? world.traceRayReport.foundPoly : nullptr;
+        world.traceRayReport = previous;
+        return poly && poly->polyPlane.normal[1] >= 0.42f &&
+            (!poly->material || (!poly->material->noCollDet && poly->material->matGroup != zMAT_GROUP_WATER));
+    };
+
+    // Require cover across the footprint, with no local floor below any probe.
+    // A downward-facing ceiling, an opening or a mound on a cave floor stays visible.
+    constexpr float samples[][2]{{0.5f, 0.5f}, {0.1f, 0.1f}, {0.9f, 0.1f}, {0.1f, 0.9f}, {0.9f, 0.9f}};
+    for (const auto& sample : samples) {
+        const float x = std::lerp(bounds.mins[0], bounds.maxs[0], sample[0]);
+        const float z = std::lerp(bounds.mins[2], bounds.maxs[2], sample[1]);
+        if (!hits_ground(x, z, cover_reach, zTRACERAY_POLY_2SIDED) ||
+                hits_ground(x, z, bottom - top, 0)) return false;
+    }
+    return true;
+}
+
 oCMobContainer* treasure_box(zCTree<zCVob>* node) {
     // A mod can attach a real container to an interaction. Do not infer
     // ownership from distance: nearby unrelated chests must stay separate.
@@ -222,6 +256,7 @@ bool map_item_exists(oCWorld& world, std::uintptr_t token, int instance, ItemSou
         bool found = false;
         visit_sites(world, [&](oCMobInter& mob, oCMobContainer* box, ItemSource kind) {
             if (kind != source || reinterpret_cast<std::uintptr_t>(&mob) != token) return false;
+            if (kind == ItemSource::treasure && dig_site_is_buried(world, mob)) return true;
             if (!box) found = kind == ItemSource::treasure;
             else {
                 for (auto* node = box->containList.next; node; node = node->next)
@@ -245,7 +280,7 @@ void scan_map_items(oCWorld& world, minimap::Vec3 hero) {
     auto& items = item_search.items;
     item_search.page = bettermap::language::game_code_page();
     items.clear();
-    item_search.container_names.clear();
+    item_search.site_names.clear();
     std::unordered_map<int, ItemKind> kinds;
     const auto visible = [](const zVEC3& p) {
         return std::abs(p[0]) < 1e8f && std::abs(p[1]) < 1e8f && std::abs(p[2]) < 1e8f &&
@@ -281,11 +316,15 @@ void scan_map_items(oCWorld& world, minimap::Vec3 hero) {
     visit_sites(world, [&](oCMobInter& mob, oCMobContainer* box, ItemSource source) {
         const auto p = mob.GetPositionWorld();
         if (!visible(p)) return false;
+        if (source == ItemSource::treasure && dig_site_is_buried(world, mob)) return false;
         const auto token = reinterpret_cast<std::uintptr_t>(&mob);
+        const auto name = mob.GetName();
+        if (const char* title = name.ToChar(); title && *title)
+            item_search.site_names.try_emplace(token, title);
         if (!box) {
-            const auto* name = tr("Buried treasure");
-            minimap::GroundItem site{token, -1, ItemKind::treasure, {p[0], p[1], p[2]}, name,
-                minimap::item_key(name, item_search.page), std::hypot(p[0] - hero.x, p[2] - hero.z) / 100.0,
+            const auto* label = tr("Buried treasure");
+            minimap::GroundItem site{token, -1, ItemKind::treasure, {p[0], p[1], p[2]}, label,
+                minimap::item_key(label, item_search.page), std::hypot(p[0] - hero.x, p[2] - hero.z) / 100.0,
                 ItemSource::treasure};
             const auto before = items.size();
             if (!_stricmp(mob.onStateFuncName.ToChar(), "B_SCGETTREASURE")) {
@@ -313,11 +352,6 @@ void scan_map_items(oCWorld& world, minimap::Vec3 hero) {
             }
             if (items.size() == before) items.push_back(std::move(site));
             return false;
-        }
-        if (source == ItemSource::chest) {
-            const auto name = box->GetName();
-            if (const char* title = name.ToChar(); title && *title)
-                item_search.container_names.try_emplace(token, title);
         }
         // 'contains' is the original spawn recipe and can remain after looting.
         // Only inspect live contents; never call Open/CreateContents or run scripts.

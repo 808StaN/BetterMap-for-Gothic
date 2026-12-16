@@ -67,6 +67,7 @@ L"Click to zoom;Kliknij, aby przybliżyć;Zum Zoomen klicken;Нажмите дл
 L"Non-enemies;Niewrodzy;Nicht feindlich;Не враги;Не вороги;Neútočící;No hostiles;Non ostili;Non hostiles;Nem ellenséges",
 L"Enemies;Wrodzy;Feinde;Враги;Вороги;Nepřátelé;Enemigos;Nemici;Ennemis;Ellenségek",
 L"Type part of a name;Wpisz fragment imienia;Teil des Namens eingeben;Введите часть имени;Введіть частину імені;Zadej část jména;Escribe parte del nombre;Digita parte del nome;Saisir une partie du nom;Írd be a név egy részét",
+L"Type part of an item name;Wpisz fragment nazwy;Teil des Gegenstandsnamens eingeben;Введите часть названия;Введіть частину назви;Zadej část názvu;Escribe parte del nombre;Digita parte del nome;Saisir une partie du nom;Írd be a tárgy nevének egy részét",
 L"No matching NPCs here;Nie znaleziono postaci;Keine Treffer;Персонажи не найдены;Персонажів не знайдено;Žádné shody;Sin coincidencias;Nessun risultato;Aucun résultat;Nincs találat",
 L"Enter / Click: Show;Enter / Klik: Pokaż;Enter / Klick: Zeigen;Enter / Клик: Показать;Enter / Клік: Показати;Enter / Klik: Ukázat;Enter / Clic: Mostrar;Invio / Clic: Mostra;Entrée / Clic : Voir;Enter / Katt: Mutat",
 L"Enter / Click: Route;Enter / Klik: Trasa;Enter / Klick: Route;Enter / Клик: Маршрут;Enter / Клік: Маршрут;Enter / Klik: Trasa;Enter / Clic: Ruta;Invio / Clic: Percorso;Entrée / Clic : Trajet;Enter / Katt: Útvonal",

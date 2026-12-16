@@ -69,7 +69,7 @@ struct ItemSearch {
     std::bitset<item_labels.size()> categories;
     std::array<int, item_labels.size()> counts{};
     std::vector<GroundItem> items;
-    std::unordered_map<std::uintptr_t, std::string> container_names;
+    std::unordered_map<std::uintptr_t, std::string> site_names;
     std::vector<int> hits;
     std::vector<int> locations;
     bool minimap{}, open{}, dirty{};
