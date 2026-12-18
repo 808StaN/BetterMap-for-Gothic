@@ -1557,12 +1557,19 @@ double union_hud_detail_radius() noexcept {
 bool refresh_union_hud_presentation() noexcept {
     const bool in_game = ogame && player;
     const bool in_inventory = in_game && player->inventory2.IsOpen();
-    const bool hide_for_dialogue = in_game && !show_during_dialogue &&
-        !oCInformationManager::GetInformationManager().HasFinished();
-    const bool visible = hud_enabled && !hide_for_dialogue &&
+    const auto* mob = in_game ? player->GetInteractMob() : nullptr;
+    const auto* chest = mob && zCObject::CheckInheritance(oCMobContainer::classDef, mob->_GetClassDef())
+        ? static_cast<const oCMobContainer*>(mob) : nullptr;
+    const bool chest_open = chest && chest->items && chest->items->IsOpen();
+
+    auto* dialogue = in_game ? &oCInformationManager::GetInformationManager() : nullptr;
+    const bool in_dialogue = dialogue && !dialogue->HasFinished();
+    const bool trading = in_dialogue && dialogue->Mode == oCInformationManager::INFO_MGR_MODE_TRADE;
+    const bool hide_for_panels = chest_open || trading;
+    const bool visible = hud_enabled && !hide_for_panels && !(in_dialogue && !show_during_dialogue) &&
         !(in_inventory && inventory_behavior == InventoryBehavior::hide);
     const bool on_left = preferred_on_left ||
-        (in_inventory && inventory_behavior == InventoryBehavior::move_left);
+        (!hide_for_panels && in_inventory && inventory_behavior == InventoryBehavior::move_left);
 
     if (hud_on_left != on_left) {
         hud_on_left = on_left;
