@@ -1,21 +1,24 @@
-[b]BetterMap[/b] dodaje dynamiczną mapę świata oraz konfigurowalną minimapę do Gothic I i Gothic II: Noc Kruka. Odkrywaj świat, planuj trasy, wyszukuj postacie i zaznaczaj interesujące miejsca.
+[b]BetterMap[/b] dodaje dynamiczną mapę świata oraz konfigurowalną minimapę do Gothic I i Gothic II: Noc Kruka. Odkrywaj świat, planuj trasy, wyszukuj postacie i przedmioty i zaznaczaj interesujące miejsca.
 
 [h2]Odkrywaj świat we własnym tempie[/h2]
 Żeby lepiej wczuć się w świat gry, polecam pozostawić włączony [b]Tryb eksploracji[/b]. Podczas podróży odkrywasz mapę krok po kroku. Wolisz widzieć całą mapę od początku? Wyłącz ten tryb w ustawieniach wtyczki.
 
 [h2]Najważniejsze funkcje[/h2]
 [list]
-[*][b]Dynamiczna mapa świata[/b] – powstaje automatycznie na podstawie terenu w grze.
-[*][b]Konfigurowalna minimapa[/b] – dostosuj rozmiar, położenie, orientację i zachowanie minimapy.
-[*][b]Tryb eksploracji[/b] – odkrywaj mapę stopniowo i dostosuj promień odkrywania.
-[*][b]Planowanie tras[/b] – wyznacz trasę do wybranego miejsca i śledź ją na minimapie.
-[*][b]Autorun[/b] – automatycznie podążaj wyznaczoną trasą.
-[*][b]Wyszukiwanie postaci[/b] – znajdź postać po imieniu i wyznacz do niej trasę w bieżącym świecie.
-[*][b]Informacje o postaciach[/b] – najedź na znacznik, żeby zobaczyć portret i szczegóły postaci.
-[*][b]Własne pinezki[/b] – oznaczaj miejsca za pomocą ikon, nazw i notatek.
-[*][b]Widok wnętrz[/b] – przyciemnij otoczenie, żeby lepiej widzieć układ pomieszczeń.
-[*][b]Przełączanie światów[/b] – przeglądaj mapy światów odwiedzonych w danym zapisie.
-[*][b]Język interfejsu[/b] – zmieniaj język bez restartowania gry.
+[*][b]Dynamiczna mapa świata[/b] - powstaje automatycznie na podstawie terenu w grze.
+[*][b]Konfigurowalna minimapa[/b] - dostosuj rozmiar, położenie, orientację i zachowanie minimapy.
+[*][b]Tryb eksploracji[/b] - odkrywaj mapę stopniowo i dostosuj promień odkrywania.
+[*][b]Planowanie tras[/b] - wyznacz trasę do wybranego miejsca i śledź ją na minimapie.
+[*][b]Autorun[/b] - automatycznie podążaj wyznaczoną trasą.
+[*][b]Wyszukiwanie postaci[/b] - znajdź postać po imieniu i wyznacz do niej trasę w bieżącym świecie.
+[*][b]Informacje o postaciach[/b] - najedź na znacznik, żeby zobaczyć portret i szczegóły postaci.
+[*][b]Wyszukiwanie przedmiotów[/b] - wpisz fragment nazwy lub wybierz kategorię i wyznacz trasę do wybranego przedmiotu.
+[*][b]Skrzynie i zakopane skarby[/b] - najedź na znacznik, aby sprawdzić zawartość i zobaczyć, czy skrzynia jest zamknięta na zamek.
+[*][b]Przedmioty na minimapie[/b] - wyświetlaj pasujące przedmioty podczas eksploracji świata.
+[*][b]Własne pinezki[/b] - oznaczaj miejsca za pomocą ikon, nazw i notatek.
+[*][b]Widok wnętrz[/b] - przyciemnij otoczenie, żeby lepiej widzieć układ pomieszczeń.
+[*][b]Przełączanie światów[/b] - przeglądaj mapy światów odwiedzonych w danym zapisie.
+[*][b]Język interfejsu[/b] - zmieniaj język bez restartowania gry.
 [/list]
 
 [h2]Automatyczne generowanie map[/h2]
@@ -41,17 +44,18 @@ Coś nie działa? Podaj w komentarzu nazwę i wersję moda oraz opisz, jak odtwo
 
 [h2]Sterowanie[/h2]
 [list]
-[*][b]F7[/b] – otwórz lub zamknij mapę świata
-[*][b]Page Up / Page Down[/b] – oddal lub przybliż minimapę
-[*][b]Przeciąganie LPM[/b] – przesuń mapę
-[*][b]Kółko myszy[/b] – zmień przybliżenie mapy
-[*][b]Dwukrotne kliknięcie LPM[/b] – wyznacz trasę
-[*][b]PPM[/b] – usuń trasę
-[*][b]Enter[/b] – po zamknięciu mapy uruchom autorun, jeśli jest dostępny
-[*][b]Ctrl + F[/b] – wyszukaj postać
-[*][b]Shift + LPM[/b] – dodaj lub edytuj pinezkę
-[*][b]Shift + PPM[/b] – usuń pinezkę
-[*][b]Esc[/b] – zamknij panel lub mapę
+[*][b]F7[/b] - otwórz lub zamknij mapę świata
+[*][b]Page Up / Page Down[/b] - oddal lub przybliż minimapę
+[*][b]Przeciąganie LPM[/b] - przesuń mapę
+[*][b]Kółko myszy[/b] - zmień przybliżenie mapy
+[*][b]Dwukrotne kliknięcie LPM[/b] - wyznacz trasę
+[*][b]PPM[/b] - usuń trasę
+[*][b]Enter[/b] - po zamknięciu mapy uruchom autorun, jeśli jest dostępny
+[*][b]Ctrl + F[/b] - wyszukaj postać
+[*][b]Znajdź przedmioty[/b] - kliknij wynik, aby wyznaczyć trasę, lub wybierz [b]Najbliższy[/b], aby dotrzeć do najbliższego przedmiotu
+[*][b]Shift + LPM[/b] - dodaj lub edytuj pinezkę
+[*][b]Shift + PPM[/b] - usuń pinezkę
+[*][b]Esc[/b] - zamknij panel lub mapę
 [/list]
 
 [h2]Ustawienia[/h2]

@@ -1,21 +1,24 @@
-[b]BetterMap[/b] přidává do her Gothic I a Gothic II: Noc Havrana dynamickou mapu světa a nastavitelnou minimapu. Objevuj svět, plánuj trasy, vyhledávej postavy a označuj si zajímavá místa.
+[b]BetterMap[/b] přidává do her Gothic I a Gothic II: Noc Havrana dynamickou mapu světa a nastavitelnou minimapu. Objevuj svět, plánuj trasy, vyhledávej postavy i předměty a označuj si zajímavá místa.
 
 [h2]Objevuj svět vlastním tempem[/h2]
 Pro větší pocit z objevování doporučuji nechat zapnutý [b]Režim průzkumu[/b]. Na cestách tak budeš mapu odkrývat krok za krokem. Chceš vidět celou mapu hned od začátku? Vypni tento režim v nastavení pluginu.
 
 [h2]Hlavní funkce[/h2]
 [list]
-[*][b]Dynamická mapa světa[/b] – vzniká automaticky podle terénu ve hře.
-[*][b]Nastavitelná minimapa[/b] – uprav si velikost, polohu, orientaci i chování minimapy.
-[*][b]Režim průzkumu[/b] – odkrývej mapu postupně a nastav si poloměr průzkumu.
-[*][b]Plánování tras[/b] – vyber cíl a sleduj trasu na minimapě.
-[*][b]Automatický běh[/b] – nech hrdinu běžet po naplánované trase.
-[*][b]Vyhledávání postav[/b] – najdi postavu podle jména a naplánuj k ní trasu v aktuálním světě.
-[*][b]Podrobnosti o postavách[/b] – najeď kurzorem na značku a zobrazí se portrét a informace o postavě.
-[*][b]Vlastní značky[/b] – označ místa ikonou, názvem a poznámkou.
-[*][b]Interiéry[/b] – ztmav okolí, aby byly místnosti a chodby lépe vidět.
-[*][b]Přepínání map[/b] – prohlížej si světy navštívené v této uložené hře.
-[*][b]Jazyk rozhraní[/b] – změň jazyk bez restartu hry.
+[*][b]Dynamická mapa světa[/b] - vzniká automaticky podle terénu ve hře.
+[*][b]Nastavitelná minimapa[/b] - uprav si velikost, polohu, orientaci i chování minimapy.
+[*][b]Režim průzkumu[/b] - odkrývej mapu postupně a nastav si poloměr průzkumu.
+[*][b]Plánování tras[/b] - vyber cíl a sleduj trasu na minimapě.
+[*][b]Automatický běh[/b] - nech hrdinu běžet po naplánované trase.
+[*][b]Vyhledávání postav[/b] - najdi postavu podle jména a naplánuj k ní trasu v aktuálním světě.
+[*][b]Podrobnosti o postavách[/b] - najeď kurzorem na značku a zobrazí se portrét a informace o postavě.
+[*][b]Vyhledávání předmětů[/b] - hledej podle názvu nebo filtruj podle kategorie a naplánuj trasu k vybranému předmětu.
+[*][b]Truhly a zakopané poklady[/b] - najeď na značku a prohlédni si obsah nebo zjisti, zda je truhla zamčená.
+[*][b]Předměty na minimapě[/b] - zobraz si při průzkumu světa předměty odpovídající hledání.
+[*][b]Vlastní značky[/b] - označ místa ikonou, názvem a poznámkou.
+[*][b]Interiéry[/b] - ztmav okolí, aby byly místnosti a chodby lépe vidět.
+[*][b]Přepínání map[/b] - prohlížej si světy navštívené v této uložené hře.
+[*][b]Jazyk rozhraní[/b] - změň jazyk bez restartu hry.
 [/list]
 
 [h2]Automatické vytváření map[/h2]
@@ -41,17 +44,18 @@ Něco nefunguje? Do komentáře napiš název a verzi modifikace a popiš, jak p
 
 [h2]Ovládání[/h2]
 [list]
-[*][b]F7[/b] – otevřít nebo zavřít mapu světa
-[*][b]Page Up / Page Down[/b] – oddálit nebo přiblížit minimapu
-[*][b]Tažení levým tlačítkem[/b] – posunout mapu
-[*][b]Kolečko myši[/b] – změnit přiblížení mapy světa
-[*][b]Dvojklik levým tlačítkem[/b] – vybrat cíl
-[*][b]Pravé tlačítko myši[/b] – zrušit trasu
-[*][b]Enter[/b] – po zavření mapy spustit automatický běh, pokud je dostupný
-[*][b]Ctrl + F[/b] – najít postavu
-[*][b]Shift + Levé tlačítko myši[/b] – přidat nebo upravit značku
-[*][b]Shift + Pravé tlačítko myši[/b] – odstranit značku
-[*][b]Esc[/b] – zavřít panel nebo mapu
+[*][b]F7[/b] - otevřít nebo zavřít mapu světa
+[*][b]Page Up / Page Down[/b] - oddálit nebo přiblížit minimapu
+[*][b]Tažení levým tlačítkem[/b] - posunout mapu
+[*][b]Kolečko myši[/b] - změnit přiblížení mapy světa
+[*][b]Dvojklik levým tlačítkem[/b] - vybrat cíl
+[*][b]Pravé tlačítko myši[/b] - zrušit trasu
+[*][b]Enter[/b] - po zavření mapy spustit automatický běh, pokud je dostupný
+[*][b]Ctrl + F[/b] - najít postavu
+[*][b]Najít předměty[/b] - kliknutím na výsledek naplánuj trasu nebo vyber [b]Nejbližší[/b] pro cestu k nejbližšímu předmětu
+[*][b]Shift + Levé tlačítko myši[/b] - přidat nebo upravit značku
+[*][b]Shift + Pravé tlačítko myši[/b] - odstranit značku
+[*][b]Esc[/b] - zavřít panel nebo mapu
 [/list]
 
 [h2]Nastavení[/h2]

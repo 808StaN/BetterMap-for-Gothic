@@ -1,21 +1,24 @@
-[b]BetterMap[/b] aggiunge una mappa del mondo dinamica e una minimappa personalizzabile a Gothic I e Gothic II: La notte del corvo. Esplora il mondo, pianifica percorsi, cerca personaggi e segna i luoghi di interesse.
+[b]BetterMap[/b] aggiunge una mappa del mondo dinamica e una minimappa personalizzabile a Gothic I e Gothic II: La notte del corvo. Esplora il mondo, pianifica percorsi, cerca personaggi e oggetti e segna i luoghi di interesse.
 
 [h2]Esplora al tuo ritmo[/h2]
 Per immergerti nel mondo di gioco, ti consiglio di lasciare attiva la [b]Modalità esplorazione[/b]. Scoprirai la mappa passo dopo passo durante i tuoi viaggi. Preferisci vederla tutta fin dall’inizio? Disattiva questa modalità nelle impostazioni del plugin.
 
 [h2]Funzioni principali[/h2]
 [list]
-[*][b]Mappa del mondo dinamica[/b] – viene generata in base al terreno del mondo di gioco.
-[*][b]Minimappa personalizzabile[/b] – regola dimensioni, posizione, orientamento e comportamento.
-[*][b]Modalità esplorazione[/b] – scopri la mappa gradualmente e scegli il raggio di esplorazione.
-[*][b]Pianificazione dei percorsi[/b] – scegli una destinazione e segui il percorso sulla minimappa.
-[*][b]Corsa automatica[/b] – lascia che il personaggio segua il percorso da solo.
-[*][b]Ricerca dei personaggi[/b] – cerca un personaggio per nome e traccia un percorso per raggiungerlo nel mondo attuale.
-[*][b]Dettagli dei personaggi[/b] – passa il cursore su un indicatore per vedere il ritratto e le informazioni sul personaggio.
-[*][b]Segnaposto personalizzati[/b] – contrassegna i luoghi con icone, nomi e note.
-[*][b]Vista degli interni[/b] – oscura l’ambiente circostante per distinguere meglio stanze e corridoi.
-[*][b]Cambio di mappa[/b] – consulta le mappe dei mondi visitati in questa partita.
-[*][b]Lingua dell’interfaccia[/b] – cambia lingua senza riavviare il gioco.
+[*][b]Mappa del mondo dinamica[/b] - viene generata in base al terreno del mondo di gioco.
+[*][b]Minimappa personalizzabile[/b] - regola dimensioni, posizione, orientamento e comportamento.
+[*][b]Modalità esplorazione[/b] - scopri la mappa gradualmente e scegli il raggio di esplorazione.
+[*][b]Pianificazione dei percorsi[/b] - scegli una destinazione e segui il percorso sulla minimappa.
+[*][b]Corsa automatica[/b] - lascia che il personaggio segua il percorso da solo.
+[*][b]Ricerca dei personaggi[/b] - cerca un personaggio per nome e traccia un percorso per raggiungerlo nel mondo attuale.
+[*][b]Dettagli dei personaggi[/b] - passa il cursore su un indicatore per vedere il ritratto e le informazioni sul personaggio.
+[*][b]Ricerca di oggetti[/b] - cerca per nome o filtra per categoria e pianifica un percorso fino all’oggetto scelto.
+[*][b]Forzieri e tesori sepolti[/b] - passa il cursore su un indicatore per vedere il contenuto e verificare se un forziere è chiuso a chiave.
+[*][b]Oggetti sulla minimappa[/b] - visualizza gli oggetti che corrispondono alla ricerca mentre esplori.
+[*][b]Segnaposto personalizzati[/b] - contrassegna i luoghi con icone, nomi e note.
+[*][b]Vista degli interni[/b] - oscura l’ambiente circostante per distinguere meglio stanze e corridoi.
+[*][b]Cambio di mappa[/b] - consulta le mappe dei mondi visitati in questa partita.
+[*][b]Lingua dell’interfaccia[/b] - cambia lingua senza riavviare il gioco.
 [/list]
 
 [h2]Generazione automatica delle mappe[/h2]
@@ -41,17 +44,18 @@ Qualcosa non funziona? Lascia un commento con il nome e la versione della mod e 
 
 [h2]Comandi[/h2]
 [list]
-[*][b]F7[/b] – apri o chiudi la mappa del mondo
-[*][b]Pag Su / Pag Giù[/b] – riduci o aumenta lo zoom della minimappa
-[*][b]Trascinamento con il tasto sinistro[/b] – sposta la mappa
-[*][b]Rotellina del mouse[/b] – regola lo zoom della mappa
-[*][b]Doppio clic sinistro[/b] – scegli una destinazione
-[*][b]Clic destro[/b] – cancella il percorso
-[*][b]Invio[/b] – avvia la corsa automatica dopo aver chiuso la mappa, se disponibile
-[*][b]Ctrl + F[/b] – cerca un personaggio
-[*][b]Shift + Clic sinistro[/b] – aggiungi o modifica un segnaposto
-[*][b]Shift + Clic destro[/b] – elimina un segnaposto
-[*][b]Esc[/b] – chiudi il pannello o la mappa
+[*][b]F7[/b] - apri o chiudi la mappa del mondo
+[*][b]Pag Su / Pag Giù[/b] - riduci o aumenta lo zoom della minimappa
+[*][b]Trascinamento con il tasto sinistro[/b] - sposta la mappa
+[*][b]Rotellina del mouse[/b] - regola lo zoom della mappa
+[*][b]Doppio clic sinistro[/b] - scegli una destinazione
+[*][b]Clic destro[/b] - cancella il percorso
+[*][b]Invio[/b] - avvia la corsa automatica dopo aver chiuso la mappa, se disponibile
+[*][b]Ctrl + F[/b] - cerca un personaggio
+[*][b]Cerca oggetti[/b] - fai clic su un risultato per pianificare un percorso o scegli [b]Più vicino[/b] per raggiungere l’oggetto più vicino
+[*][b]Shift + Clic sinistro[/b] - aggiungi o modifica un segnaposto
+[*][b]Shift + Clic destro[/b] - elimina un segnaposto
+[*][b]Esc[/b] - chiudi il pannello o la mappa
 [/list]
 
 [h2]Impostazioni[/h2]

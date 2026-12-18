@@ -1,21 +1,24 @@
-[b]BetterMap[/b] ergänzt Gothic I und Gothic II: Die Nacht des Raben um eine dynamische Weltkarte und eine anpassbare Minikarte. Erkunde die Welt, plane Routen, finde Figuren und markiere interessante Orte.
+[b]BetterMap[/b] ergänzt Gothic I und Gothic II: Die Nacht des Raben um eine dynamische Weltkarte und eine anpassbare Minikarte. Erkunde die Welt, plane Routen, finde Figuren und Gegenstände und markiere interessante Orte.
 
 [h2]Erkunde die Welt in deinem Tempo[/h2]
 Um tiefer in die Spielwelt einzutauchen, empfehle ich dir, den [b]Erkundungsmodus[/b] aktiviert zu lassen. So deckst du die Karte Schritt für Schritt auf. Du möchtest von Anfang an alles sehen? Schalte den Modus in den Einstellungen aus.
 
 [h2]Die wichtigsten Funktionen[/h2]
 [list]
-[*][b]Dynamische Weltkarte[/b] – die Karte entsteht direkt aus dem Gelände der Spielwelt.
-[*][b]Anpassbare Minikarte[/b] – bestimme Größe, Position, Ausrichtung und Verhalten.
-[*][b]Erkundungsmodus[/b] – decke die Karte nach und nach auf und lege den Erkundungsradius fest.
-[*][b]Routenplanung[/b] – wähle ein Ziel und folge der Route auf der Minikarte.
-[*][b]Automatisches Laufen[/b] – lass deinen Helden der Route automatisch folgen.
-[*][b]Figurensuche[/b] – suche nach einem Namen und plane in der aktuellen Welt eine Route zur Figur.
-[*][b]Figurendetails[/b] – bewege den Mauszeiger über eine Markierung, um Porträt und Details zu sehen.
-[*][b]Eigene Markierungen[/b] – merke dir Orte mit Symbolen, Namen und Notizen.
-[*][b]Innenansicht[/b] – dunkle die Umgebung ab, um Räume und Gänge besser zu erkennen.
-[*][b]Kartenwechsel[/b] – sieh dir die Welten an, die du in diesem Spielstand besucht hast.
-[*][b]Sprache[/b] – wechsle die Sprache der Benutzeroberfläche ohne Neustart.
+[*][b]Dynamische Weltkarte[/b] - die Karte entsteht direkt aus dem Gelände der Spielwelt.
+[*][b]Anpassbare Minikarte[/b] - bestimme Größe, Position, Ausrichtung und Verhalten.
+[*][b]Erkundungsmodus[/b] - decke die Karte nach und nach auf und lege den Erkundungsradius fest.
+[*][b]Routenplanung[/b] - wähle ein Ziel und folge der Route auf der Minikarte.
+[*][b]Automatisches Laufen[/b] - lass deinen Helden der Route automatisch folgen.
+[*][b]Figurensuche[/b] - suche nach einem Namen und plane in der aktuellen Welt eine Route zur Figur.
+[*][b]Figurendetails[/b] - bewege den Mauszeiger über eine Markierung, um Porträt und Details zu sehen.
+[*][b]Gegenstandssuche[/b] - suche nach Namen oder filtere nach Kategorie und plane eine Route zu einem Treffer.
+[*][b]Truhen und vergrabene Schätze[/b] - bewege die Maus über eine Markierung, um den Inhalt zu sehen und zu prüfen, ob eine Truhe verschlossen ist.
+[*][b]Gegenstände auf der Minikarte[/b] - lass dir unterwegs passende Gegenstände anzeigen.
+[*][b]Eigene Markierungen[/b] - merke dir Orte mit Symbolen, Namen und Notizen.
+[*][b]Innenansicht[/b] - dunkle die Umgebung ab, um Räume und Gänge besser zu erkennen.
+[*][b]Kartenwechsel[/b] - sieh dir die Welten an, die du in diesem Spielstand besucht hast.
+[*][b]Sprache[/b] - wechsle die Sprache der Benutzeroberfläche ohne Neustart.
 [/list]
 
 [h2]Automatische Kartenerstellung[/h2]
@@ -41,17 +44,18 @@ Etwas funktioniert nicht? Schreib den Namen und die Version der Mod in die Komme
 
 [h2]Steuerung[/h2]
 [list]
-[*][b]F7[/b] – Weltkarte öffnen oder schließen
-[*][b]Bild auf / Bild ab[/b] – Minikarte verkleinern oder vergrößern
-[*][b]Mit linker Maustaste ziehen[/b] – Karte verschieben
-[*][b]Mausrad[/b] – Zoom der Weltkarte ändern
-[*][b]Doppelklick links[/b] – Ziel festlegen
-[*][b]Rechtsklick[/b] – Route löschen
-[*][b]Eingabetaste[/b] – nach dem Schließen der Karte automatisch loslaufen, sofern verfügbar
-[*][b]Strg + F[/b] – Figur suchen
-[*][b]Shift + Linksklick[/b] – Markierung setzen oder bearbeiten
-[*][b]Shift + Rechtsklick[/b] – Markierung entfernen
-[*][b]Esc[/b] – Fenster oder Karte schließen
+[*][b]F7[/b] - Weltkarte öffnen oder schließen
+[*][b]Bild auf / Bild ab[/b] - Minikarte verkleinern oder vergrößern
+[*][b]Mit linker Maustaste ziehen[/b] - Karte verschieben
+[*][b]Mausrad[/b] - Zoom der Weltkarte ändern
+[*][b]Doppelklick links[/b] - Ziel festlegen
+[*][b]Rechtsklick[/b] - Route löschen
+[*][b]Eingabetaste[/b] - nach dem Schließen der Karte automatisch loslaufen, sofern verfügbar
+[*][b]Strg + F[/b] - Figur suchen
+[*][b]Gegenstände suchen[/b] - klicke für die Routenplanung auf einen Treffer oder wähle [b]Nächster[/b] für den nächstgelegenen Gegenstand
+[*][b]Shift + Linksklick[/b] - Markierung setzen oder bearbeiten
+[*][b]Shift + Rechtsklick[/b] - Markierung entfernen
+[*][b]Esc[/b] - Fenster oder Karte schließen
 [/list]
 
 [h2]Einstellungen[/h2]

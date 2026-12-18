@@ -1,21 +1,24 @@
-A [b]BetterMap[/b] dinamikus világtérképpel és testre szabható minitérképpel egészíti ki a Gothic I és a Gothic II: Night of the Raven játékot. Fedezd fel a világot, tervezz útvonalakat, keress karaktereket, és jelöld meg az érdekes helyeket.
+A [b]BetterMap[/b] dinamikus világtérképpel és testre szabható minitérképpel egészíti ki a Gothic I és a Gothic II: Night of the Raven játékot. Fedezd fel a világot, tervezz útvonalakat, keress karaktereket és tárgyakat, és jelöld meg az érdekes helyeket.
 
 [h2]Fedezd fel a világot a saját tempódban[/h2]
 Ha szeretnél jobban elmerülni a játék világában, azt javaslom, hogy hagyd bekapcsolva a [b]Felfedezés módja[/b] beállítást. Így utazás közben lépésről lépésre tárul fel a térkép. Inkább rögtön az egészet látnád? Kapcsold ki ezt a módot a bővítmény beállításaiban.
 
 [h2]Főbb funkciók[/h2]
 [list]
-[*][b]Dinamikus világtérkép[/b] – a térkép automatikusan készül a játék terepe alapján.
-[*][b]Testre szabható minitérkép[/b] – állítsd be a méretét, helyét, tájolását és működését.
-[*][b]Felfedezés módja[/b] – fedezd fel fokozatosan a térképet, és állítsd be a felfedezés sugarát.
-[*][b]Útvonaltervezés[/b] – válassz célt, majd kövesd az útvonalat a minitérképen.
-[*][b]Automatikus futás[/b] – a hős magától végigfut a kijelölt útvonalon.
-[*][b]Karakterkeresés[/b] – keress név szerint, és tervezz útvonalat az adott világban lévő karakterhez.
-[*][b]Karakteradatok[/b] – vidd az egérmutatót a jelölő fölé a portré és az adatok megtekintéséhez.
-[*][b]Saját jelölők[/b] – jelöld meg a helyeket ikonokkal, nevekkel és jegyzetekkel.
-[*][b]Beltéri nézet[/b] – sötétítsd el a környezetet, hogy jobban lásd a szobákat és a folyosókat.
-[*][b]Térképváltás[/b] – nézd meg az adott mentésben már meglátogatott világok térképeit.
-[*][b]Felület nyelve[/b] – válts nyelvet a játék újraindítása nélkül.
+[*][b]Dinamikus világtérkép[/b] - a térkép automatikusan készül a játék terepe alapján.
+[*][b]Testre szabható minitérkép[/b] - állítsd be a méretét, helyét, tájolását és működését.
+[*][b]Felfedezés módja[/b] - fedezd fel fokozatosan a térképet, és állítsd be a felfedezés sugarát.
+[*][b]Útvonaltervezés[/b] - válassz célt, majd kövesd az útvonalat a minitérképen.
+[*][b]Automatikus futás[/b] - a hős magától végigfut a kijelölt útvonalon.
+[*][b]Karakterkeresés[/b] - keress név szerint, és tervezz útvonalat az adott világban lévő karakterhez.
+[*][b]Karakteradatok[/b] - vidd az egérmutatót a jelölő fölé a portré és az adatok megtekintéséhez.
+[*][b]Tárgykeresés[/b] - keress név alapján vagy szűrj kategória szerint, majd tervezz útvonalat a kiválasztott tárgyhoz.
+[*][b]Ládák és elásott kincsek[/b] - vidd az egeret a jelölés fölé, hogy lásd a tartalmat és azt, hogy zárva van-e a láda.
+[*][b]Tárgyak a minitérképen[/b] - jelenítsd meg a keresésnek megfelelő tárgyakat felfedezés közben.
+[*][b]Saját jelölők[/b] - jelöld meg a helyeket ikonokkal, nevekkel és jegyzetekkel.
+[*][b]Beltéri nézet[/b] - sötétítsd el a környezetet, hogy jobban lásd a szobákat és a folyosókat.
+[*][b]Térképváltás[/b] - nézd meg az adott mentésben már meglátogatott világok térképeit.
+[*][b]Felület nyelve[/b] - válts nyelvet a játék újraindítása nélkül.
 [/list]
 
 [h2]Automatikus térképkészítés[/h2]
@@ -41,17 +44,18 @@ Valami nem működik? Írd meg hozzászólásban a mod nevét és verzióját, v
 
 [h2]Irányítás[/h2]
 [list]
-[*][b]F7[/b] – a világtérkép megnyitása vagy bezárása
-[*][b]Page Up / Page Down[/b] – kicsinyítés vagy nagyítás a minitérképen
-[*][b]Húzás a bal egérgombbal[/b] – a térkép mozgatása
-[*][b]Egérgörgő[/b] – a térkép nagyítása vagy kicsinyítése
-[*][b]Dupla bal kattintás[/b] – célpont kijelölése
-[*][b]Jobb kattintás[/b] – útvonal törlése
-[*][b]Enter[/b] – a térkép bezárása után az automatikus futás indítása, ha elérhető
-[*][b]Ctrl + F[/b] – karakter keresése
-[*][b]Shift + Bal kattintás[/b] – jelölő hozzáadása vagy szerkesztése
-[*][b]Shift + Jobb kattintás[/b] – jelölő törlése
-[*][b]Esc[/b] – a panel vagy a térkép bezárása
+[*][b]F7[/b] - a világtérkép megnyitása vagy bezárása
+[*][b]Page Up / Page Down[/b] - kicsinyítés vagy nagyítás a minitérképen
+[*][b]Húzás a bal egérgombbal[/b] - a térkép mozgatása
+[*][b]Egérgörgő[/b] - a térkép nagyítása vagy kicsinyítése
+[*][b]Dupla bal kattintás[/b] - célpont kijelölése
+[*][b]Jobb kattintás[/b] - útvonal törlése
+[*][b]Enter[/b] - a térkép bezárása után az automatikus futás indítása, ha elérhető
+[*][b]Ctrl + F[/b] - karakter keresése
+[*][b]Tárgyak keresése[/b] - kattints egy találatra az útvonal megtervezéséhez, vagy válaszd a [b]Legközelebbi[/b] lehetőséget
+[*][b]Shift + Bal kattintás[/b] - jelölő hozzáadása vagy szerkesztése
+[*][b]Shift + Jobb kattintás[/b] - jelölő törlése
+[*][b]Esc[/b] - a panel vagy a térkép bezárása
 [/list]
 
 [h2]Beállítások[/h2]

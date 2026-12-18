@@ -1,21 +1,24 @@
-[b]BetterMap[/b] ajoute une carte du monde dynamique et une mini-carte personnalisable à Gothic I et Gothic II : La Nuit des Corbeaux. Explorez le monde, tracez des itinéraires, recherchez des personnages et marquez les lieux qui vous intéressent.
+[b]BetterMap[/b] ajoute une carte du monde dynamique et une mini-carte personnalisable à Gothic I et Gothic II : La Nuit des Corbeaux. Explorez le monde, tracez des itinéraires, recherchez des personnages et des objets et marquez les lieux qui vous intéressent.
 
 [h2]Explorez à votre rythme[/h2]
 Pour mieux vous immerger dans le jeu, je vous conseille de laisser le [b]Mode exploration[/b] activé. La carte se dévoile au fil de vos voyages. Vous préférez la voir en entier dès le départ ? Désactivez ce mode dans les paramètres du plugin.
 
 [h2]Fonctionnalités principales[/h2]
 [list]
-[*][b]Carte du monde dynamique[/b] – la carte est générée à partir du terrain du jeu.
-[*][b]Mini-carte personnalisable[/b] – réglez sa taille, sa position, son orientation et son comportement.
-[*][b]Mode exploration[/b] – dévoilez la carte progressivement et ajustez votre rayon d’exploration.
-[*][b]Itinéraires[/b] – choisissez une destination et suivez le tracé sur la mini-carte.
-[*][b]Course automatique[/b] – laissez votre personnage suivre l’itinéraire tout seul.
-[*][b]Recherche de personnages[/b] – cherchez un personnage par son nom et tracez un itinéraire pour le rejoindre dans le monde actuel.
-[*][b]Fiches des personnages[/b] – survolez un repère pour afficher le portrait et les informations du personnage.
-[*][b]Repères personnalisés[/b] – marquez les lieux avec des icônes, des noms et des notes.
-[*][b]Vue intérieure[/b] – assombrissez les alentours pour mieux distinguer les pièces et les couloirs.
-[*][b]Changement de carte[/b] – consultez les cartes des mondes visités dans cette partie.
-[*][b]Langue de l’interface[/b] – changez de langue sans redémarrer le jeu.
+[*][b]Carte du monde dynamique[/b] - la carte est générée à partir du terrain du jeu.
+[*][b]Mini-carte personnalisable[/b] - réglez sa taille, sa position, son orientation et son comportement.
+[*][b]Mode exploration[/b] - dévoilez la carte progressivement et ajustez votre rayon d’exploration.
+[*][b]Itinéraires[/b] - choisissez une destination et suivez le tracé sur la mini-carte.
+[*][b]Course automatique[/b] - laissez votre personnage suivre l’itinéraire tout seul.
+[*][b]Recherche de personnages[/b] - cherchez un personnage par son nom et tracez un itinéraire pour le rejoindre dans le monde actuel.
+[*][b]Fiches des personnages[/b] - survolez un repère pour afficher le portrait et les informations du personnage.
+[*][b]Recherche d’objets[/b] - recherchez un objet par nom ou filtrez par catégorie, puis tracez un itinéraire vers l’objet choisi.
+[*][b]Coffres et trésors enfouis[/b] - survolez un repère pour voir le contenu et vérifier si un coffre est verrouillé.
+[*][b]Objets sur la mini-carte[/b] - affichez les objets correspondant à votre recherche pendant vos explorations.
+[*][b]Repères personnalisés[/b] - marquez les lieux avec des icônes, des noms et des notes.
+[*][b]Vue intérieure[/b] - assombrissez les alentours pour mieux distinguer les pièces et les couloirs.
+[*][b]Changement de carte[/b] - consultez les cartes des mondes visités dans cette partie.
+[*][b]Langue de l’interface[/b] - changez de langue sans redémarrer le jeu.
 [/list]
 
 [h2]Génération automatique des cartes[/h2]
@@ -41,17 +44,18 @@ Un problème ? Indiquez en commentaire le nom et la version du mod ainsi que les
 
 [h2]Commandes[/h2]
 [list]
-[*][b]F7[/b] – ouvrir ou fermer la carte du monde
-[*][b]Page préc. / Page suiv.[/b] – réduire ou augmenter le zoom de la mini-carte
-[*][b]Glisser avec le bouton gauche[/b] – déplacer la carte
-[*][b]Molette de la souris[/b] – régler le zoom de la carte
-[*][b]Double clic gauche[/b] – choisir une destination
-[*][b]Clic droit[/b] – effacer l’itinéraire
-[*][b]Entrée[/b] – lancer la course automatique après avoir fermé la carte, si elle est disponible
-[*][b]Ctrl + F[/b] – chercher un personnage
-[*][b]Shift + Clic gauche[/b] – ajouter ou modifier un repère
-[*][b]Shift + Clic droit[/b] – supprimer un repère
-[*][b]Échap[/b] – fermer le panneau ou la carte
+[*][b]F7[/b] - ouvrir ou fermer la carte du monde
+[*][b]Page préc. / Page suiv.[/b] - réduire ou augmenter le zoom de la mini-carte
+[*][b]Glisser avec le bouton gauche[/b] - déplacer la carte
+[*][b]Molette de la souris[/b] - régler le zoom de la carte
+[*][b]Double clic gauche[/b] - choisir une destination
+[*][b]Clic droit[/b] - effacer l’itinéraire
+[*][b]Entrée[/b] - lancer la course automatique après avoir fermé la carte, si elle est disponible
+[*][b]Ctrl + F[/b] - chercher un personnage
+[*][b]Chercher des objets[/b] - cliquez sur un résultat pour tracer un itinéraire ou choisissez [b]Plus proche[/b] pour rejoindre l’objet le plus près de vous
+[*][b]Shift + Clic gauche[/b] - ajouter ou modifier un repère
+[*][b]Shift + Clic droit[/b] - supprimer un repère
+[*][b]Échap[/b] - fermer le panneau ou la carte
 [/list]
 
 [h2]Paramètres[/h2]
