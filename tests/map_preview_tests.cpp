@@ -298,9 +298,6 @@ int main() {
             switch (i) {
             case 1: return "OTHER";
             case 2: return "NPC_KNOWSINFO";
-            case 3: return "PRINT_LEARNSTR1";
-            case 4: return "PRINT_LEARNDEX1";
-            case 6: return "INFO_ADDCHOICE";
             case 7: return "C_INFO.TRADE";
             case 8: return "NPC_HASITEMS";
             default: return {};
@@ -346,11 +343,43 @@ int main() {
         constexpr unsigned char comparison[]{64,3,0,0,0,64,2,0,0,0,7,60};
         check(!offered(write) && !offered(std::span(condition).first(7)) && offered(comparison),
             "Reject side effects and truncated operands; compare in Daedalus order");
-        constexpr unsigned char choices[]{65,3,0,0,0,62,6,0,0,0,76,25,0,0,0,65,4,0,0,0,62,6,0,0,0,60};
-        std::string skills;
-        services::lesson_choices(choices, name, [&](const char* skill) { skills += skill; });
-        check(skills == "Strength" && std::string_view(services::lesson("DIA_HARAD_TEACHSMITH")) == "Smithing" &&
-            !services::lesson("DIA_UNKNOWN_TEACH"), "Only recognized, unconditional lesson choices are shown");
+        constexpr unsigned char menu[]{
+            // Until the first level is learned, add its option and skip the alternative.
+            245,5,0,0,0,2, 76,36,0,0,0,
+            64,11,0,0,0, 65,3,0,0,0, 64,20,0,0,0, 62,6,0,0,0, 75,56,0,0,0,
+            64,11,0,0,0, 65,4,0,0,0, 64,20,0,0,0, 62,6,0,0,0,
+            // A non-training callback in the same menu must not appear.
+            64,11,0,0,0, 65,9,0,0,0, 64,21,0,0,0, 62,6,0,0,0, 60};
+        constexpr unsigned char callback[]{
+            67,1,0,0,0, 64,2,0,0,0, 64,1,0,0,0, 62,22,0,0,0, 60};
+        constexpr unsigned char back[]{60};
+        const auto resolve = [&](bool, int id) -> services::Function {
+            switch (id) {
+            case 1: return {"OTHER"};
+            case 6: return {"INFO_ADDCHOICE"};
+            case 20: return {"UNRELATED_MOD_FUNCTION_NAME", callback};
+            case 21: return {"BACK", back};
+            case 22: return {"NPC_SETTALENTSKILL"};
+            default: return {};
+            }
+        };
+        const auto text = [](int id, unsigned) -> std::string {
+            if (id == 3) return "Mod craft II";
+            if (id == 4) return "Mod craft I";
+            return "Back";
+        };
+        const auto guard = [&](services::Code code) { return services::evaluate(code, name, read, query, -1, trade); };
+        const auto inspect = [&](services::Code code) {
+            services::Lessons lessons;
+            int budget = 100;
+            services::inspect_lessons({"OPEN_CRAFT_MENU", code}, 11, resolve, text, guard, lessons, budget);
+            return lessons.choices;
+        };
+        learned = 0;
+        check(inspect(menu) == std::vector<std::string>{"Mod craft I"}, "Only the available mod lesson is named");
+        learned = 1;
+        check(inspect(menu) == std::vector<std::string>{"Mod craft II"}, "Already learned choice is replaced by the next one");
+        check(inspect(std::span(menu).subspan(1)).empty(), "Unknown conditions do not expose guarded lessons");
     }
     {
         // Indexed reference, insert with a literal waypoint, then a visual

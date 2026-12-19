@@ -30,6 +30,7 @@ constexpr std::array marker_colors{
 
 std::vector<MapNpc> npcs;
 std::unordered_map<std::string, Vec3> waypoints;
+std::unordered_map<int, int> dialogue_functions;
 constexpr ULONGLONG refresh_ms = 200;
 ULONGLONG sampled_at{};
 bool roster_logged{};
@@ -296,6 +297,9 @@ std::vector<std::string> map_npc_services(const MapNpc& npc) {
     const auto* infos = ogame->infoman->infoList.next;
     const auto query = [&](std::string_view key, int arg) -> std::optional<int> {
         if (key == "C_NPC.GUILD") return player->guild;
+        if (key == "C_NPC.AIVAR" && valid_ai_variable(*player, arg)) return player->aiscriptvars[arg];
+        if (key == "C_NPC.ATTRIBUTE" && arg >= 0 && arg < int(std::size(player->attribute)))
+            return player->attribute[arg];
         if (key == "NPC_HASITEMS") {
             auto* item = symbol_at(arg);
             if (item && item->type == zPAR_TYPE_INSTANCE) return player->inventory2.GetAmount(arg);
@@ -306,9 +310,46 @@ std::vector<std::string> map_npc_services(const MapNpc& npc) {
                 if (it->data && it->data->instance == arg) return it->data->told;
         return {};
     };
-    const auto add = [&](const char* skill) {
-        auto line = std::string(tr("Training")) + ": " + tr(skill);
+    const auto add = [&](std::string_view skill) {
+        if (skill.empty()) return;
+        auto line = std::string(tr("Training")) + ": ";
+        line += skill;
         if (std::ranges::find(rows, line) == rows.end()) rows.push_back(std::move(line));
+    };
+    const auto resolve = [&](bool address, int arg) -> minimap::services::Function {
+        if (address) {
+            if (dialogue_functions.empty()) {
+                const int count = parser->symtab.table.GetNumInList();
+                for (int i = 0; i < count; ++i) {
+                    auto* symbol = symbol_at(i);
+                    if (!symbol || symbol->type != zPAR_TYPE_FUNC || instructions(symbol).empty()) continue;
+                    int start{};
+                    symbol->GetStackPos(start, 0);
+                    dialogue_functions.try_emplace(start, i);
+                }
+            }
+            auto it = dialogue_functions.find(arg);
+            if (it == dialogue_functions.end()) return {};
+            arg = it->second;
+        }
+        auto* symbol = symbol_at(arg);
+        if (!symbol) return {};
+        int start{};
+        const auto code = symbol->type == zPAR_TYPE_FUNC ? instructions(symbol) : minimap::services::Code{};
+        if (!code.empty()) symbol->GetStackPos(start, 0);
+        return {name(arg), code, start, (symbol->flags & zPAR_FLAG_RETURN) != 0, symbol->ele != 0};
+    };
+    const auto text = [](int arg, unsigned index) -> std::string {
+        auto* symbol = symbol_at(arg);
+        if (!symbol || symbol->type != zPAR_TYPE_STRING || !(symbol->flags & zPAR_FLAG_CONST) ||
+            (symbol->flags & zPAR_FLAG_CLASSVAR) || index >= symbol->ele) return {};
+        zSTRING value;
+        symbol->GetValue(value, int(index));
+        return value.ToChar() ? value.ToChar() : "";
+    };
+    const auto guard = [&](minimap::services::Code code) {
+        bool ignored{};
+        return minimap::services::evaluate(code, name, read, query, -1, ignored);
     };
     bool trade{};
     for (auto* it = infos; it; it = it->next) {
@@ -319,15 +360,15 @@ std::vector<std::string> map_npc_services(const MapNpc& npc) {
         auto* condition = symbol_at(info->pd.conditions);
         if (!condition || condition->type != zPAR_TYPE_FUNC ||
             !minimap::services::available(instructions(condition), name, read, query, info->instance, offers_trade)) continue;
-        if (offers_trade) {
-            trade = true;
-            continue;
-        }
-        const auto dialog = name(info->instance);
-        if (info->pd.important || dialog.find("_TEACH") == std::string_view::npos) continue;
-        if (const auto* skill = minimap::services::lesson(dialog)) add(skill);
-        else if (auto* action = symbol_at(info->pd.information); action && action->type == zPAR_TYPE_FUNC)
-            minimap::services::lesson_choices(instructions(action), name, add);
+        trade |= offers_trade;
+        if (info->pd.important) continue;
+        minimap::services::Lessons lessons;
+        int budget = 1024;
+        minimap::services::inspect_lessons(resolve(false, info->pd.information), info->instance,
+            resolve, text, guard, lessons, budget);
+        for (const auto& title : lessons.choices) add(title);
+        if (lessons.teaches && lessons.choices.empty())
+            if (const auto* title = info->pd.description.ToChar()) add(title);
     }
     if (trade) rows.insert(rows.begin(), tr("Trade"));
     return rows;
@@ -335,6 +376,7 @@ std::vector<std::string> map_npc_services(const MapNpc& npc) {
 
 void reset_map_npcs() noexcept {
     attitude_scripts.reset();
+    dialogue_functions.clear();
     npcs.clear();
     waypoints.clear();
     sampled_at = 0;
