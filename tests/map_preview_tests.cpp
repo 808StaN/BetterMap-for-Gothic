@@ -359,6 +359,12 @@ int main() {
             65,31,0,0,0, 65,33,0,0,0, 16, 76,50,0,0,0,
             65,32,0,0,0, 65,36,0,0,0, 70, 75,50,0,0,0,
             65,36,0,0,0, 65,37,0,0,0, 70, 60};
+        constexpr unsigned char level_menu[]{
+            65,51,0,0,0, 9,
+            65,52,0,0,0, 65,51,0,0,0, 64,50,0,0,0, 61,53,0,0,0, 65,54,0,0,0, 70,
+            64,11,0,0,0, 65,54,0,0,0, 64,55,0,0,0, 62,6,0,0,0, 60};
+        constexpr unsigned char learn_level[]{
+            67,1,0,0,0, 65,56,0,0,0, 64,2,0,0,0, 62,22,0,0,0, 60};
         const auto resolve = [&](bool, int id) -> services::Function {
             switch (id) {
             case 1: return {"OTHER"};
@@ -377,15 +383,20 @@ int main() {
             case 41: return {"NPC_GETINVITEM", {}, 0, true};
             case 42: return {"ITEM"};
             case 43: return {"C_ITEM.NAME"};
+            case 50: return {"MAKE_LEVEL_MENU", level_menu, 0, false, 1};
+            case 53: return {"STR_FORMAT_II", {}, 0, true};
+            case 55: return {"SELECT_LEVEL", learn_level};
             default: return {};
             }
         };
-        const auto text = [](int id, unsigned, bool item = false) -> std::string {
-            if (item) return id == 50 ? "Mod potion" : "";
+        const auto text = [](int id, unsigned, services::TextSource source = services::TextSource::literal) -> std::string {
+            if (source == services::TextSource::item) return id == 50 ? "Mod potion" : "";
+            if (source == services::TextSource::talent) return id == 56 ? "Polearm" : "";
             if (id == 3) return "Mod craft II";
             if (id == 4) return "Mod craft I";
             if (id == 9) return "Back";
             if (id == 32) return "Mod skill";
+            if (id == 52) return "Level %i: %i gold";
             return {};
         };
         const auto guard = [&](services::Code code, const auto& integers) {
@@ -419,8 +430,12 @@ int main() {
             65,44,0,0,0, 65,46,0,0,0, 64,27,0,0,0, 62,6,0,0,0, 60};
         check(inspect(item_menu) == std::vector<std::string>{"Mod potion"},
             "Read item recipe labels and dialog IDs assigned while building the menu");
+        constexpr unsigned char level_action[]{64,2,0,0,0, 61,50,0,0,0, 60};
+        check(inspect(level_action) == std::vector<std::string>{"Polearm - Level 2"},
+            "Read a level passed to a menu helper and name the talent it teaches");
         check(services::lesson_title("Bow +5 (Cost: 5 LP)") == "Bow +5" &&
             services::lesson_title("Kowalstwo - zielony. Koszt: 5 PN") == "Kowalstwo - zielony" &&
+            services::lesson_title("(NAUKA: TAUNT - 25 PN, 500 gold)") == "TAUNT" &&
             services::lesson_title("Sword (level II)") == "Sword (level II)", "Strip prices, not level and effect");
         const auto teaches = [&](services::Code action, services::Code prerequisite = {}) {
             services::Lessons lessons;

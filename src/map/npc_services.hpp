@@ -119,7 +119,7 @@ struct Function {
     Code code;
     int start{};
     bool returns{};
-    bool takes_arguments{};
+    unsigned parameters{};
     std::optional<int> constant;
 };
 
@@ -130,17 +130,39 @@ struct Lessons {
 
 struct MenuValues {
     std::unordered_map<int, int> integers;
-    std::unordered_map<int, std::string> strings;
+    struct Label {
+        std::string text;
+        bool needs_skill{};
+    };
+    std::unordered_map<int, Label> strings;
     int item{-1};
 };
 
-inline std::string_view lesson_title(std::string_view label) {
+enum class TextSource { literal, item, talent, dialogue };
+
+inline std::string_view lesson_title(std::string_view label, std::string_view training = "Nauka") {
+    const auto ascii_lower = [](char ch) { return ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch; };
+    const bool wrapped = label.size() > 2 && label.front() == '(' && label.back() == ')';
+    const auto inside = wrapped ? label.substr(1, label.size() - 2) : label;
+    const auto prefix = inside.find(": ");
+    if (prefix == training.size() && std::ranges::equal(inside.substr(0, prefix), training,
+            [&](char a, char b) { return ascii_lower(a) == ascii_lower(b); }))
+        label = inside.substr(prefix + 2);
     // Keep parenthetical skill details unless the suffix is explicitly labelled as a price.
     constexpr std::string_view markers[]{" (koszt:", " (Koszt:", ". koszt:", ". Koszt:", " koszt:", " Koszt:",
         " (cost:", " (Cost:", ". cost:", ". Cost:", " (Kosten:", ". Kosten:"};
     for (const auto marker : markers) {
         const auto start = label.find(marker);
         if (start != std::string_view::npos) label = label.substr(0, start);
+    }
+    const auto dash = label.rfind(" - ");
+    if (dash != std::string_view::npos) {
+        const auto suffix = label.substr(dash + 3);
+        if (!suffix.empty() && suffix.front() >= '0' && suffix.front() <= '9' &&
+            (suffix.find(" punkt") != std::string_view::npos || suffix.find(" sztuk") != std::string_view::npos ||
+                suffix.find(" PN") != std::string_view::npos || suffix.find(" LP") != std::string_view::npos ||
+                suffix.find(" gold") != std::string_view::npos))
+            label = label.substr(0, dash);
     }
     return label;
 }
@@ -171,7 +193,7 @@ inline bool teaching_function(std::string_view name, std::string_view actor = {}
     return name.starts_with("B_TEACHPLAYER") || name == "B_TEACHMAGICCIRCLE" || name == "B_TEACHTHIEFTALENT" ||
         name == "B_TEACHATTRIBUTEPOINTS" || name.starts_with("B_TEACHATTRIBUTEPOINTS_") ||
         name == "B_TEACHFIGHTTALENTPERCENT" || name.starts_with("B_TEACHFIGHTTALENTPERCENT_") ||
-        ((actor == "OTHER" || actor == "HERO") &&
+        ((actor == "OTHER" || actor == "HERO" || actor.ends_with(".STUDENT")) &&
             (name == "NPC_SETTALENTSKILL" || name == "NPC_SETTALENTVALUE" ||
                 name == "B_GIVESKILL" || name == "B_BUYATTRIBUTEPOINTS"));
 }
@@ -289,7 +311,8 @@ bool raises_actor_stat(Code code, Resolve& resolve, int& budget) {
 }
 
 template<class Resolve>
-bool calls_teaching(Function action, Code prerequisite, Resolve& resolve, int& budget, bool helper = false) {
+bool calls_teaching(Function action, Code prerequisite, Resolve& resolve, int& budget, int depth = 0,
+        int* talent = nullptr) {
     // The option is already visible. Read its action for learning evidence, including the paid branch.
     auto code = action.code;
     auto statement = code;
@@ -309,21 +332,26 @@ bool calls_teaching(Function action, Code prerequisite, Resolve& resolve, int& b
             Instruction first;
             const auto actor = next_instruction(arguments, first) && first.op == 67 ?
                 resolve(false, first.arg).name : std::string_view{};
-            if (teaching_function(callee.name, actor)) return true;
+            if (teaching_function(callee.name, actor)) {
+                Instruction skill;
+                if (talent && callee.name == "NPC_SETTALENTSKILL" && next_instruction(arguments, skill) && skill.op == 65)
+                    *talent = skill.arg;
+                return true;
+            }
             if (spent_learning_points && (callee.name == "NPC_CHANGEATTRIBUTE" ||
                 callee.name == "B_RAISEATTRIBUTE" || callee.name == "RAISE_HITCHANCE")) return true;
-            if (spent_learning_points && callee.takes_arguments && !callee.code.empty()) {
+            if (spent_learning_points && callee.parameters && !callee.code.empty()) {
                 const int limit = (std::min)(budget, 64);
                 int remaining = limit;
                 const bool raises = raises_actor_stat(callee.code, resolve, remaining);
                 budget -= limit - remaining;
                 if (raises) return true;
             }
-            if (!helper && callee.takes_arguments && (actor == "SELF" || actor == "HERO" || actor == "OTHER") &&
-                !callee.code.empty()) {
+            if (depth < 2 && callee.parameters && !callee.code.empty() &&
+                (actor == "SELF" || actor == "HERO" || actor == "OTHER" || actor.ends_with(".STUDENT"))) {
                 const int limit = (std::min)(budget, 240);
                 int remaining = limit;
-                const bool teaches = calls_teaching(callee, prerequisite, resolve, remaining, true);
+                const bool teaches = calls_teaching(callee, prerequisite, resolve, remaining, depth + 1, talent);
                 budget -= limit - remaining;
                 if (teaches) return true;
             }
@@ -347,15 +375,24 @@ bool calls_teaching(Function action, Code prerequisite, Resolve& resolve, int& b
 template<class Resolve, class Text, class Condition>
 void inspect_lessons(Function action, int dialog, Resolve& resolve, Text& text, Condition& condition,
         Lessons& result, int& budget, MenuValues& values, Code prerequisite = {}, int depth = 0,
-        bool callback = false) {
+        bool callback = false, std::span<const int> arguments = {}) {
     // shortcut: inspect bounded, forward-only paths; stop when a guard needs unsupported script state.
     if (depth == 6) return;
     auto code = action.code;
+    for (auto arg = arguments.rbegin(); arg != arguments.rend(); ++arg) {
+        Instruction target, assignment;
+        if (budget < 2 || !next_instruction(code, target) || target.op != 65 ||
+            !next_instruction(code, assignment) || assignment.op != 9) return;
+        budget -= 2;
+        values.integers[target.arg] = *arg;
+    }
     auto statement = code;
     Code active_guard;
     int guard_end{};
     bool spent_learning_points{};
     Instruction first, label, previous;
+    std::string returned_level;
+    unsigned returned_level_end{};
     const auto number = [&](Instruction op) -> std::optional<int> {
         if (op.op == 64) return op.arg;
         if (op.op != 65) return {};
@@ -400,28 +437,37 @@ void inspect_lessons(Function action, int dialog, Resolve& resolve, Text& text, 
             } else if (callee.name == "INFO_ADDCHOICE" && number(first) == dialog &&
                     (label.op == 65 || label.op == 245) &&
                     (tokens == 3 || (formatted_label_end && tokens == formatted_label_end + 1))) {
-                auto title = text(label.arg, label.index);
+                MenuValues::Label title{text(label.arg, label.index)};
                 const auto local_text = values.strings.find(label.arg);
                 if (label.op == 65 && local_text != values.strings.end()) title = local_text->second;
-                if (title.empty() && label.op == 65 && label.arg == generated.output)
-                    title = std::move(generated.title);
+                if (title.text.empty() && label.op == 65 && label.arg == generated.output)
+                    title.text = std::move(generated.title);
                 const auto callback_id = number(previous);
-                if (!title.empty() && callback_id) {
+                if (!title.text.empty() && callback_id) {
                     Lessons choice;
                     const auto selection = resolve(false, *callback_id);
                     const auto requirement = active_guard.empty() ? prerequisite : active_guard;
-                    choice.teaches = calls_teaching(selection, requirement, resolve, budget);
+                    int talent = -1;
+                    choice.teaches = calls_teaching(selection, requirement, resolve, budget, 0,
+                        title.needs_skill ? &talent : nullptr);
                     if (!choice.teaches) {
                         auto selection_values = values;
                         inspect_lessons(selection, dialog, resolve, text, condition, choice, budget, selection_values,
                             requirement, depth + 1, true);
                     }
-                    if (choice.teaches) result.choices.push_back(std::move(title));
+                    if (choice.teaches && title.needs_skill) {
+                        auto skill = text(talent, 0, TextSource::talent);
+                        if (skill.empty()) skill = text(dialog, 0, TextSource::dialogue);
+                        if (skill.empty()) title.text.clear();
+                        else title.text = skill + " - " + title.text;
+                    }
+                    if (choice.teaches && !title.text.empty()) result.choices.push_back(std::move(title.text));
                     for (auto& nested : choice.choices) result.choices.push_back(std::move(nested));
                 }
-            } else if (tokens == 3 && label.op == 64 && label.arg > 0 && !callee.code.empty()) {
-                if (const auto key = number(first)) {
-                    generated = generated_lesson_label(callee, *key, label.arg, resolve, text, budget);
+            } else {
+                if (tokens == 3 && label.op == 64 && label.arg > 0 && !callee.code.empty()) {
+                    if (const auto key = number(first))
+                        generated = generated_lesson_label(callee, *key, label.arg, resolve, text, budget);
                     if (generated.output >= 0) {
                         statement = code;
                         first = label = previous = {};
@@ -429,16 +475,42 @@ void inspect_lessons(Function action, int dialog, Resolve& resolve, Text& text, 
                         continue;
                     }
                 }
-            } else if (!callee.returns && !callee.takes_arguments) {
-                inspect_lessons(callee, dialog, resolve, text, condition, result, budget, values,
-                    active_guard.empty() ? prerequisite : active_guard, depth + 1, callback);
-                if (callback && result.teaches) return;
+                std::array<int, 8> bound{};
+                if (!callee.returns && callee.parameters <= bound.size()) {
+                    auto actual = statement.first(statement.size() - before.size());
+                    std::size_t count{};
+                    for (Instruction op; count < callee.parameters && next_instruction(actual, op); ++count) {
+                        const auto value = number(op);
+                        if (!value) break;
+                        bound[count] = *value;
+                    }
+                    if (count == callee.parameters && actual.empty())
+                        inspect_lessons(callee, dialog, resolve, text, condition, result, budget, values,
+                            active_guard.empty() ? prerequisite : active_guard, depth + 1, callback,
+                            std::span(bound).first(count));
+                    if (callback && result.teaches) return;
+                }
             }
             if (callee.returns) {
                 // A simple constant label or the standard label/LP-cost formatter.
                 previous = current;
                 ++tokens;
                 if (callee.name.starts_with("B_BUILDLEARNSTRING")) formatted_label_end = tokens;
+                if (callee.name.starts_with("STR_FORMAT_") && first.op == 65) {
+                    // Keep the first field of a paid-level caption; the remaining fields are prices.
+                    const auto format = text(first.arg, 0);
+                    const auto end = format.find(':');
+                    const auto value = number(label);
+                    if (value && end != std::string::npos && format.find('%', end) != std::string::npos) {
+                        auto caption = format.substr(0, end);
+                        const auto slot = caption.find('%');
+                        if (slot != std::string::npos && caption.substr(slot, 2) == "%i" &&
+                            caption.find('%', slot + 2) == std::string::npos) {
+                            returned_level = caption.replace(slot, 2, std::to_string(*value));
+                            returned_level_end = tokens;
+                        }
+                    }
+                }
                 continue;
             }
         } else if (current.op == 9 || current.op == 20) {
@@ -456,15 +528,16 @@ void inspect_lessons(Function action, int dialog, Resolve& resolve, Text& text, 
             }
         } else if (current.op == 70 && previous.op == 65) {
             auto& target = values.strings[previous.arg];
-            target.clear();
+            target = {};
             if (tokens == 3 && first.op == 80 && label.op == 65 && values.item >= 0 &&
                 resolve(false, first.arg).name == "ITEM" && resolve(false, label.arg).name == "C_ITEM.NAME") {
-                target = text(values.item, 0, true);
+                target.text = text(values.item, 0, TextSource::item);
                 values.item = -1;
             } else if (tokens == 2 && first.op == 65 && first.arg != previous.arg) {
                 const auto source = values.strings.find(first.arg);
-                target = source == values.strings.end() ? text(first.arg, 0) : source->second;
-            }
+                target = source == values.strings.end() ? MenuValues::Label{text(first.arg, 0)} : source->second;
+            } else if (returned_level_end && tokens == returned_level_end + 1)
+                target = {std::move(returned_level), true};
         } else if (!(current.op >= 19 && current.op <= 22) &&
                 !(current.op >= 70 && current.op <= 74)) {
             if (tokens == 0) first = current;
@@ -476,6 +549,8 @@ void inspect_lessons(Function action, int dialog, Resolve& resolve, Text& text, 
         statement = code;
         first = label = previous = {};
         tokens = formatted_label_end = 0;
+        returned_level = {};
+        returned_level_end = 0;
         generated = {};
     }
 }

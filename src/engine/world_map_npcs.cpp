@@ -305,14 +305,20 @@ std::vector<std::string> map_npc_services(const MapNpc& npc) {
             auto* item = symbol_at(arg);
             if (item && item->type == zPAR_TYPE_INSTANCE) return player->inventory2.GetAmount(arg);
         }
-        if (key == "NPC_GETTALENTSKILL" && arg >= 0 && arg < NPC_TAL_MAX) return player->GetTalentSkill(arg);
+        if (key == "NPC_GETTALENTSKILL" && arg >= 0) {
+            if (arg < NPC_TAL_MAX) return player->GetTalentSkill(arg);
+            for (int i = 0; i < player->talents.GetNumInList(); ++i) {
+                const auto* talent = player->talents[i];
+                if (talent && int(talent->m_talent) == arg) return talent->m_skill;
+            }
+        }
         if (key == "NPC_KNOWSINFO")
             for (auto* it = infos; it; it = it->next)
                 if (it->data && it->data->instance == arg) return it->data->told;
         return {};
     };
     const auto add = [&](std::string_view skill) {
-        skill = minimap::services::lesson_title(skill);
+        skill = minimap::services::lesson_title(skill, tr("Training"));
         if (skill.empty()) return;
         auto line = std::string(tr("Training")) + ": ";
         line += skill;
@@ -340,10 +346,33 @@ std::vector<std::string> map_npc_services(const MapNpc& npc) {
         const auto code = symbol->type == zPAR_TYPE_FUNC ? instructions(symbol) : minimap::services::Code{};
         if (!code.empty()) symbol->GetStackPos(start, 0);
         const auto constant = (symbol->flags & zPAR_FLAG_CONST) && symbol->ele == 1 ? read(arg, 0) : std::nullopt;
-        return {name(arg), code, start, (symbol->flags & zPAR_FLAG_RETURN) != 0, symbol->ele != 0, constant};
+        return {name(arg), code, start, (symbol->flags & zPAR_FLAG_RETURN) != 0, symbol->ele, constant};
     };
-    const auto text = [](int arg, unsigned index, bool item = false) {
-        return item ? map_script::item_name(arg) : map_script::literal_string(arg, index);
+    const auto text = [&](int arg, unsigned index,
+            minimap::services::TextSource source = minimap::services::TextSource::literal) -> std::string {
+        using Source = minimap::services::TextSource;
+        if (source == Source::item) return map_script::item_name(arg);
+        if (source == Source::talent) {
+            constexpr std::string_view prefix = "NPC_TALENT_";
+            const auto symbol = name(arg);
+            if (!symbol.starts_with(prefix)) return {};
+            std::string key = "NAME_";
+            key += symbol.substr(prefix.size());
+            auto title = map_script::literal_string(parser->GetIndex(zSTRING(key.c_str())));
+            if (!title.empty()) return title;
+            const int talent = script_int(arg);
+            if (talent >= 0)
+                return map_script::literal_string(parser->GetIndex(zSTRING("TXT_TALENTS")), unsigned(talent));
+            return {};
+        }
+        if (source == Source::dialogue) {
+            for (auto* it = infos; it; it = it->next)
+                if (it->data && it->data->instance == arg)
+                    if (const auto* label = it->data->pd.description.ToChar())
+                        return std::string(minimap::services::lesson_title(label, tr("Training")));
+            return {};
+        }
+        return map_script::literal_string(arg, index);
     };
     const auto guard = [&](minimap::services::Code code, const auto& integers) {
         const auto read_menu = [&](int id, int index) -> std::optional<int> {
