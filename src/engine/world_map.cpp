@@ -205,6 +205,7 @@ struct NpcMarker {
 std::vector<NpcMarker> npc_markers;
 std::optional<MapNpcId> hovered_npc;
 ULONGLONG npc_hover_since{};
+std::vector<std::string> hovered_services;
 WorldMapRoute route;
 std::vector<Point> route_line;
 std::vector<std::size_t> route_waypoint_samples;
@@ -1951,6 +1952,9 @@ void update_npc_hover(ULONGLONG now, bool over_ui) {
     if (hit != hovered_npc) {
         hovered_npc = hit;
         npc_hover_since = now;
+        hovered_services.clear();
+        if (hit && !live)
+            if (const auto* npc = displayed_npc(*hit)) hovered_services = map_npc_services(*npc);
     }
 }
 
@@ -2051,7 +2055,12 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
         }
     }
     const std::string_view label = group ? std::string_view{group_names} : std::string_view{npc->name};
-    const auto quantity = group ? std::string(tr("Quantity")) + ": " + std::to_string(group->others.size() + 1) : std::string{};
+    std::vector<std::string> attributes;
+    if (group) attributes.push_back(std::string(tr("Quantity")) + ": " + std::to_string(group->others.size() + 1));
+    else if (!live) {
+        if (!npc->guild.empty()) attributes.push_back(npc->guild);
+        if (npc->max_hp > 0) attributes.push_back(std::to_string(npc->hp) + " / " + std::to_string(npc->max_hp) + " HP");
+    }
     char details[32];
     std::snprintf(details, sizeof(details), "%.0f m", npc_distance(*npc));
     if (live) std::snprintf(details, sizeof(details), "%s", tr("Last seen"));
@@ -2062,15 +2071,22 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     const int font_height = font->GetFontY();
     const int available_width = int(port.width()) - 2 - 2 * tooltip_horizontal_padding;
     const int available_height = int(port.height()) - 2 - 2 * tooltip_vertical_padding;
-    const int details_width = (std::max)(text_width(font, details), text_width(font, quantity));
-    const int details_height = (group ? 2 : 1) * font_height + distance_gap;
-    if (font_height <= 0 || available_width < details_width || available_height < font_height + details_height) return;
+    int details_width = text_width(font, details);
+    if (font_height <= 0 || available_width < details_width || available_height < 2 * font_height + distance_gap) return;
+    while (!attributes.empty() && available_height < (2 + int(attributes.size())) * font_height + distance_gap)
+        attributes.pop_back();
+    for (const auto& line : attributes) details_width = (std::max)(details_width, text_width(font, line));
+    const int details_height = (1 + int(attributes.size())) * font_height + distance_gap;
+    constexpr int divider_gap = 13, bullet_width = 13;
+    const int room = available_height - (std::max)(portrait_size, font_height + details_height) - divider_gap;
+    const int services = group || live || room <= 0 ? 0 : (std::min)(int(hovered_services.size()), room / font_height);
+    const int footer = services ? divider_gap + services * font_height : 0;
 
     const int image_width = (std::max)(1, int(std::lround(portrait_size * width_ratio)));
     int portrait_width = portrait_size ? image_width + tooltip_portrait_gap : 0;
     int text_limit = available_width - portrait_width;
     auto lines = wrap_map_text(*font, label, text_limit);
-    const auto max_name_lines = std::size_t((available_height - details_height) / font_height);
+    const auto max_name_lines = std::size_t((available_height - details_height - footer) / font_height);
     if (portrait_width && (text_limit < details_width || lines.size() > max_name_lines)) {
         portrait_size = portrait_width = 0;
         text_limit = available_width;
@@ -2088,9 +2104,13 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     }
     int content_width = details_width;
     for (const auto line : lines) content_width = (std::max)(content_width, text_width(font, line));
-    const int width = 2 * tooltip_horizontal_padding + portrait_width + (std::min)(content_width, text_limit);
+    int inner_width = portrait_width + (std::min)(content_width, text_limit);
+    for (int i = 0; i < services; ++i)
+        inner_width = (std::max)(inner_width, (std::min)(available_width, bullet_width + text_width(font, hovered_services[i])));
+    const int width = 2 * tooltip_horizontal_padding + inner_width;
     const int text_height = int(lines.size()) * font_height + details_height;
-    const int height = 2 * tooltip_vertical_padding + (std::max)(text_height, portrait_size);
+    const int header = 2 * tooltip_vertical_padding + (std::max)(text_height, portrait_size);
+    const int height = header + footer;
     constexpr int cursor_gap = 15;
     const int left = std::clamp(int(cursor.x) + cursor_gap + width < port.right ?
         int(cursor.x) + cursor_gap : int(cursor.x) - cursor_gap - width, int(port.left) + 1, int(port.right) - width - 1);
@@ -2102,21 +2122,31 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     fill({card.left + 1, card.top + 1, card.right - 1, card.bottom - 1}, shadow);
     zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
     if (portrait_size) {
-        const double x = card.left + tooltip_horizontal_padding, y = std::floor(card.top + (height - portrait_size) / 2.0);
+        const double x = card.left + tooltip_horizontal_padding, y = std::floor(card.top + (header - portrait_size) / 2.0);
         const MapRect image{x, y, x + image_width, y + portrait_size};
         quad(portrait->texture, image, portrait->uv, untinted);
     }
     const int x = left + tooltip_horizontal_padding + portrait_width, right = left + width - tooltip_horizontal_padding;
-    int y = top + (height - text_height) / 2;
+    int y = top + (header - text_height) / 2;
     for (const auto line : lines) {
         draw_text(font, x, y, line, gold, right);
         y += font_height;
     }
-    if (group) {
-        draw_text(font, x, y, quantity, ivory, right);
+    for (const auto& line : attributes) {
+        draw_text(font, x, y, line, ivory, right);
         y += font_height;
     }
     draw_text(font, x, y + distance_gap, details, ivory, right);
+    if (!services) return;
+    const double start = card.left + tooltip_horizontal_padding;
+    y = top + header - tooltip_vertical_padding + divider_gap;
+    fill({start, y - 7.0, double(right), y - 6.0}, brass);
+    for (int i = 0; i < services; ++i, y += font_height) {
+        const double mid = y + font_height / 2;
+        draw_triangle({start, mid}, {start + 4, mid - 4}, {start + 8, mid}, gold);
+        draw_triangle({start, mid}, {start + 8, mid}, {start + 4, mid + 4}, gold);
+        draw_text(font, int(start) + bullet_width, y, hovered_services[i], ivory, right);
+    }
 }
 
 void draw_checkbox(double x, double y, bool checked) {

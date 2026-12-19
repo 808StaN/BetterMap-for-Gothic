@@ -2,6 +2,7 @@
 #include <ZenGin/zGothicAPI.h>
 
 #include "engine/world_map_items.hpp"
+#include "engine/map_script.hpp"
 #include "engine/exploration.hpp"
 #include "engine/world_map.hpp"
 #include "localization/language.hpp"
@@ -37,20 +38,8 @@ namespace script = minimap::treasure;
 static_assert(script::push_int == zPAR_TOK_PUSHINT && script::push_var == zPAR_TOK_PUSHVAR &&
     script::external == zPAR_TOK_CALLEXTERN && script::assign_string == zPAR_TOK_ASSIGNSTR);
 
-zCPar_Symbol* symbol_at(int index) {
-    return parser && index >= 0 && index < parser->symtab.table.GetNumInList() ? parser->GetSymbol(index) : nullptr;
-}
-
-std::span<const unsigned char> instructions(zCPar_Symbol* symbol) {
-    if (!symbol || (symbol->type != zPAR_TYPE_FUNC && symbol->type != zPAR_TYPE_INSTANCE &&
-            symbol->type != zPAR_TYPE_PROTOTYPE) ||
-            !(symbol->flags & zPAR_FLAG_CONST) || (symbol->flags & (zPAR_FLAG_EXTERNAL | zPAR_FLAG_CLASSVAR))) return {};
-    int start = -1;
-    symbol->GetStackPos(start, 0);
-    const auto& code = parser->stack;
-    if (!code.stack || start < 0 || start >= code.stacksize) return {};
-    return {code.stack + start, std::size_t((std::min)(code.stacksize - start, 16384))};
-}
+using map_script::symbol_at;
+using map_script::instructions;
 
 std::string literal(int index) {
     auto* symbol = symbol_at(index);

@@ -5,6 +5,7 @@
 #include <compare>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace BETTERMAP_ENGINE_NAMESPACE {
 class oCWorld;
@@ -29,6 +30,9 @@ struct MapNpc {
     MapNpcAttitude attitude = MapNpcAttitude::neutral;
     std::uint64_t portrait_key{}; // Content key in a saved roster; never an engine address.
     std::string script_instance;
+    std::string guild;
+    int hp{}, max_hp{};
+    bool can_talk{};
 
     bool hostile() const noexcept { return attitude == MapNpcAttitude::hostile; }
     minimap::Point on_map() const { return {position.x, -position.z}; }
@@ -36,6 +40,7 @@ struct MapNpc {
 };
 
 bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force = false);
+std::vector<std::string> map_npc_services(const MapNpc& npc);
 void reset_map_npcs() noexcept;
 std::span<const MapNpc> map_npcs() noexcept;
 bool map_npc_category_visible(bool hostile) noexcept;

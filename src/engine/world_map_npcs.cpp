@@ -4,6 +4,9 @@
 #include "core/log.hpp"
 #include "engine/world_map.hpp"
 #include "engine/world_map_npcs.hpp"
+#include "engine/map_script.hpp"
+#include "localization/language.hpp"
+#include "map/npc_services.hpp"
 #include "engine/world_map_portrait.hpp"
 #include "map/npc_navigation.hpp"
 
@@ -243,6 +246,14 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force) {
         const auto previous = home && prior && !prior->approximate ? prior->position : *position;
         next.push_back({id, text, std::move(key), *position, previous, !home,
             attitude_to_hero(*npc, hero, scripts, bandit_disguise)});
+        auto& entry = next.back();
+        entry.hp = npc->attribute[NPC_ATR_HITPOINTS];
+        entry.max_hp = npc->attribute[NPC_ATR_HITPOINTSMAX];
+        if (npc->IsHuman()) {
+            const auto guild = npc->GetGuildName();
+            if (const char* label = guild.ToChar()) entry.guild = label;
+            entry.can_talk = !entry.hostile() && !npc->IsUnconscious();
+        }
         if (prior) next.back().script_instance = prior->script_instance;
         else if (id.instance >= 0) {
             const auto symbol = npc->GetInstanceName();
@@ -263,6 +274,56 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force) {
         roster_logged = true;
     }
     return true;
+}
+
+std::vector<std::string> map_npc_services(const MapNpc& npc) {
+    using bettermap::language::tr;
+    using map_script::symbol_at;
+    using map_script::instructions;
+    std::vector<std::string> rows;
+    if (!npc.can_talk || npc.id.instance < 0 || !parser || !player || !ogame || !ogame->infoman) return rows;
+    const auto name = [](int i) -> std::string_view {
+        auto* symbol = symbol_at(i);
+        return symbol && symbol->name.ToChar() ? symbol->name.ToChar() : "";
+    };
+    const auto read = [](int i, int index) -> std::optional<int> {
+        auto* symbol = symbol_at(i);
+        if (!symbol || symbol->type != zPAR_TYPE_INT || (symbol->flags & zPAR_FLAG_CLASSVAR) ||
+            index < 0 || index >= int(symbol->ele)) return {};
+        int value{};
+        symbol->GetValue(value, index);
+        return value;
+    };
+    const auto* infos = ogame->infoman->infoList.next;
+    const auto query = [&](std::string_view key, int arg) -> std::optional<int> {
+        if (key == "C_NPC.GUILD") return player->guild;
+        if (key == "NPC_GETTALENTSKILL" && arg >= 0 && arg < NPC_TAL_MAX) return player->GetTalentSkill(arg);
+        if (key == "NPC_KNOWSINFO")
+            for (auto* it = infos; it; it = it->next)
+                if (it->data && it->data->instance == arg) return it->data->told;
+        return {};
+    };
+    const auto add = [&](const char* skill) {
+        auto line = std::string(tr("Training")) + ": " + tr(skill);
+        if (std::ranges::find(rows, line) == rows.end()) rows.push_back(std::move(line));
+    };
+    bool trade{};
+    for (auto* it = infos; it; it = it->next) {
+        const auto* info = it->data;
+        if (!info || info->pd.npc != npc.id.instance || info->pd.important ||
+            (info->told && !info->pd.permanent)) continue;
+        const auto dialog = name(info->instance);
+        if (!info->pd.trade && dialog.find("_TEACH") == std::string_view::npos) continue;
+        auto* condition = symbol_at(info->pd.conditions);
+        if (!condition || condition->type != zPAR_TYPE_FUNC ||
+            !minimap::services::available(instructions(condition), name, read, query)) continue;
+        if (info->pd.trade) trade = true;
+        else if (const auto* skill = minimap::services::lesson(dialog)) add(skill);
+        else if (auto* action = symbol_at(info->pd.information); action && action->type == zPAR_TYPE_FUNC)
+            minimap::services::lesson_choices(instructions(action), name, add);
+    }
+    if (trade) rows.insert(rows.begin(), tr("Trade"));
+    return rows;
 }
 
 void reset_map_npcs() noexcept {

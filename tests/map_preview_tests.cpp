@@ -6,6 +6,7 @@
 #include "map/npc_navigation.hpp"
 #include "map/item_search.hpp"
 #include "map/treasure_script.hpp"
+#include "map/npc_services.hpp"
 #include "map/route_stroke.hpp"
 #include "map/world_map.hpp"
 #include "map/atlas_schedule.hpp"
@@ -291,6 +292,46 @@ int main() {
         check(search.groups_at(.5).front().count == 2, "Changing filters invalidates groups at the same scale");
         check(plant_instance("ITPL_PERM_HERB") && plant_instance("ITFO_PLANTS_HERB_01") &&
             !plant_instance("ITFO_BREAD"), "Herb families are separate from regular food");
+    }
+    {
+        const auto name = [](int i) -> std::string_view {
+            switch (i) {
+            case 1: return "OTHER";
+            case 2: return "NPC_KNOWSINFO";
+            case 3: return "PRINT_LEARNSTR1";
+            case 4: return "PRINT_LEARNDEX1";
+            case 6: return "INFO_ADDCHOICE";
+            default: return {};
+            }
+        };
+        bool known = false;
+        const auto query = [&](std::string_view key, int id) -> std::optional<int> {
+            if (key == "NPC_KNOWSINFO" && id == 10) return known;
+            return {};
+        };
+        int learned{};
+        const auto read = [&](int id, int index) -> std::optional<int> {
+            if (id == 5 && index == 2) return learned;
+            return {};
+        };
+        // Other knows the prerequisite dialogue and the skill is still unlearned.
+        constexpr unsigned char condition[]{64,0,0,0,0, 245,5,0,0,0,2, 16, 67,1,0,0,0,
+            64,10,0,0,0, 62,2,0,0,0, 12, 76,39,0,0,0, 64,1,0,0,0, 60,60};
+        const auto offered = [&](services::Code code) { return services::available(code, name, read, query); };
+        check(!offered(condition), "Locked lesson stays hidden");
+        known = true;
+        check(offered(condition), "Prerequisite unlocks lesson");
+        learned = 1;
+        check(!offered(condition), "Already learned skill stays hidden");
+        constexpr unsigned char write[]{64,1,0,0,0,65,5,0,0,0,9,64,1,0,0,0,60};
+        constexpr unsigned char comparison[]{64,3,0,0,0,64,2,0,0,0,7,60};
+        check(!offered(write) && !offered(std::span(condition).first(7)) && offered(comparison),
+            "Reject side effects and truncated operands; compare in Daedalus order");
+        constexpr unsigned char choices[]{65,3,0,0,0,62,6,0,0,0,76,25,0,0,0,65,4,0,0,0,62,6,0,0,0,60};
+        std::string skills;
+        services::lesson_choices(choices, name, [&](const char* skill) { skills += skill; });
+        check(skills == "Strength" && std::string_view(services::lesson("DIA_HARAD_TEACHSMITH")) == "Smithing" &&
+            !services::lesson("DIA_UNKNOWN_TEACH"), "Only recognized, unconditional lesson choices are shown");
     }
     {
         // Indexed reference, insert with a literal waypoint, then a visual
