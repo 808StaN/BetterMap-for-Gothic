@@ -147,6 +147,68 @@ inline bool next_instruction(Code& code, Instruction& instruction) {
     return true;
 }
 
+inline bool teaching_function(std::string_view name) {
+    return name.starts_with("B_TEACHPLAYER") || name == "B_TEACHMAGICCIRCLE" || name == "B_TEACHTHIEFTALENT" ||
+        name == "B_TEACHATTRIBUTEPOINTS" || name.starts_with("B_TEACHATTRIBUTEPOINTS_") ||
+        name == "B_TEACHFIGHTTALENTPERCENT" || name.starts_with("B_TEACHFIGHTTALENTPERCENT_");
+}
+
+template<class Resolve>
+bool calls_teaching(Function action, Resolve& resolve, int& budget) {
+    // The option already exists; its callback may still refuse payment after selection.
+    auto code = action.code;
+    for (Instruction op; budget > 0 && next_instruction(code, op) && op.op != 60;) {
+        --budget;
+        if (op.op == 61 && teaching_function(resolve(true, op.arg).name)) return true;
+    }
+    return false;
+}
+
+struct GeneratedLabel {
+    std::string title;
+    int output{-1};
+};
+
+template<class Text>
+GeneratedLabel generated_lesson_label(Function formatter, int skill, int points, Text& text, int& budget) {
+    // shortcut: read the formatter's constant label table and result assignment; do not run the formatter.
+    auto code = formatter.code;
+    std::array<Instruction, 8> entry;
+    const auto read = [&](std::span<Instruction> ops) {
+        for (auto& op : ops) {
+            if (budget <= 0 || !next_instruction(code, op) || op.op == 60) return false;
+            --budget;
+        }
+        return true;
+    };
+    if (!read(std::span(entry).first(6))) return {};
+    for (int i = 0; i < 6; i += 2)
+        if (entry[i].op != 65 || entry[i + 1].op != 9) return {};
+    const int parameter = entry[4].arg;
+    while (read(entry)) {
+        if (entry[0].op != 65 || entry[1].op != 65 || entry[1].arg != parameter || entry[2].op != 16 ||
+            entry[3].op != 76 || entry[4].op != 65 || entry[5].op != 65 || entry[6].op != 70 || entry[7].op != 75)
+            return {};
+        if (entry[0].arg != skill) continue;
+        auto title = text(entry[4].arg, 0);
+        const int chosen_text = entry[5].arg;
+        if (entry[7].arg < formatter.start) return {};
+        const auto join = entry[7].arg - formatter.start;
+        if (title.empty() || std::size_t(join) < formatter.code.size() - code.size() ||
+            std::size_t(join) >= formatter.code.size()) return {};
+        code = formatter.code.subspan(join);
+        Instruction op, previous, first;
+        while (read(std::span(&op, 1))) {
+            if (first.op == 65 && first.arg == chosen_text && previous.op == 65 && op.op == 70)
+                return {title + " +" + std::to_string(points), previous.arg};
+            first = previous;
+            previous = op;
+        }
+        return {};
+    }
+    return {};
+}
+
 template<class Resolve>
 bool checks_unlearned(Code code, int flag, Resolve& resolve) {
     Instruction first, second;
@@ -191,6 +253,7 @@ void inspect_lessons(Function action, int dialog, Resolve& resolve, Text& text, 
     int guard_end{};
     bool spent_learning_points{};
     Instruction first, label, previous;
+    GeneratedLabel generated;
     unsigned tokens{}, formatted_label_end{};
     for (Instruction current; budget > 0 && !code.empty();) {
         --budget;
@@ -215,9 +278,7 @@ void inspect_lessons(Function action, int dialog, Resolve& resolve, Text& text, 
             const auto callee = resolve(current.op == 61, current.arg);
             if (callee.name.empty()) return;
             const auto target = first.op == 67 ? resolve(false, first.arg).name : std::string_view{};
-            if (callee.name.starts_with("B_TEACHPLAYER") || callee.name == "B_TEACHATTRIBUTEPOINTS" ||
-                callee.name == "B_TEACHFIGHTTALENTPERCENT" || callee.name == "B_TEACHTHIEFTALENT" ||
-                callee.name == "B_TEACHMAGICCIRCLE" ||
+            if (teaching_function(callee.name) ||
                 ((target == "OTHER" || target == "HERO") &&
                     (callee.name == "NPC_SETTALENTSKILL" || callee.name == "NPC_SETTALENTVALUE" ||
                         callee.name == "B_GIVESKILL" || callee.name == "B_BUYATTRIBUTEPOINTS"))) {
@@ -230,13 +291,25 @@ void inspect_lessons(Function action, int dialog, Resolve& resolve, Text& text, 
                     previous.op == 64 && (label.op == 65 || label.op == 245) &&
                     (tokens == 3 || (formatted_label_end && tokens == formatted_label_end + 1))) {
                 auto title = text(label.arg, label.index);
+                if (title.empty() && label.op == 65 && label.arg == generated.output)
+                    title = std::move(generated.title);
                 if (!title.empty()) {
                     Lessons choice;
-                    inspect_lessons(resolve(false, previous.arg), dialog, resolve, text, condition, choice, budget,
-                        active_guard.empty() ? prerequisite : active_guard, depth + 1, true);
+                    const auto selection = resolve(false, previous.arg);
+                    choice.teaches = calls_teaching(selection, resolve, budget);
+                    if (!choice.teaches)
+                        inspect_lessons(selection, dialog, resolve, text, condition, choice, budget,
+                            active_guard.empty() ? prerequisite : active_guard, depth + 1, true);
                     if (choice.teaches) result.choices.push_back(std::move(title));
                     for (auto& nested : choice.choices) result.choices.push_back(std::move(nested));
                 }
+            } else if (!callee.returns && callee.name.starts_with("B_BUILDLEARNSTRING") &&
+                    tokens == 3 && first.op == 65 && label.op == 64 && label.arg > 0) {
+                generated = generated_lesson_label(callee, first.arg, label.arg, text, budget);
+                statement = code;
+                first = label = previous = {};
+                tokens = formatted_label_end = 0;
+                continue;
             } else if (!callee.returns && !callee.takes_arguments) {
                 inspect_lessons(callee, dialog, resolve, text, condition, result, budget,
                     active_guard.empty() ? prerequisite : active_guard, depth + 1, callback);
@@ -269,6 +342,7 @@ void inspect_lessons(Function action, int dialog, Resolve& resolve, Text& text, 
         statement = code;
         first = label = previous = {};
         tokens = formatted_label_end = 0;
+        generated = {};
     }
 }
 }

@@ -353,6 +353,12 @@ int main() {
         constexpr unsigned char callback[]{
             67,1,0,0,0, 64,2,0,0,0, 64,1,0,0,0, 62,22,0,0,0, 60};
         constexpr unsigned char back[]{60};
+        constexpr unsigned char priced[]{64,0,0,0,0, 76,15,0,0,0, 61,24,0,0,0, 60};
+        constexpr unsigned char formatter[]{
+            65,35,0,0,0, 9, 65,34,0,0,0, 9, 65,33,0,0,0, 9,
+            65,31,0,0,0, 65,33,0,0,0, 16, 76,50,0,0,0,
+            65,32,0,0,0, 65,36,0,0,0, 70, 75,50,0,0,0,
+            65,36,0,0,0, 65,37,0,0,0, 70, 60};
         const auto resolve = [&](bool, int id) -> services::Function {
             switch (id) {
             case 1: return {"OTHER"};
@@ -361,16 +367,21 @@ int main() {
             case 21: return {"BACK", back};
             case 22: return {"NPC_SETTALENTSKILL"};
             case 23: return {"B_TEACHTHIEFTALENT"};
-            case 24: return {"B_TEACHMAGICCIRCLE"};
+            case 24: return {"B_TEACHFIGHTTALENTPERCENT_GOLD"};
             case 25: return {"C_NPC.LP"};
             case 26: return {"B_RAISEATTRIBUTE"};
+            case 27: return {"PAID_LESSON", priced};
+            case 28: return {"B_TEACHMAGICCIRCLE"};
+            case 40: return {"B_BUILDLEARNSTRING_MOD", formatter, 0, false, true};
             default: return {};
             }
         };
         const auto text = [](int id, unsigned) -> std::string {
             if (id == 3) return "Mod craft II";
             if (id == 4) return "Mod craft I";
-            return "Back";
+            if (id == 9) return "Back";
+            if (id == 32) return "Mod skill";
+            return {};
         };
         const auto guard = [&](services::Code code) { return services::evaluate(code, name, read, query, -1, trade); };
         const auto inspect = [&](services::Code code) {
@@ -384,6 +395,11 @@ int main() {
         learned = 1;
         check(inspect(menu) == std::vector<std::string>{"Mod craft II"}, "Already learned choice is replaced by the next one");
         check(inspect(std::span(menu).subspan(1)).empty(), "Unknown conditions do not expose guarded lessons");
+        constexpr unsigned char generated_menu[]{
+            65,31,0,0,0, 64,5,0,0,0, 64,0,0,0,0, 61,40,0,0,0,
+            64,11,0,0,0, 65,37,0,0,0, 64,27,0,0,0, 62,6,0,0,0, 60};
+        check(inspect(generated_menu) == std::vector<std::string>{"Mod skill +5"},
+            "A generated label is readable before selection even when the callback would refuse payment");
         const auto teaches = [&](services::Code action, services::Code prerequisite = {}) {
             services::Lessons lessons;
             int budget = 100;
@@ -391,7 +407,7 @@ int main() {
             return lessons.teaches;
         };
         constexpr unsigned char thief[]{61,23,0,0,0, 60};
-        constexpr unsigned char circle[]{61,24,0,0,0, 60};
+        constexpr unsigned char circle[]{61,28,0,0,0, 60};
         constexpr unsigned char bonus[]{61,26,0,0,0, 60};
         check(teaches(thief) && teaches(circle) && !teaches(bonus), "Shared teaching APIs are distinct from bonus APIs");
         constexpr unsigned char unlearned[]{64,0,0,0,0, 65,5,0,0,0, 16,60};
