@@ -7,6 +7,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -119,12 +120,30 @@ struct Function {
     int start{};
     bool returns{};
     bool takes_arguments{};
+    std::optional<int> constant;
 };
 
 struct Lessons {
     bool teaches{};
     std::vector<std::string> choices;
 };
+
+struct MenuValues {
+    std::unordered_map<int, int> integers;
+    std::unordered_map<int, std::string> strings;
+    int item{-1};
+};
+
+inline std::string_view lesson_title(std::string_view label) {
+    // Keep parenthetical skill details unless the suffix is explicitly labelled as a price.
+    constexpr std::string_view markers[]{" (koszt:", " (Koszt:", ". koszt:", ". Koszt:", " koszt:", " Koszt:",
+        " (cost:", " (Cost:", ". cost:", ". Cost:", " (Kosten:", ". Kosten:"};
+    for (const auto marker : markers) {
+        const auto start = label.find(marker);
+        if (start != std::string_view::npos) label = label.substr(0, start);
+    }
+    return label;
+}
 
 struct Instruction {
     unsigned op{};
@@ -162,8 +181,8 @@ struct GeneratedLabel {
     int output{-1};
 };
 
-template<class Text>
-GeneratedLabel generated_lesson_label(Function formatter, int skill, int points, Text& text, int& budget) {
+template<class Resolve, class Text>
+GeneratedLabel generated_lesson_label(Function formatter, int skill, int points, Resolve& resolve, Text& text, int& budget) {
     // shortcut: read the formatter's constant label table and result assignment; do not run the formatter.
     auto code = formatter.code;
     std::array<Instruction, 8> entry;
@@ -179,10 +198,11 @@ GeneratedLabel generated_lesson_label(Function formatter, int skill, int points,
         if (entry[i].op != 65 || entry[i + 1].op != 9) return {};
     const int parameter = entry[4].arg;
     while (read(entry)) {
-        if (entry[0].op != 65 || entry[1].op != 65 || entry[1].arg != parameter || entry[2].op != 16 ||
+        if ((entry[0].op != 65 && entry[0].op != 64) || entry[1].op != 65 || entry[1].arg != parameter || entry[2].op != 16 ||
             entry[3].op != 76 || entry[4].op != 65 || entry[5].op != 65 || entry[6].op != 70 || entry[7].op != 75)
             return {};
-        if (entry[0].arg != skill) continue;
+        const auto key = entry[0].op == 64 ? std::optional{entry[0].arg} : resolve(false, entry[0].arg).constant;
+        if (key != skill) continue;
         auto title = text(entry[4].arg, 0);
         const int chosen_text = entry[5].arg;
         if (entry[7].arg < formatter.start) return {};
@@ -191,8 +211,14 @@ GeneratedLabel generated_lesson_label(Function formatter, int skill, int points,
             std::size_t(join) >= formatter.code.size()) return {};
         code = formatter.code.subspan(join);
         Instruction op, previous, first;
+        bool format{};
         while (read(std::span(&op, 1))) {
             if (first.op == 65 && first.arg == chosen_text && previous.op == 65 && op.op == 70)
+                return {title + " +" + std::to_string(points), previous.arg};
+            if (first.op == 65 && previous.op == 65 && previous.arg == chosen_text &&
+                text(first.arg, 0).starts_with("%s + %i")) format = true;
+            if (format && first.op == 61 && resolve(true, first.arg).name.starts_with("STR_FORMAT_") &&
+                previous.op == 65 && op.op == 70)
                 return {title + " +" + std::to_string(points), previous.arg};
             first = previous;
             previous = op;
@@ -220,14 +246,15 @@ bool checks_unlearned(Code code, int flag, Resolve& resolve) {
 
 template<class Resolve>
 bool spends_learning_points(Code expression, unsigned assignment, Resolve& resolve) {
-    // shortcut: recognize a literal debit to the hero's LP, not computed prices.
+    // shortcut: computed costs require an explicit subtraction assignment.
     Instruction amount, instance, field;
-    if (!next_instruction(expression, amount) || amount.op != 64 || amount.arg <= 0 ||
+    if (!next_instruction(expression, amount) ||
+        !((amount.op == 64 && amount.arg > 0) || (amount.op == 65 && assignment == 20)) ||
         !next_instruction(expression, instance) || instance.op != 80 ||
         !next_instruction(expression, field) || field.op != 65 ||
         resolve(false, field.arg).name != "C_NPC.LP") return false;
     const auto actor = resolve(false, instance.arg).name;
-    if (actor != "HERO" && actor != "OTHER") return false;
+    if (actor != "HERO" && actor != "OTHER" && !actor.ends_with(".OTH")) return false;
     if (assignment == 20) return expression.empty();
     Instruction subtract, target, member;
     return assignment == 9 && next_instruction(expression, subtract) && subtract.op == 1 &&
@@ -245,7 +272,24 @@ bool unlocks_skill(Code expression, Code prerequisite, Resolve& resolve) {
 }
 
 template<class Resolve>
-bool calls_teaching(Function action, Code prerequisite, Resolve& resolve, int& budget) {
+bool raises_actor_stat(Code code, Resolve& resolve, int& budget) {
+    Instruction first, second;
+    for (Instruction current; budget > 0 && next_instruction(code, current) && current.op != 60;) {
+        --budget;
+        if (current.op == 19 && first.op == 80 && (second.op == 65 || second.op == 245)) {
+            const auto actor = resolve(false, first.arg).name;
+            const auto field = resolve(false, second.arg).name;
+            if ((actor == "OTHER" || actor == "HERO" || actor.ends_with(".OTH")) &&
+                (field == "C_NPC.ATTRIBUTE" || field == "C_NPC.HITCHANCE")) return true;
+        }
+        first = second;
+        second = current;
+    }
+    return false;
+}
+
+template<class Resolve>
+bool calls_teaching(Function action, Code prerequisite, Resolve& resolve, int& budget, bool helper = false) {
     // The option is already visible. Read its action for learning evidence, including the paid branch.
     auto code = action.code;
     auto statement = code;
@@ -266,6 +310,23 @@ bool calls_teaching(Function action, Code prerequisite, Resolve& resolve, int& b
             const auto actor = next_instruction(arguments, first) && first.op == 67 ?
                 resolve(false, first.arg).name : std::string_view{};
             if (teaching_function(callee.name, actor)) return true;
+            if (spent_learning_points && (callee.name == "NPC_CHANGEATTRIBUTE" ||
+                callee.name == "B_RAISEATTRIBUTE" || callee.name == "RAISE_HITCHANCE")) return true;
+            if (spent_learning_points && callee.takes_arguments && !callee.code.empty()) {
+                const int limit = (std::min)(budget, 64);
+                int remaining = limit;
+                const bool raises = raises_actor_stat(callee.code, resolve, remaining);
+                budget -= limit - remaining;
+                if (raises) return true;
+            }
+            if (!helper && callee.takes_arguments && (actor == "SELF" || actor == "HERO" || actor == "OTHER") &&
+                !callee.code.empty()) {
+                const int limit = (std::min)(budget, 240);
+                int remaining = limit;
+                const bool teaches = calls_teaching(callee, prerequisite, resolve, remaining, true);
+                budget -= limit - remaining;
+                if (teaches) return true;
+            }
             if (callee.returns) continue;
         } else if (op.op == 75 || op.op == 76) {
             spent_learning_points = false;
@@ -285,7 +346,8 @@ bool calls_teaching(Function action, Code prerequisite, Resolve& resolve, int& b
 
 template<class Resolve, class Text, class Condition>
 void inspect_lessons(Function action, int dialog, Resolve& resolve, Text& text, Condition& condition,
-        Lessons& result, int& budget, Code prerequisite = {}, int depth = 0, bool callback = false) {
+        Lessons& result, int& budget, MenuValues& values, Code prerequisite = {}, int depth = 0,
+        bool callback = false) {
     // shortcut: inspect bounded, forward-only paths; stop when a guard needs unsupported script state.
     if (depth == 6) return;
     auto code = action.code;
@@ -294,6 +356,13 @@ void inspect_lessons(Function action, int dialog, Resolve& resolve, Text& text, 
     int guard_end{};
     bool spent_learning_points{};
     Instruction first, label, previous;
+    const auto number = [&](Instruction op) -> std::optional<int> {
+        if (op.op == 64) return op.arg;
+        if (op.op != 65) return {};
+        const auto it = values.integers.find(op.arg);
+        if (it != values.integers.end()) return it->second;
+        return resolve(false, op.arg).constant;
+    };
     GeneratedLabel generated;
     unsigned tokens{}, formatted_label_end{};
     for (Instruction current; budget > 0 && !code.empty();) {
@@ -304,7 +373,7 @@ void inspect_lessons(Function action, int dialog, Resolve& resolve, Text& text, 
         if (current.op == 75 || current.op == 76) {
             const auto expression = statement.first(statement.size() - before.size());
             const auto passes = current.op == 75 ? std::optional<bool>{false} :
-                condition(expression);
+                condition(expression, values.integers);
             if (!passes) return;
             if (current.arg < action.start) return;
             const auto target = std::size_t(current.arg - action.start);
@@ -323,34 +392,45 @@ void inspect_lessons(Function action, int dialog, Resolve& resolve, Text& text, 
                 result.teaches = true;
                 if (callback) return;
             }
-            if (first.op == 64 && first.arg == dialog && callee.name == "INFO_CLEARCHOICES") {
+            if (callee.name == "NPC_GETINVITEM") {
+                values.item = tokens == 2 && first.op == 67 ? number(label).value_or(-1) : -1;
+            }
+            if (callee.name == "INFO_CLEARCHOICES" && number(first) == dialog) {
                 result.choices.clear();
-            } else if (first.op == 64 && first.arg == dialog && callee.name == "INFO_ADDCHOICE" &&
-                    previous.op == 64 && (label.op == 65 || label.op == 245) &&
+            } else if (callee.name == "INFO_ADDCHOICE" && number(first) == dialog &&
+                    (label.op == 65 || label.op == 245) &&
                     (tokens == 3 || (formatted_label_end && tokens == formatted_label_end + 1))) {
                 auto title = text(label.arg, label.index);
+                const auto local_text = values.strings.find(label.arg);
+                if (label.op == 65 && local_text != values.strings.end()) title = local_text->second;
                 if (title.empty() && label.op == 65 && label.arg == generated.output)
                     title = std::move(generated.title);
-                if (!title.empty()) {
+                const auto callback_id = number(previous);
+                if (!title.empty() && callback_id) {
                     Lessons choice;
-                    const auto selection = resolve(false, previous.arg);
+                    const auto selection = resolve(false, *callback_id);
                     const auto requirement = active_guard.empty() ? prerequisite : active_guard;
                     choice.teaches = calls_teaching(selection, requirement, resolve, budget);
-                    if (!choice.teaches)
-                        inspect_lessons(selection, dialog, resolve, text, condition, choice, budget,
+                    if (!choice.teaches) {
+                        auto selection_values = values;
+                        inspect_lessons(selection, dialog, resolve, text, condition, choice, budget, selection_values,
                             requirement, depth + 1, true);
+                    }
                     if (choice.teaches) result.choices.push_back(std::move(title));
                     for (auto& nested : choice.choices) result.choices.push_back(std::move(nested));
                 }
-            } else if (!callee.returns && callee.name.starts_with("B_BUILDLEARNSTRING") &&
-                    tokens == 3 && first.op == 65 && label.op == 64 && label.arg > 0) {
-                generated = generated_lesson_label(callee, first.arg, label.arg, text, budget);
-                statement = code;
-                first = label = previous = {};
-                tokens = formatted_label_end = 0;
-                continue;
+            } else if (tokens == 3 && label.op == 64 && label.arg > 0 && !callee.code.empty()) {
+                if (const auto key = number(first)) {
+                    generated = generated_lesson_label(callee, *key, label.arg, resolve, text, budget);
+                    if (generated.output >= 0) {
+                        statement = code;
+                        first = label = previous = {};
+                        tokens = formatted_label_end = 0;
+                        continue;
+                    }
+                }
             } else if (!callee.returns && !callee.takes_arguments) {
-                inspect_lessons(callee, dialog, resolve, text, condition, result, budget,
+                inspect_lessons(callee, dialog, resolve, text, condition, result, budget, values,
                     active_guard.empty() ? prerequisite : active_guard, depth + 1, callback);
                 if (callback && result.teaches) return;
             }
@@ -369,6 +449,22 @@ void inspect_lessons(Function action, int dialog, Resolve& resolve, Text& text, 
                 if (callback) return;
             }
             spent_learning_points |= spends_learning_points(expression, current.op, resolve);
+            if (previous.op == 65) {
+                const auto value = current.op == 9 && tokens == 2 ? number(first) : std::nullopt;
+                if (value) values.integers[previous.arg] = *value;
+                else values.integers.erase(previous.arg);
+            }
+        } else if (current.op == 70 && previous.op == 65) {
+            auto& target = values.strings[previous.arg];
+            target.clear();
+            if (tokens == 3 && first.op == 80 && label.op == 65 && values.item >= 0 &&
+                resolve(false, first.arg).name == "ITEM" && resolve(false, label.arg).name == "C_ITEM.NAME") {
+                target = text(values.item, 0, true);
+                values.item = -1;
+            } else if (tokens == 2 && first.op == 65 && first.arg != previous.arg) {
+                const auto source = values.strings.find(first.arg);
+                target = source == values.strings.end() ? text(first.arg, 0) : source->second;
+            }
         } else if (!(current.op >= 19 && current.op <= 22) &&
                 !(current.op >= 70 && current.op <= 74)) {
             if (tokens == 0) first = current;

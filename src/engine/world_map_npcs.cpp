@@ -312,6 +312,7 @@ std::vector<std::string> map_npc_services(const MapNpc& npc) {
         return {};
     };
     const auto add = [&](std::string_view skill) {
+        skill = minimap::services::lesson_title(skill);
         if (skill.empty()) return;
         auto line = std::string(tr("Training")) + ": ";
         line += skill;
@@ -338,19 +339,22 @@ std::vector<std::string> map_npc_services(const MapNpc& npc) {
         int start{};
         const auto code = symbol->type == zPAR_TYPE_FUNC ? instructions(symbol) : minimap::services::Code{};
         if (!code.empty()) symbol->GetStackPos(start, 0);
-        return {name(arg), code, start, (symbol->flags & zPAR_FLAG_RETURN) != 0, symbol->ele != 0};
+        const auto constant = (symbol->flags & zPAR_FLAG_CONST) && symbol->ele == 1 ? read(arg, 0) : std::nullopt;
+        return {name(arg), code, start, (symbol->flags & zPAR_FLAG_RETURN) != 0, symbol->ele != 0, constant};
     };
-    const auto text = [](int arg, unsigned index) -> std::string {
-        auto* symbol = symbol_at(arg);
-        if (!symbol || symbol->type != zPAR_TYPE_STRING || !(symbol->flags & zPAR_FLAG_CONST) ||
-            (symbol->flags & zPAR_FLAG_CLASSVAR) || index >= symbol->ele) return {};
-        zSTRING value;
-        symbol->GetValue(value, int(index));
-        return value.ToChar() ? value.ToChar() : "";
+    const auto text = [](int arg, unsigned index, bool item = false) {
+        return item ? map_script::item_name(arg) : map_script::literal_string(arg, index);
     };
-    const auto guard = [&](minimap::services::Code code) {
+    const auto guard = [&](minimap::services::Code code, const auto& integers) {
+        const auto read_menu = [&](int id, int index) -> std::optional<int> {
+            if (index == 0) {
+                const auto it = integers.find(id);
+                if (it != integers.end()) return it->second;
+            }
+            return read(id, index);
+        };
         bool ignored{};
-        return minimap::services::evaluate(code, name, read, query, -1, ignored);
+        return minimap::services::evaluate(code, name, read_menu, query, -1, ignored);
     };
     bool trade{};
     for (auto* it = infos; it; it = it->next) {
@@ -364,10 +368,11 @@ std::vector<std::string> map_npc_services(const MapNpc& npc) {
         trade |= offers_trade;
         if (info->pd.important) continue;
         minimap::services::Lessons lessons;
-        int budget = 1024;
+        int budget = 4096;
         const auto action = resolve(false, info->pd.information);
         const auto prerequisite = instructions(condition);
-        minimap::services::inspect_lessons(action, info->instance, resolve, text, guard, lessons, budget, prerequisite);
+        minimap::services::MenuValues values;
+        minimap::services::inspect_lessons(action, info->instance, resolve, text, guard, lessons, budget, values, prerequisite);
         for (const auto& title : lessons.choices) add(title);
         if (lessons.choices.empty() &&
             (lessons.teaches || minimap::services::calls_teaching(action, prerequisite, resolve, budget)))

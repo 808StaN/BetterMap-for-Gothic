@@ -372,22 +372,34 @@ int main() {
             case 26: return {"B_RAISEATTRIBUTE"};
             case 27: return {"PAID_LESSON", priced};
             case 28: return {"B_TEACHMAGICCIRCLE"};
+            case 31: return {"MOD_SKILL", {}, 0, false, false, 31};
             case 40: return {"B_BUILDLEARNSTRING_MOD", formatter, 0, false, true};
+            case 41: return {"NPC_GETINVITEM", {}, 0, true};
+            case 42: return {"ITEM"};
+            case 43: return {"C_ITEM.NAME"};
             default: return {};
             }
         };
-        const auto text = [](int id, unsigned) -> std::string {
+        const auto text = [](int id, unsigned, bool item = false) -> std::string {
+            if (item) return id == 50 ? "Mod potion" : "";
             if (id == 3) return "Mod craft II";
             if (id == 4) return "Mod craft I";
             if (id == 9) return "Back";
             if (id == 32) return "Mod skill";
             return {};
         };
-        const auto guard = [&](services::Code code) { return services::evaluate(code, name, read, query, -1, trade); };
+        const auto guard = [&](services::Code code, const auto& integers) {
+            const auto read_menu = [&](int id, int index) -> std::optional<int> {
+                if (index == 0 && integers.contains(id)) return integers.at(id);
+                return read(id, index);
+            };
+            return services::evaluate(code, name, read_menu, query, -1, trade);
+        };
         const auto inspect = [&](services::Code code) {
             services::Lessons lessons;
             int budget = 100;
-            services::inspect_lessons({"OPEN_CRAFT_MENU", code}, 11, resolve, text, guard, lessons, budget);
+            services::MenuValues values;
+            services::inspect_lessons({"OPEN_CRAFT_MENU", code}, 11, resolve, text, guard, lessons, budget, values);
             return lessons.choices;
         };
         learned = 0;
@@ -400,10 +412,21 @@ int main() {
             64,11,0,0,0, 65,37,0,0,0, 64,27,0,0,0, 62,6,0,0,0, 60};
         check(inspect(generated_menu) == std::vector<std::string>{"Mod skill +5"},
             "A generated label is readable before selection even when the callback would refuse payment");
+        constexpr unsigned char item_menu[]{
+            64,11,0,0,0, 65,44,0,0,0, 9,
+            67,1,0,0,0, 64,50,0,0,0, 62,41,0,0,0, 65,45,0,0,0, 9,
+            80,42,0,0,0, 65,43,0,0,0, 65,46,0,0,0, 70,
+            65,44,0,0,0, 65,46,0,0,0, 64,27,0,0,0, 62,6,0,0,0, 60};
+        check(inspect(item_menu) == std::vector<std::string>{"Mod potion"},
+            "Read item recipe labels and dialog IDs assigned while building the menu");
+        check(services::lesson_title("Bow +5 (Cost: 5 LP)") == "Bow +5" &&
+            services::lesson_title("Kowalstwo - zielony. Koszt: 5 PN") == "Kowalstwo - zielony" &&
+            services::lesson_title("Sword (level II)") == "Sword (level II)", "Strip prices, not level and effect");
         const auto teaches = [&](services::Code action, services::Code prerequisite = {}) {
             services::Lessons lessons;
             int budget = 100;
-            services::inspect_lessons({"DIALOG", action}, 11, resolve, text, guard, lessons, budget, prerequisite);
+            services::MenuValues values;
+            services::inspect_lessons({"DIALOG", action}, 11, resolve, text, guard, lessons, budget, values, prerequisite);
             return lessons.teaches || services::calls_teaching({"DIALOG", action}, prerequisite, resolve, budget);
         };
         constexpr unsigned char thief[]{61,23,0,0,0, 60};
