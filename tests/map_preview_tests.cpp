@@ -404,12 +404,13 @@ int main() {
             services::Lessons lessons;
             int budget = 100;
             services::inspect_lessons({"DIALOG", action}, 11, resolve, text, guard, lessons, budget, prerequisite);
-            return lessons.teaches;
+            return lessons.teaches || services::calls_teaching({"DIALOG", action}, prerequisite, resolve, budget);
         };
         constexpr unsigned char thief[]{61,23,0,0,0, 60};
         constexpr unsigned char circle[]{61,28,0,0,0, 60};
         constexpr unsigned char bonus[]{61,26,0,0,0, 60};
-        check(teaches(thief) && teaches(circle) && !teaches(bonus), "Shared teaching APIs are distinct from bonus APIs");
+        check(teaches(thief) && teaches(circle) && teaches(priced) && !teaches(bonus),
+            "A visible paid lesson is named even without funds; a stat reward is not");
         constexpr unsigned char unlearned[]{64,0,0,0,0, 65,5,0,0,0, 16,60};
         constexpr unsigned char direct[]{
             64,1,0,0,0, 80,1,0,0,0, 65,25,0,0,0, 1, 80,1,0,0,0, 65,25,0,0,0, 9,
@@ -418,6 +419,14 @@ int main() {
             !teaches(std::span(direct).subspan(27), unlearned) &&
             !teaches(std::span(direct).first(27), unlearned),
             "Direct teaching needs both a learning-point debit and a previously guarded skill flag");
+        constexpr unsigned char guarded_debit[]{
+            64,0,0,0,0, 76,48,0,0,0,
+            64,1,0,0,0, 80,1,0,0,0, 65,25,0,0,0, 1, 80,1,0,0,0, 65,25,0,0,0, 9,
+            64,1,0,0,0, 65,5,0,0,0, 9,60};
+        check(teaches(guarded_debit, unlearned), "Handwritten training is named even when payment would be refused");
+        auto split = std::to_array(guarded_debit);
+        split[6] = 37; // The flag write is outside the block that spends the points.
+        check(!teaches(split, unlearned), "Do not combine a debit and an unrelated flag write across branches");
     }
     {
         // Indexed reference, insert with a literal waypoint, then a visual

@@ -365,10 +365,12 @@ std::vector<std::string> map_npc_services(const MapNpc& npc) {
         if (info->pd.important) continue;
         minimap::services::Lessons lessons;
         int budget = 1024;
-        minimap::services::inspect_lessons(resolve(false, info->pd.information), info->instance,
-            resolve, text, guard, lessons, budget, instructions(condition));
+        const auto action = resolve(false, info->pd.information);
+        const auto prerequisite = instructions(condition);
+        minimap::services::inspect_lessons(action, info->instance, resolve, text, guard, lessons, budget, prerequisite);
         for (const auto& title : lessons.choices) add(title);
-        if (lessons.teaches && lessons.choices.empty())
+        if (lessons.choices.empty() &&
+            (lessons.teaches || minimap::services::calls_teaching(action, prerequisite, resolve, budget)))
             if (const auto* title = info->pd.description.ToChar()) add(title);
     }
     if (trade) rows.insert(rows.begin(), tr("Trade"));
