@@ -360,6 +360,10 @@ int main() {
             case 20: return {"UNRELATED_MOD_FUNCTION_NAME", callback};
             case 21: return {"BACK", back};
             case 22: return {"NPC_SETTALENTSKILL"};
+            case 23: return {"B_TEACHTHIEFTALENT"};
+            case 24: return {"B_TEACHMAGICCIRCLE"};
+            case 25: return {"C_NPC.LP"};
+            case 26: return {"B_RAISEATTRIBUTE"};
             default: return {};
             }
         };
@@ -380,6 +384,24 @@ int main() {
         learned = 1;
         check(inspect(menu) == std::vector<std::string>{"Mod craft II"}, "Already learned choice is replaced by the next one");
         check(inspect(std::span(menu).subspan(1)).empty(), "Unknown conditions do not expose guarded lessons");
+        const auto teaches = [&](services::Code action, services::Code prerequisite = {}) {
+            services::Lessons lessons;
+            int budget = 100;
+            services::inspect_lessons({"DIALOG", action}, 11, resolve, text, guard, lessons, budget, prerequisite);
+            return lessons.teaches;
+        };
+        constexpr unsigned char thief[]{61,23,0,0,0, 60};
+        constexpr unsigned char circle[]{61,24,0,0,0, 60};
+        constexpr unsigned char bonus[]{61,26,0,0,0, 60};
+        check(teaches(thief) && teaches(circle) && !teaches(bonus), "Shared teaching APIs are distinct from bonus APIs");
+        constexpr unsigned char unlearned[]{64,0,0,0,0, 65,5,0,0,0, 16,60};
+        constexpr unsigned char direct[]{
+            64,1,0,0,0, 80,1,0,0,0, 65,25,0,0,0, 1, 80,1,0,0,0, 65,25,0,0,0, 9,
+            64,1,0,0,0, 65,5,0,0,0, 9,60};
+        check(teaches(direct, unlearned) && !teaches(direct) &&
+            !teaches(std::span(direct).subspan(27), unlearned) &&
+            !teaches(std::span(direct).first(27), unlearned),
+            "Direct teaching needs both a learning-point debit and a previously guarded skill flag");
     }
     {
         // Indexed reference, insert with a literal waypoint, then a visual

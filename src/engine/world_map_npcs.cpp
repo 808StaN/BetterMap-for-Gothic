@@ -297,6 +297,7 @@ std::vector<std::string> map_npc_services(const MapNpc& npc) {
     const auto* infos = ogame->infoman->infoList.next;
     const auto query = [&](std::string_view key, int arg) -> std::optional<int> {
         if (key == "C_NPC.GUILD") return player->guild;
+        if (key == "C_NPC.LP") return int(player->learn_points);
         if (key == "C_NPC.AIVAR" && valid_ai_variable(*player, arg)) return player->aiscriptvars[arg];
         if (key == "C_NPC.ATTRIBUTE" && arg >= 0 && arg < int(std::size(player->attribute)))
             return player->attribute[arg];
@@ -365,7 +366,7 @@ std::vector<std::string> map_npc_services(const MapNpc& npc) {
         minimap::services::Lessons lessons;
         int budget = 1024;
         minimap::services::inspect_lessons(resolve(false, info->pd.information), info->instance,
-            resolve, text, guard, lessons, budget);
+            resolve, text, guard, lessons, budget, instructions(condition));
         for (const auto& title : lessons.choices) add(title);
         if (lessons.teaches && lessons.choices.empty())
             if (const auto* title = info->pd.description.ToChar()) add(title);

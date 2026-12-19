@@ -147,27 +147,68 @@ inline bool next_instruction(Code& code, Instruction& instruction) {
     return true;
 }
 
+template<class Resolve>
+bool checks_unlearned(Code code, int flag, Resolve& resolve) {
+    Instruction first, second;
+    for (Instruction current; next_instruction(code, current) && current.op != 60;) {
+        const auto variable = [flag](Instruction op) { return op.op == 65 && op.arg == flag; };
+        const auto zero = [&](Instruction op) {
+            return (op.op == 64 && op.arg == 0) || (op.op == 65 && resolve(false, op.arg).name == "FALSE");
+        };
+        if ((current.op == 32 && variable(second)) ||
+            (current.op == 16 && ((variable(second) && zero(first)) || (variable(first) && zero(second))))) return true;
+        first = second;
+        second = current;
+    }
+    return false;
+}
+
+template<class Resolve>
+bool spends_learning_points(Code expression, unsigned assignment, Resolve& resolve) {
+    // shortcut: recognize a literal debit to the hero's LP, not computed prices.
+    Instruction amount, instance, field;
+    if (!next_instruction(expression, amount) || amount.op != 64 || amount.arg <= 0 ||
+        !next_instruction(expression, instance) || instance.op != 80 ||
+        !next_instruction(expression, field) || field.op != 65 ||
+        resolve(false, field.arg).name != "C_NPC.LP") return false;
+    const auto actor = resolve(false, instance.arg).name;
+    if (actor != "HERO" && actor != "OTHER") return false;
+    if (assignment == 20) return expression.empty();
+    Instruction subtract, target, member;
+    return assignment == 9 && next_instruction(expression, subtract) && subtract.op == 1 &&
+        next_instruction(expression, target) && target.op == 80 && target.arg == instance.arg &&
+        next_instruction(expression, member) && member.op == 65 && member.arg == field.arg && expression.empty();
+}
+
 template<class Resolve, class Text, class Condition>
 void inspect_lessons(Function action, int dialog, Resolve& resolve, Text& text, Condition& condition,
-        Lessons& result, int& budget, int depth = 0, bool callback = false) {
+        Lessons& result, int& budget, Code prerequisite = {}, int depth = 0, bool callback = false) {
     // shortcut: inspect bounded, forward-only paths; stop when a guard needs unsupported script state.
     if (depth == 6) return;
     auto code = action.code;
     auto statement = code;
+    Code active_guard;
+    int guard_end{};
+    bool spent_learning_points{};
     Instruction first, label, previous;
     unsigned tokens{}, formatted_label_end{};
     for (Instruction current; budget > 0 && !code.empty();) {
         --budget;
         const auto before = code;
+        if (action.code.size() - before.size() >= std::size_t(guard_end)) active_guard = {};
         if (!next_instruction(code, current) || current.op == 60) return;
         if (current.op == 75 || current.op == 76) {
+            const auto expression = statement.first(statement.size() - before.size());
             const auto passes = current.op == 75 ? std::optional<bool>{false} :
-                condition(statement.first(statement.size() - before.size()));
+                condition(expression);
             if (!passes) return;
-            if (!*passes) {
-                if (current.arg < action.start) return;
-                const auto target = std::size_t(current.arg - action.start);
-                if (target < action.code.size() - code.size() || target >= action.code.size()) return;
+            if (current.arg < action.start) return;
+            const auto target = std::size_t(current.arg - action.start);
+            if (target < action.code.size() - code.size() || target >= action.code.size()) return;
+            if (*passes) {
+                active_guard = expression;
+                guard_end = int(target);
+            } else {
                 code = action.code.subspan(target);
             }
         } else if (current.op == 61 || current.op == 62) {
@@ -175,7 +216,8 @@ void inspect_lessons(Function action, int dialog, Resolve& resolve, Text& text, 
             if (callee.name.empty()) return;
             const auto target = first.op == 67 ? resolve(false, first.arg).name : std::string_view{};
             if (callee.name.starts_with("B_TEACHPLAYER") || callee.name == "B_TEACHATTRIBUTEPOINTS" ||
-                callee.name == "B_TEACHFIGHTTALENTPERCENT" ||
+                callee.name == "B_TEACHFIGHTTALENTPERCENT" || callee.name == "B_TEACHTHIEFTALENT" ||
+                callee.name == "B_TEACHMAGICCIRCLE" ||
                 ((target == "OTHER" || target == "HERO") &&
                     (callee.name == "NPC_SETTALENTSKILL" || callee.name == "NPC_SETTALENTVALUE" ||
                         callee.name == "B_GIVESKILL" || callee.name == "B_BUYATTRIBUTEPOINTS"))) {
@@ -191,12 +233,13 @@ void inspect_lessons(Function action, int dialog, Resolve& resolve, Text& text, 
                 if (!title.empty()) {
                     Lessons choice;
                     inspect_lessons(resolve(false, previous.arg), dialog, resolve, text, condition, choice, budget,
-                        depth + 1, true);
+                        active_guard.empty() ? prerequisite : active_guard, depth + 1, true);
                     if (choice.teaches) result.choices.push_back(std::move(title));
                     for (auto& nested : choice.choices) result.choices.push_back(std::move(nested));
                 }
             } else if (!callee.returns && !callee.takes_arguments) {
-                inspect_lessons(callee, dialog, resolve, text, condition, result, budget, depth + 1, callback);
+                inspect_lessons(callee, dialog, resolve, text, condition, result, budget,
+                    active_guard.empty() ? prerequisite : active_guard, depth + 1, callback);
                 if (callback && result.teaches) return;
             }
             if (callee.returns) {
@@ -206,7 +249,16 @@ void inspect_lessons(Function action, int dialog, Resolve& resolve, Text& text, 
                 if (callee.name.starts_with("B_BUILDLEARNSTRING")) formatted_label_end = tokens;
                 continue;
             }
-        } else if (current.op != 9 && !(current.op >= 19 && current.op <= 22) &&
+        } else if (current.op == 9 || current.op == 20) {
+            if (spent_learning_points && current.op == 9 && tokens == 2 && label.op == 65 &&
+                ((first.op == 64 && first.arg == 1) || (first.op == 65 && resolve(false, first.arg).name == "TRUE")) &&
+                (checks_unlearned(prerequisite, label.arg, resolve) || checks_unlearned(active_guard, label.arg, resolve))) {
+                result.teaches = true;
+                if (callback) return;
+            }
+            spent_learning_points |= spends_learning_points(statement.first(statement.size() - before.size()),
+                current.op, resolve);
+        } else if (!(current.op >= 19 && current.op <= 22) &&
                 !(current.op >= 70 && current.op <= 74)) {
             if (tokens == 0) first = current;
             if (tokens == 1) label = current;
