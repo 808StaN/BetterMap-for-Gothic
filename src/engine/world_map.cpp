@@ -2120,13 +2120,22 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
     fill(card, brass);
     fill({card.left + 1, card.top + 1, card.right - 1, card.bottom - 1}, shadow);
+    const double start = card.left + tooltip_horizontal_padding;
+    const int right = left + width - tooltip_horizontal_padding;
+    const int services_y = top + header - tooltip_vertical_padding + divider_gap;
+    if (services) {
+        // Keep the solid decorations in the card pass, before portrait and text blending.
+        fill({start, services_y - 7.0, double(right), services_y - 6.0}, brass);
+        for (int i = 0; i < services; ++i)
+            diamond({start + 4, double(services_y + i * font_height + font_height / 2)}, 4, gold);
+    }
     zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
     if (portrait_size) {
         const double x = card.left + tooltip_horizontal_padding, y = std::floor(card.top + (header - portrait_size) / 2.0);
         const MapRect image{x, y, x + image_width, y + portrait_size};
         quad(portrait->texture, image, portrait->uv, untinted);
     }
-    const int x = left + tooltip_horizontal_padding + portrait_width, right = left + width - tooltip_horizontal_padding;
+    const int x = left + tooltip_horizontal_padding + portrait_width;
     int y = top + (header - text_height) / 2;
     for (const auto line : lines) {
         draw_text(font, x, y, line, gold, right);
@@ -2137,16 +2146,8 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
         y += font_height;
     }
     draw_text(font, x, y + distance_gap, details, ivory, right);
-    if (!services) return;
-    const double start = card.left + tooltip_horizontal_padding;
-    y = top + header - tooltip_vertical_padding + divider_gap;
-    fill({start, y - 7.0, double(right), y - 6.0}, brass);
-    for (int i = 0; i < services; ++i, y += font_height) {
-        const double mid = y + font_height / 2;
-        draw_triangle({start, mid}, {start + 4, mid - 4}, {start + 8, mid}, gold);
-        draw_triangle({start, mid}, {start + 8, mid}, {start + 4, mid + 4}, gold);
-        draw_text(font, int(start) + bullet_width, y, hovered_services[i], ivory, right);
-    }
+    for (int i = 0; i < services; ++i)
+        draw_text(font, int(start) + bullet_width, services_y + i * font_height, hovered_services[i], ivory, right);
 }
 
 void draw_checkbox(double x, double y, bool checked) {
