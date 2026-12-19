@@ -14,6 +14,15 @@
 namespace minimap::services {
 using Code = std::span<const unsigned char>;
 
+struct Function {
+    std::string_view name;
+    Code code;
+    int start{};
+    bool returns{};
+    unsigned parameters{};
+    std::optional<int> constant;
+};
+
 inline bool operand(Code& code, int& value) {
     if (code.size() < 4) return false;
     std::memcpy(&value, code.data(), 4);
@@ -21,30 +30,54 @@ inline bool operand(Code& code, int& value) {
     return true;
 }
 
-// Only follow successful guards to a return. Never execute assignments, calls
-// into scripts or jumps to another block, even for apparently harmless dialogs.
-template<class Name, class Read, class Query>
-std::optional<bool> evaluate(Code code, Name name, Read read, Query query, int dialog, bool& trade) {
-    std::array<int, 32> stack{};
+// A supported expression may still produce an unknown value from a native predicate.
+using GuardValue = std::optional<int>;
+template<class Name, class Read, class Query, class Resolve>
+std::optional<GuardValue> evaluate_guard(Function function, bool expression, const Name& name, const Read& read,
+        const Query& query, const Resolve& resolve, int dialog, bool& trade, int& budget, int nesting = 0) {
+    if (nesting == 6) return {};
+    auto code = function.code;
+    std::array<GuardValue, 32> stack{};
     unsigned depth{};
-    while (!code.empty()) {
+    while (!code.empty() && budget > 0) {
+        --budget;
         const auto op = code.front();
         code = code.subspan(1);
-        if (op == 60 && dialog >= 0) return depth == 1 && stack[0] != 0;
+        if (op == 60 && !expression)
+            return depth == 1 ? std::optional<GuardValue>{std::in_place, stack[0]} : std::nullopt;
         int arg{};
-        if (op == 76 && dialog >= 0) {
-            if (!operand(code, arg) || depth != 1) return {};
-            if (!stack[0]) return false;
-            depth = 0;
+        if ((op == 75 || op == 76) && !expression) {
+            if (!operand(code, arg)) return {};
+            if (op == 76) {
+                if (depth != 1 || !stack[0]) return {};
+                depth = 0;
+                if (*stack[0]) continue;
+            } else if (depth) return {};
+            if (arg < function.start) return {};
+            const auto target = std::size_t(arg - function.start);
+            if (target < function.code.size() - code.size() || target >= function.code.size()) return {};
+            code = function.code.subspan(target);
+        } else if (op == 61 || op == 62) {
+            if (!operand(code, arg) || depth == stack.size()) return {};
+            const auto callee = resolve(op == 61, arg);
+            if (!callee.returns || callee.parameters) return {};
+            if (op == 62) {
+                // Native code is opaque. Keep the result unknown without invoking it.
+                stack[depth++] = std::nullopt;
+            } else {
+                const auto result = evaluate_guard(callee, false, name, read, query, resolve, -1, trade, budget, nesting + 1);
+                if (!result) return {};
+                stack[depth++] = *result;
+            }
         } else if (op == 67 || op == 80) {
             if (!operand(code, arg)) return {};
             // A condition can change its own trade flag. Only update the local copy.
             if (op == 80 && arg == dialog && dialog >= 0) {
-                if (depth != 1 || code.empty() || code.front() != 65) return {};
+                if (depth != 1 || !stack[0] || code.empty() || code.front() != 65) return {};
                 code = code.subspan(1);
                 if (!operand(code, arg) || name(arg) != "C_INFO.TRADE" || code.empty() || code.front() != 9) return {};
                 code = code.subspan(1);
-                trade = stack[--depth] != 0;
+                trade = *stack[--depth] != 0;
                 continue;
             }
             if (name(arg) != "OTHER" && name(arg) != "HERO") return {};
@@ -87,41 +120,54 @@ std::optional<bool> evaluate(Code code, Name name, Read read, Query query, int d
             if (!value) return {};
             stack[depth++] = *value;
         } else if (op == 32 && depth) {
-            stack[depth - 1] = !stack[depth - 1];
+            if (auto& value = stack[depth - 1]) value = !*value;
         } else {
             if (depth < 2) return {};
-            const int lhs = stack[--depth]; // Daedalus pushes the right operand first.
-            int& rhs = stack[depth - 1];
+            const auto lhs = stack[--depth]; // Daedalus pushes the right operand first.
+            auto& rhs = stack[depth - 1];
+            if (op == 11 || op == 12) {
+                const int decisive = op == 11 ? 1 : 0;
+                if ((lhs && (*lhs != 0) == decisive) || (rhs && (*rhs != 0) == decisive)) rhs = decisive;
+                else rhs = lhs && rhs ? GuardValue{!decisive} : std::nullopt;
+                continue;
+            }
+            if (!lhs || !rhs) {
+                if (op != 7 && op != 8 && (op < 15 || op > 18)) return {};
+                rhs = std::nullopt;
+                continue;
+            }
             switch (op) {
-            case 7: rhs = lhs < rhs; break;
-            case 8: rhs = lhs > rhs; break;
-            case 11: rhs = lhs || rhs; break;
-            case 12: rhs = lhs && rhs; break;
-            case 15: rhs = lhs <= rhs; break;
-            case 16: rhs = lhs == rhs; break;
-            case 17: rhs = lhs != rhs; break;
-            case 18: rhs = lhs >= rhs; break;
+            case 7: rhs = *lhs < *rhs; break;
+            case 8: rhs = *lhs > *rhs; break;
+            case 15: rhs = *lhs <= *rhs; break;
+            case 16: rhs = *lhs == *rhs; break;
+            case 17: rhs = *lhs != *rhs; break;
+            case 18: rhs = *lhs >= *rhs; break;
             default: return {};
             }
         }
     }
-    if (dialog < 0 && depth == 1) return stack[0] != 0;
+    if (expression && code.empty() && depth == 1)
+        return std::optional<GuardValue>{std::in_place, stack[0]};
     return {};
 }
 
-template<class Name, class Read, class Query>
-bool available(Code code, Name name, Read read, Query query, int dialog, bool& trade) {
-    return evaluate(code, name, read, query, dialog, trade).value_or(false);
+template<class Name, class Read, class Query, class Resolve>
+std::optional<bool> evaluate(Code code, const Name& name, const Read& read, const Query& query, const Resolve& resolve) {
+    bool ignored{};
+    int budget = 512;
+    const auto result = evaluate_guard({{}, code}, true, name, read, query, resolve, -1, ignored, budget);
+    if (result && *result) return **result != 0;
+    return {};
 }
 
-struct Function {
-    std::string_view name;
-    Code code;
-    int start{};
-    bool returns{};
-    unsigned parameters{};
-    std::optional<int> constant;
-};
+template<class Name, class Read, class Query, class Resolve>
+bool available(Function function, const Name& name, const Read& read, const Query& query,
+        const Resolve& resolve, int dialog, bool& trade) {
+    int budget = 512;
+    const auto result = evaluate_guard(function, false, name, read, query, resolve, dialog, trade, budget);
+    return result && *result && **result != 0;
+}
 
 struct Lessons {
     bool teaches{};
@@ -155,15 +201,17 @@ inline std::string_view lesson_title(std::string_view label, std::string_view tr
         const auto start = label.find(marker);
         if (start != std::string_view::npos) label = label.substr(0, start);
     }
-    const auto dash = label.rfind(" - ");
-    if (dash != std::string_view::npos) {
-        const auto suffix = label.substr(dash + 3);
-        if (!suffix.empty() && suffix.front() >= '0' && suffix.front() <= '9' &&
+    const auto is_price = [](std::string_view suffix) {
+        return !suffix.empty() && suffix.front() >= '0' && suffix.front() <= '9' &&
             (suffix.find(" punkt") != std::string_view::npos || suffix.find(" sztuk") != std::string_view::npos ||
                 suffix.find(" PN") != std::string_view::npos || suffix.find(" LP") != std::string_view::npos ||
-                suffix.find(" gold") != std::string_view::npos))
-            label = label.substr(0, dash);
-    }
+                suffix.find(" gold") != std::string_view::npos || suffix.find(" monet") != std::string_view::npos);
+    };
+    const auto dash = label.rfind(" - ");
+    if (dash != std::string_view::npos && is_price(label.substr(dash + 3))) label = label.substr(0, dash);
+    const auto parenthesis = label.rfind(" (");
+    if (parenthesis != std::string_view::npos && label.back() == ')' && is_price(label.substr(parenthesis + 2)))
+        label = label.substr(0, parenthesis);
     return label;
 }
 
@@ -287,8 +335,12 @@ bool spends_learning_points(Code expression, unsigned assignment, Resolve& resol
 template<class Resolve>
 bool unlocks_skill(Code expression, Code prerequisite, Resolve& resolve) {
     Instruction value, target;
-    return next_instruction(expression, value) && next_instruction(expression, target) &&
-        expression.empty() && target.op == 65 &&
+    for (Instruction op; !expression.empty();) {
+        if (!next_instruction(expression, op)) return false;
+        value = target;
+        target = op;
+    }
+    return target.op == 65 &&
         ((value.op == 64 && value.arg == 1) || (value.op == 65 && resolve(false, value.arg).name == "TRUE")) &&
         checks_unlearned(prerequisite, target.arg, resolve);
 }
@@ -484,7 +536,8 @@ void inspect_lessons(Function action, int dialog, Resolve& resolve, Text& text, 
                         if (!value) break;
                         bound[count] = *value;
                     }
-                    if (count == callee.parameters && actual.empty())
+                    // A previous call's unused return does not supply arguments to a nullary helper.
+                    if (count == callee.parameters && (actual.empty() || !callee.parameters))
                         inspect_lessons(callee, dialog, resolve, text, condition, result, budget, values,
                             active_guard.empty() ? prerequisite : active_guard, depth + 1, callback,
                             std::span(bound).first(count));

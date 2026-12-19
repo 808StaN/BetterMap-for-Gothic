@@ -382,8 +382,7 @@ std::vector<std::string> map_npc_services(const MapNpc& npc) {
             }
             return read(id, index);
         };
-        bool ignored{};
-        return minimap::services::evaluate(code, name, read_menu, query, -1, ignored);
+        return minimap::services::evaluate(code, name, read_menu, query, resolve);
     };
     bool trade{};
     for (auto* it = infos; it; it = it->next) {
@@ -391,15 +390,14 @@ std::vector<std::string> map_npc_services(const MapNpc& npc) {
         if (!info || info->pd.npc != npc.id.instance ||
             (info->told && !info->pd.permanent)) continue;
         bool offers_trade = info->pd.trade != 0;
-        auto* condition = symbol_at(info->pd.conditions);
-        if (!condition || condition->type != zPAR_TYPE_FUNC ||
-            !minimap::services::available(instructions(condition), name, read, query, info->instance, offers_trade)) continue;
+        const auto condition = resolve(false, info->pd.conditions);
+        if (!minimap::services::available(condition, name, read, query, resolve, info->instance, offers_trade)) continue;
         trade |= offers_trade;
         if (info->pd.important) continue;
         minimap::services::Lessons lessons;
         int budget = 4096;
         const auto action = resolve(false, info->pd.information);
-        const auto prerequisite = instructions(condition);
+        const auto prerequisite = condition.code;
         minimap::services::MenuValues values;
         minimap::services::inspect_lessons(action, info->instance, resolve, text, guard, lessons, budget, values, prerequisite);
         for (const auto& title : lessons.choices) add(title);

@@ -314,11 +314,20 @@ int main() {
             if (id == 5 && index == 2) return learned;
             return {};
         };
+        constexpr unsigned char mode[]{
+            245,5,0,0,0,2, 76,17,0,0,0, 64,1,0,0,0,60, 64,0,0,0,0,60};
+        const auto condition_symbol = [&](bool address, int id) -> services::Function {
+            if (address && id == 19) return {"MODE", mode, 0, true};
+            if (!address && id == 18) return {"NATIVE_PREDICATE", {}, 0, true};
+            return {};
+        };
         // Other knows the prerequisite dialogue and the skill is still unlearned.
         constexpr unsigned char condition[]{64,0,0,0,0, 245,5,0,0,0,2, 16, 67,1,0,0,0,
             64,10,0,0,0, 62,2,0,0,0, 12, 76,39,0,0,0, 64,1,0,0,0, 60,60};
         bool trade{};
-        const auto offered = [&](services::Code code) { return services::available(code, name, read, query, 11, trade); };
+        const auto offered = [&](services::Code code) {
+            return services::available({{}, code}, name, read, query, condition_symbol, 11, trade);
+        };
         check(!offered(condition), "Locked lesson stays hidden");
         known = true;
         check(offered(condition), "Prerequisite unlocks lesson");
@@ -332,10 +341,10 @@ int main() {
         constexpr unsigned char disable[]{64,0,0,0,0, 80,11,0,0,0, 65,7,0,0,0, 9, 64,1,0,0,0,60};
         check(offered(disable) && !trade, "An unnamed dialogue can override a static trade flag");
         constexpr unsigned char enable[]{64,1,0,0,0, 80,20,0,0,0, 65,7,0,0,0, 9, 64,1,0,0,0,60};
-        check(services::available(enable, name, read, query, 20, trade) && trade,
+        check(services::available({{}, enable}, name, read, query, condition_symbol, 20, trade) && trade,
             "Dynamic trade works with arbitrary mod instance IDs and no dialogue name");
         trade = false;
-        check(!services::available(bosper, name, read, query, 10, trade) && !trade,
+        check(!services::available({{}, bosper}, name, read, query, condition_symbol, 10, trade) && !trade,
             "A different dialogue's trade assignment is rejected");
         constexpr unsigned char items[]{64,1,0,0,0, 67,1,0,0,0, 64,12,0,0,0, 62,8,0,0,0, 18,60};
         check(offered(items), "Inventory quantity can unlock trade");
@@ -343,6 +352,13 @@ int main() {
         constexpr unsigned char comparison[]{64,3,0,0,0,64,2,0,0,0,7,60};
         check(!offered(write) && !offered(std::span(condition).first(7)) && offered(comparison),
             "Reject side effects and truncated operands; compare in Daedalus order");
+        constexpr unsigned char branched[]{
+            61,19,0,0,0, 62,18,0,0,0, 12, 76,22,0,0,0,
+            64,0,0,0,0,60, 64,1,0,0,0,60};
+        learned = 0;
+        check(offered(branched), "A false script predicate determines the result without a native call");
+        learned = 1;
+        check(!offered(branched), "A branch depending on an unknown native result stays hidden");
         constexpr unsigned char menu[]{
             // Until the first level is learned, add its option and skip the alternative.
             245,5,0,0,0,2, 76,36,0,0,0,
@@ -386,7 +402,7 @@ int main() {
             case 50: return {"MAKE_LEVEL_MENU", level_menu, 0, false, 1};
             case 53: return {"STR_FORMAT_II", {}, 0, true};
             case 55: return {"SELECT_LEVEL", learn_level};
-            default: return {};
+            default: return condition_symbol(false, id);
             }
         };
         const auto text = [](int id, unsigned, services::TextSource source = services::TextSource::literal) -> std::string {
@@ -404,7 +420,7 @@ int main() {
                 if (index == 0 && integers.contains(id)) return integers.at(id);
                 return read(id, index);
             };
-            return services::evaluate(code, name, read_menu, query, -1, trade);
+            return services::evaluate(code, name, read_menu, query, resolve);
         };
         const auto inspect = [&](services::Code code) {
             services::Lessons lessons;
@@ -435,6 +451,7 @@ int main() {
             "Read a level passed to a menu helper and name the talent it teaches");
         check(services::lesson_title("Bow +5 (Cost: 5 LP)") == "Bow +5" &&
             services::lesson_title("Kowalstwo - zielony. Koszt: 5 PN") == "Kowalstwo - zielony" &&
+            services::lesson_title("Rabbit (3 PN, 500 monet)") == "Rabbit" &&
             services::lesson_title("(NAUKA: TAUNT - 25 PN, 500 gold)") == "TAUNT" &&
             services::lesson_title("Sword (level II)") == "Sword (level II)", "Strip prices, not level and effect");
         const auto teaches = [&](services::Code action, services::Code prerequisite = {}) {
