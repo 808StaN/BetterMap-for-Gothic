@@ -2059,7 +2059,7 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     if (group) attributes.push_back(std::string(tr("Quantity")) + ": " + std::to_string(group->others.size() + 1));
     else if (!live) {
         if (!npc->guild.empty()) attributes.push_back(npc->guild);
-        if (npc->max_hp > 0) attributes.push_back(std::to_string(npc->hp) + " / " + std::to_string(npc->max_hp) + " HP");
+        if (npc->max_hp > 0) attributes.push_back(std::to_string(npc->max_hp) + " HP");
     }
     char details[32];
     std::snprintf(details, sizeof(details), "%.0f m", npc_distance(*npc));

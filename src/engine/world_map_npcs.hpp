@@ -31,7 +31,7 @@ struct MapNpc {
     std::uint64_t portrait_key{}; // Content key in a saved roster; never an engine address.
     std::string script_instance;
     std::string guild;
-    int hp{}, max_hp{};
+    int max_hp{};
     bool can_talk{};
 
     bool hostile() const noexcept { return attitude == MapNpcAttitude::hostile; }

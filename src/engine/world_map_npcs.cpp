@@ -247,7 +247,6 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force) {
         next.push_back({id, text, std::move(key), *position, previous, !home,
             attitude_to_hero(*npc, hero, scripts, bandit_disguise)});
         auto& entry = next.back();
-        entry.hp = npc->attribute[NPC_ATR_HITPOINTS];
         entry.max_hp = npc->attribute[NPC_ATR_HITPOINTSMAX];
         if (npc->IsHuman()) {
             const auto guild = npc->GetGuildName();
@@ -297,6 +296,10 @@ std::vector<std::string> map_npc_services(const MapNpc& npc) {
     const auto* infos = ogame->infoman->infoList.next;
     const auto query = [&](std::string_view key, int arg) -> std::optional<int> {
         if (key == "C_NPC.GUILD") return player->guild;
+        if (key == "NPC_HASITEMS") {
+            auto* item = symbol_at(arg);
+            if (item && item->type == zPAR_TYPE_INSTANCE) return player->inventory2.GetAmount(arg);
+        }
         if (key == "NPC_GETTALENTSKILL" && arg >= 0 && arg < NPC_TAL_MAX) return player->GetTalentSkill(arg);
         if (key == "NPC_KNOWSINFO")
             for (auto* it = infos; it; it = it->next)
@@ -310,15 +313,19 @@ std::vector<std::string> map_npc_services(const MapNpc& npc) {
     bool trade{};
     for (auto* it = infos; it; it = it->next) {
         const auto* info = it->data;
-        if (!info || info->pd.npc != npc.id.instance || info->pd.important ||
+        if (!info || info->pd.npc != npc.id.instance ||
             (info->told && !info->pd.permanent)) continue;
-        const auto dialog = name(info->instance);
-        if (!info->pd.trade && dialog.find("_TEACH") == std::string_view::npos) continue;
+        bool offers_trade = info->pd.trade != 0;
         auto* condition = symbol_at(info->pd.conditions);
         if (!condition || condition->type != zPAR_TYPE_FUNC ||
-            !minimap::services::available(instructions(condition), name, read, query)) continue;
-        if (info->pd.trade) trade = true;
-        else if (const auto* skill = minimap::services::lesson(dialog)) add(skill);
+            !minimap::services::available(instructions(condition), name, read, query, info->instance, offers_trade)) continue;
+        if (offers_trade) {
+            trade = true;
+            continue;
+        }
+        const auto dialog = name(info->instance);
+        if (info->pd.important || dialog.find("_TEACH") == std::string_view::npos) continue;
+        if (const auto* skill = minimap::services::lesson(dialog)) add(skill);
         else if (auto* action = symbol_at(info->pd.information); action && action->type == zPAR_TYPE_FUNC)
             minimap::services::lesson_choices(instructions(action), name, add);
     }

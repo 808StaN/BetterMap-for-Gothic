@@ -19,7 +19,7 @@ inline bool operand(Code& code, int& value) {
 // Only follow successful guards to a return. Never execute assignments, calls
 // into scripts or jumps to another block, even for apparently harmless dialogs.
 template<class Name, class Read, class Query>
-bool available(Code code, Name name, Read read, Query query) {
+bool available(Code code, Name name, Read read, Query query, int dialog, bool& trade) {
     std::array<int, 32> stack{};
     unsigned depth{};
     while (!code.empty()) {
@@ -31,7 +31,17 @@ bool available(Code code, Name name, Read read, Query query) {
             if (!operand(code, arg) || depth != 1 || !stack[0]) return false;
             depth = 0;
         } else if (op == 67 || op == 80) {
-            if (!operand(code, arg) || (name(arg) != "OTHER" && name(arg) != "HERO")) return false;
+            if (!operand(code, arg)) return false;
+            // A condition can change its own trade flag. Only update the local copy.
+            if (op == 80 && arg == dialog && dialog >= 0) {
+                if (depth != 1 || code.empty() || code.front() != 65) return false;
+                code = code.subspan(1);
+                if (!operand(code, arg) || name(arg) != "C_INFO.TRADE" || code.empty() || code.front() != 9) return false;
+                code = code.subspan(1);
+                trade = stack[--depth] != 0;
+                continue;
+            }
+            if (name(arg) != "OTHER" && name(arg) != "HERO") return false;
             if (op == 80) {
                 if (code.empty() || code.front() != 65) return false;
                 code = code.subspan(1);

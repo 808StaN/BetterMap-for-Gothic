@@ -301,12 +301,15 @@ int main() {
             case 3: return "PRINT_LEARNSTR1";
             case 4: return "PRINT_LEARNDEX1";
             case 6: return "INFO_ADDCHOICE";
+            case 7: return "C_INFO.TRADE";
+            case 8: return "NPC_HASITEMS";
             default: return {};
             }
         };
         bool known = false;
         const auto query = [&](std::string_view key, int id) -> std::optional<int> {
             if (key == "NPC_KNOWSINFO" && id == 10) return known;
+            if (key == "NPC_HASITEMS" && id == 12) return 2;
             return {};
         };
         int learned{};
@@ -317,12 +320,28 @@ int main() {
         // Other knows the prerequisite dialogue and the skill is still unlearned.
         constexpr unsigned char condition[]{64,0,0,0,0, 245,5,0,0,0,2, 16, 67,1,0,0,0,
             64,10,0,0,0, 62,2,0,0,0, 12, 76,39,0,0,0, 64,1,0,0,0, 60,60};
-        const auto offered = [&](services::Code code) { return services::available(code, name, read, query); };
+        bool trade{};
+        const auto offered = [&](services::Code code) { return services::available(code, name, read, query, 11, trade); };
         check(!offered(condition), "Locked lesson stays hidden");
         known = true;
         check(offered(condition), "Prerequisite unlocks lesson");
         learned = 1;
         check(!offered(condition), "Already learned skill stays hidden");
+        constexpr unsigned char bosper[]{64,1,0,0,0, 245,5,0,0,0,2, 17, 76,39,0,0,0,
+            64,1,0,0,0, 80,11,0,0,0, 65,7,0,0,0, 9, 64,1,0,0,0, 60,60};
+        check(!offered(bosper) && !trade, "Running quest blocks dynamic trade");
+        learned = 2;
+        check(offered(bosper) && trade, "Bosper enables trade inside his condition");
+        constexpr unsigned char disable[]{64,0,0,0,0, 80,11,0,0,0, 65,7,0,0,0, 9, 64,1,0,0,0,60};
+        check(offered(disable) && !trade, "An unnamed dialogue can override a static trade flag");
+        constexpr unsigned char enable[]{64,1,0,0,0, 80,20,0,0,0, 65,7,0,0,0, 9, 64,1,0,0,0,60};
+        check(services::available(enable, name, read, query, 20, trade) && trade,
+            "Dynamic trade works with arbitrary mod instance IDs and no dialogue name");
+        trade = false;
+        check(!services::available(bosper, name, read, query, 10, trade) && !trade,
+            "A different dialogue's trade assignment is rejected");
+        constexpr unsigned char items[]{64,1,0,0,0, 67,1,0,0,0, 64,12,0,0,0, 62,8,0,0,0, 18,60};
+        check(offered(items), "Inventory quantity can unlock trade");
         constexpr unsigned char write[]{64,1,0,0,0,65,5,0,0,0,9,64,1,0,0,0,60};
         constexpr unsigned char comparison[]{64,3,0,0,0,64,2,0,0,0,7,60};
         check(!offered(write) && !offered(std::span(condition).first(7)) && offered(comparison),
