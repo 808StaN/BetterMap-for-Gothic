@@ -2037,7 +2037,7 @@ void draw_pin_tooltip(zCFont* font, const map_pins::Pin& pin) {
     draw_lines(description, description_rows, ivory);
 }
 
-constexpr std::array npc_damage_labels{"Barrier", "Blunt", "Edge", "Fire", "Fly", "Magic", "Point", "Fall"};
+constexpr std::array npc_damage_labels{"Barrier", "Blunt", "Edge", "Fire", "Knockback", "Magic", "Point", "Fall"};
 
 std::string npc_damage_label(const MapNpcDamage& damage) {
     std::string split, types;
@@ -2068,7 +2068,10 @@ std::string npc_damage_label(const MapNpcDamage& damage) {
     return std::to_string(damage.total) + (types.empty() ? "" : " (" + types + ")");
 }
 
-void append_npc_combat(std::vector<std::string>& rows, const MapNpc& npc, bool all_protections) {
+void append_npc_combat(std::vector<std::string>& rows, const MapNpc& npc) {
+    rows.push_back(std::string(tr("Mana")) + ": " + std::to_string(npc.mana) + "/" + std::to_string(npc.max_mana));
+    rows.push_back(std::string(tr("Strength")) + ": " + std::to_string(npc.strength) +
+        " / " + tr("Dexterity") + ": " + std::to_string(npc.dexterity));
     if (!npc.has_weapon) {
         const auto& damage = npc.base_damage;
         if (const auto base = npc_damage_label(damage); !base.empty()) {
@@ -2079,16 +2082,17 @@ void append_npc_combat(std::vector<std::string>& rows, const MapNpc& npc, bool a
     }
     for (const auto& attack : npc.attacks) {
         auto damage = npc_damage_label(attack.damage);
-        if (damage.empty()) continue;
+        if (damage.empty()) {
+            rows.push_back(attack.name);
+            continue;
+        }
         if (attack.per_spell_level) damage += std::string(" / ") + tr("spell level");
-        if (attack.weapon_damage_only) damage += std::string(" [") + tr("weapon only") + "]";
         rows.push_back(attack.name + ": " + damage);
     }
     std::string protection;
-    const bool merge_melee = !all_protections &&
-        npc.protection[oEDamageIndex_Blunt] == npc.protection[oEDamageIndex_Edge];
+    const bool merge_melee = npc.protection[oEDamageIndex_Blunt] == npc.protection[oEDamageIndex_Edge];
     for (std::size_t i = 0; i < npc.protection.size(); ++i) {
-        if ((!npc.protection[i] && !all_protections) || (merge_melee && i == oEDamageIndex_Edge)) continue;
+        if (i == oEDamageIndex_Fly || (merge_melee && i == oEDamageIndex_Edge)) continue;
         if (!protection.empty()) protection += " / ";
         const char* type = i == oEDamageIndex_Point ? "Projectiles" :
             merge_melee && i == oEDamageIndex_Blunt ? "Weapons" : npc_damage_labels[i];
@@ -2131,6 +2135,7 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
 
     constexpr int distance_gap = 3;
     const auto* group = hovered_npc_group();
+    const bool show_combat = !group && !live && GetAsyncKeyState(VK_SHIFT) < 0;
     std::string group_names;
     if (group) {
         std::set<std::string_view> names{npc->name};
@@ -2146,8 +2151,8 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     if (group) attributes.push_back(std::string(tr("Quantity")) + ": " + std::to_string(group->others.size() + 1));
     else if (!live) {
         if (!npc->guild.empty()) attributes.push_back(npc->guild);
-        if (npc->max_hp > 0) attributes.push_back(std::to_string(npc->max_hp) + " HP");
-        append_npc_combat(attributes, *npc, GetAsyncKeyState(VK_SHIFT) < 0);
+        if (npc->max_hp > 0)
+            attributes.push_back((show_combat ? std::to_string(npc->hp) + "/" : "") + std::to_string(npc->max_hp) + " HP");
     }
     char details[32];
     std::snprintf(details, sizeof(details), "%.0f m", npc_distance(*npc));
@@ -2172,7 +2177,25 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     constexpr int divider_gap = 13, icon_column = 14;
     const int room = available_height - (std::max)(portrait_size, font_height + details_height) - divider_gap;
     const int services = group || live || room <= 0 ? 0 : (std::min)(int(hovered_services.size()), room / font_height);
-    const int footer = services ? divider_gap + services * font_height : 0;
+    const int service_height = services ? divider_gap + services * font_height : 0;
+    const int combat_gap = show_combat ? divider_gap : 4;
+    const int remaining = available_height - (std::max)(portrait_size, font_height + details_height) - service_height;
+    const auto extra_line_limit = std::size_t((std::max)(0, remaining - combat_gap) / font_height);
+    std::vector<std::string> combat_rows;
+    if (!group && !live && extra_line_limit) {
+        if (show_combat) append_npc_combat(combat_rows, *npc);
+        else combat_rows.emplace_back(tr("Hold Shift: combat stats"));
+    }
+    std::vector<std::string_view> combat_lines;
+    const int combat_width = (std::min)(available_width, 32 * font_height);
+    for (const auto& row : combat_rows) {
+        for (auto line : wrap_map_text(*font, row, combat_width)) {
+            if (combat_lines.size() == extra_line_limit) break;
+            combat_lines.push_back(line);
+        }
+        if (combat_lines.size() == extra_line_limit) break;
+    }
+    const int footer = service_height + (combat_lines.empty() ? 0 : combat_gap + int(combat_lines.size()) * font_height);
 
     const int image_width = (std::max)(1, int(std::lround(portrait_size * width_ratio)));
     int portrait_width = portrait_size ? image_width + tooltip_portrait_gap : 0;
@@ -2199,6 +2222,8 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     int inner_width = portrait_width + (std::min)(content_width, text_limit);
     for (int i = 0; i < services; ++i)
         inner_width = (std::max)(inner_width, (std::min)(available_width, icon_column + text_width(font, hovered_services[i].label)));
+    for (auto line : combat_lines)
+        inner_width = (std::max)(inner_width, (std::min)(available_width, text_width(font, line)));
     const int width = 2 * tooltip_horizontal_padding + inner_width;
     const int text_height = int(lines.size()) * font_height + details_height;
     const int header = 2 * tooltip_vertical_padding + (std::max)(text_height, portrait_size);
@@ -2215,12 +2240,15 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     const double start = card.left + tooltip_horizontal_padding;
     const int right = left + width - tooltip_horizontal_padding;
     const int services_y = top + header - tooltip_vertical_padding + divider_gap;
+    const int combat_y = top + header - tooltip_vertical_padding + service_height + combat_gap;
     if (services) {
         // Keep the solid decorations in the card pass, before portrait and text blending.
         fill({start, services_y - 7.0, double(right), services_y - 6.0}, brass);
         for (int i = 0; i < services; ++i)
             draw_npc_service_icon(hovered_services[i].kind, start, services_y + i * font_height, font_height);
     }
+    if (show_combat && !combat_lines.empty())
+        fill({start, combat_y - 7.0, double(right), combat_y - 6.0}, brass);
     zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
     if (portrait_size) {
         const double x = card.left + tooltip_horizontal_padding, y = std::floor(card.top + (header - portrait_size) / 2.0);
@@ -2240,6 +2268,8 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     draw_text(font, x, y + distance_gap, details, ivory, right);
     for (int i = 0; i < services; ++i)
         draw_text(font, int(start) + icon_column, services_y + i * font_height, hovered_services[i].label, ivory, right);
+    for (std::size_t i = 0; i < combat_lines.size(); ++i)
+        draw_text(font, int(start), combat_y + int(i) * font_height, combat_lines[i], show_combat ? ivory : gold, right);
 }
 
 void draw_checkbox(double x, double y, bool checked) {

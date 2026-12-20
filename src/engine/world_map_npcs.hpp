@@ -26,14 +26,13 @@ struct MapNpcId {
 struct MapNpcDamage {
     std::array<int, 8> by_type{};
     unsigned types{};
-    std::int64_t total{};
+    int total{};
 };
 
 struct MapNpcAttack {
     std::string name;
     MapNpcDamage damage;
     bool per_spell_level{};
-    bool weapon_damage_only{};
 };
 
 struct MapNpc {
@@ -45,7 +44,7 @@ struct MapNpc {
     std::uint64_t portrait_key{}; // Content key in a saved roster; never an engine address.
     std::string script_instance;
     std::string guild;
-    int max_hp{};
+    int hp{}, max_hp{}, mana{}, max_mana{}, strength{}, dexterity{};
     bool can_talk{};
     bool has_weapon{};
     std::array<int, 8> protection{};
