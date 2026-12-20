@@ -2,6 +2,7 @@
 
 #include "map/preview.hpp"
 
+#include <array>
 #include <compare>
 #include <span>
 #include <string>
@@ -22,6 +23,18 @@ struct MapNpcId {
     auto operator<=>(const MapNpcId&) const = default;
 };
 
+struct MapNpcDamage {
+    std::array<int, 8> by_type{};
+    unsigned types{};
+    int total{};
+};
+
+struct MapNpcAttack {
+    std::string name;
+    MapNpcDamage damage;
+    bool per_spell_level{};
+};
+
 struct MapNpc {
     MapNpcId id;
     std::string name, search_key;
@@ -33,6 +46,9 @@ struct MapNpc {
     std::string guild;
     int max_hp{};
     bool can_talk{};
+    std::array<int, 8> protection{};
+    MapNpcDamage base_damage;
+    std::vector<MapNpcAttack> attacks;
 
     bool hostile() const noexcept { return attitude == MapNpcAttitude::hostile; }
     minimap::Point on_map() const { return {position.x, -position.z}; }

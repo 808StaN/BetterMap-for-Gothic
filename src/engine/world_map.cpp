@@ -2037,6 +2037,55 @@ void draw_pin_tooltip(zCFont* font, const map_pins::Pin& pin) {
     draw_lines(description, description_rows, ivory);
 }
 
+constexpr std::array npc_damage_labels{"Barrier", "Blunt", "Edge", "Fire", "Fly", "Magic", "Point", "Fall"};
+
+std::string npc_damage_label(const MapNpcDamage& damage) {
+    std::string split, types;
+    std::int64_t sum{};
+    unsigned split_types{};
+    for (unsigned i = 0; i < npc_damage_labels.size(); ++i) {
+        const int value = damage.by_type[i];
+        const auto* label = tr(npc_damage_labels[i]);
+        if (value > 0) {
+            if (!split.empty()) split += " + ";
+            split += std::to_string(value) + " " + label;
+            sum += value;
+            split_types |= 1u << i;
+        }
+        if (value > 0 || (damage.types & (1u << i))) {
+            if (!types.empty()) types += " + ";
+            types += label;
+        }
+    }
+    constexpr unsigned engine_types = (1u << npc_damage_labels.size()) - 1;
+    if (const auto extra = damage.types & ~engine_types) {
+        if (!types.empty()) types += " + ";
+        types += std::string(tr("Damage type mask")) + " " + std::to_string(extra);
+    }
+    if (!split.empty() && (!damage.total || (damage.total == sum && !(damage.types & ~split_types))))
+        return split;
+    if (damage.total <= 0) return split.empty() ? types : split;
+    return std::to_string(damage.total) + (types.empty() ? "" : " (" + types + ")");
+}
+
+void append_npc_combat(std::vector<std::string>& rows, const MapNpc& npc, bool all_protections) {
+    if (const auto base = npc_damage_label(npc.base_damage); !base.empty())
+        rows.push_back(std::string(tr("Base damage")) + ": " + base);
+    for (const auto& attack : npc.attacks) {
+        auto damage = npc_damage_label(attack.damage);
+        if (damage.empty()) continue;
+        if (attack.per_spell_level) damage += std::string(" / ") + tr("spell level");
+        rows.push_back(attack.name + ": " + damage);
+    }
+    std::string protection;
+    for (std::size_t i = 0; i < npc.protection.size(); ++i) {
+        if (!npc.protection[i] && !all_protections) continue;
+        if (!protection.empty()) protection += " / ";
+        protection += std::string(tr(npc_damage_labels[i])) + " " + std::to_string(npc.protection[i]);
+    }
+    if (!protection.empty()) rows.push_back(std::string(tr("Protection")) + ": " + protection);
+}
+
 void draw_npc_service_icon(MapNpcServiceKind kind, double x, int row_y, int font_height) {
     constexpr int icon_height = 9;
     const double scale = (std::min)(1.0, double(font_height) / icon_height);
@@ -2087,6 +2136,7 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     else if (!live) {
         if (!npc->guild.empty()) attributes.push_back(npc->guild);
         if (npc->max_hp > 0) attributes.push_back(std::to_string(npc->max_hp) + " HP");
+        append_npc_combat(attributes, *npc, GetAsyncKeyState(VK_SHIFT) < 0);
     }
     char details[32];
     std::snprintf(details, sizeof(details), "%.0f m", npc_distance(*npc));
@@ -2100,6 +2150,10 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     const int available_height = int(port.height()) - 2 - 2 * tooltip_vertical_padding;
     int details_width = text_width(font, details);
     if (font_height <= 0 || available_width < details_width || available_height < 2 * font_height + distance_gap) return;
+    std::vector<std::string> wrapped_attributes;
+    for (const auto& attribute : attributes)
+        for (auto line : wrap_map_text(*font, attribute, available_width)) wrapped_attributes.emplace_back(line);
+    attributes.swap(wrapped_attributes);
     while (!attributes.empty() && available_height < (2 + int(attributes.size())) * font_height + distance_gap)
         attributes.pop_back();
     for (const auto& line : attributes) details_width = (std::max)(details_width, text_width(font, line));

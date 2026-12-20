@@ -33,6 +33,41 @@ std::unordered_map<std::string, Vec3> waypoints;
 std::unordered_map<int, int> dialogue_functions;
 constexpr ULONGLONG refresh_ms = 200;
 ULONGLONG sampled_at{};
+
+void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
+    static_assert(oEDamageIndex_MAX == std::tuple_size_v<decltype(entry.protection)>);
+    std::ranges::copy(npc.damage, entry.base_damage.by_type.begin());
+    entry.base_damage.types = unsigned(npc.damagetype);
+    for (int i = 0; i < oEDamageIndex_MAX; ++i)
+        entry.protection[i] = npc.GetProtectionByIndex(static_cast<oEIndexDamage>(i));
+
+    for (auto* weapon : {npc.GetEquippedMeleeWeapon(), npc.GetEquippedRangedWeapon()}) {
+        if (!weapon) continue;
+        const auto name = weapon->GetName(0);
+        const char* label = name.ToChar();
+        if (!label || !*label) continue;
+        MapNpcDamage damage;
+        std::ranges::copy(weapon->damage, damage.by_type.begin());
+        damage.types = weapon->damageTypes;
+        damage.total = weapon->damageTotal;
+        entry.attacks.push_back({label, damage});
+    }
+
+    auto* book = npc.GetSpellBook();
+    if (!book) return;
+    const int count = book->GetNoOfSpells();
+    for (int i = 0; i < count; ++i) {
+        auto* spell = book->GetSpell(i);
+        if (!spell || spell->damagePerLevel <= 0) continue;
+        const auto name = spell->GetName();
+        const char* label = name.ToChar();
+        if (!label || !*label) continue;
+        MapNpcDamage damage;
+        damage.types = unsigned(spell->damageType);
+        damage.total = spell->damagePerLevel;
+        entry.attacks.push_back({label, damage, true});
+    }
+}
 bool roster_logged{};
 bool show_non_hostile = true, show_hostile{}, filters_loaded{};
 constexpr const char* filter_option(bool hostile) {
@@ -249,6 +284,7 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force) {
             attitude_to_hero(*npc, hero, scripts, bandit_disguise)});
         auto& entry = next.back();
         entry.max_hp = npc->attribute[NPC_ATR_HITPOINTSMAX];
+        sample_npc_combat(*npc, entry);
         if (npc->IsHuman()) {
             const auto guild = npc->GetGuildName();
             if (const char* label = guild.ToChar()) entry.guild = label;
