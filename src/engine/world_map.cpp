@@ -2092,21 +2092,24 @@ void append_npc_combat(std::vector<std::string>& rows, const MapNpc& npc) {
         rows.push_back(attack.name + ": " + damage);
     }
     std::string protection;
-    const bool merge_melee = npc.protection[oEDamageIndex_Blunt] == npc.protection[oEDamageIndex_Edge] &&
+    const bool merge_melee = !npc.separate_melee_protection &&
+        npc.protection[oEDamageIndex_Blunt] == npc.protection[oEDamageIndex_Edge] &&
         !(npc.has_immunity_marker && npc.protection[oEDamageIndex_Blunt] == -1);
-    for (std::size_t i = 0; i < npc.protection.size(); ++i) {
-        if (i == oEDamageIndex_Fly || i == oEDamageIndex_Barrier || i == oEDamageIndex_Fall ||
-            (merge_melee && i == oEDamageIndex_Edge)) continue;
+    for (auto i : {oEDamageIndex_Blunt, oEDamageIndex_Edge, oEDamageIndex_Point, oEDamageIndex_Fire, oEDamageIndex_Magic}) {
+        if (merge_melee && i == oEDamageIndex_Edge) continue;
         if (!protection.empty()) protection += " / ";
-        const bool combined_weapons = merge_melee && i == oEDamageIndex_Blunt;
-        const auto script_label = combined_weapons ? std::string_view{} : map_npc_protection_label(i);
-        const char* fallback = i == oEDamageIndex_Point ? "Projectiles" :
-            combined_weapons ? "Weapons" : npc_damage_labels[i];
-        protection += script_label.empty() ? std::string_view{tr(fallback)} : script_label;
-        protection += ": ";
+        const char* label = npc_damage_labels[i];
+        if (i == oEDamageIndex_Blunt) label = merge_melee ? "Weapons" : "Blunt protection";
+        if (i == oEDamageIndex_Edge) label = "Edge protection";
+        if (i == oEDamageIndex_Point) label = npc.piercing_protection ? "Piercing" : "Projectiles";
+#ifndef BETTERMAP_G1
+        if (i == oEDamageIndex_Fire && !npc.separate_melee_protection && !npc.piercing_protection)
+            label = "Dragon fire";
+#endif
+        protection += tr(label);
         if (npc.has_immunity_marker && npc.protection[i] == -1)
-            protection += tr("immune");
-        else protection += std::to_string(npc.protection[i]);
+            protection += std::string(": ") + tr("immune");
+        else protection += " " + std::to_string(npc.protection[i]);
     }
     if (!protection.empty()) rows.push_back(std::string(tr("Protection")) + ": " + protection);
 }
