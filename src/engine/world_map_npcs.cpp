@@ -12,7 +12,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bitset>
 #include <cstdio>
 #include <unordered_map>
 
@@ -34,11 +33,77 @@ std::unordered_map<std::string, Vec3> waypoints;
 std::unordered_map<int, int> dialogue_functions;
 constexpr ULONGLONG refresh_ms = 200;
 ULONGLONG sampled_at{};
+int script_int(int index, int fallback = -1);
+
+#ifndef BETTERMAP_G1
+struct ArcholosMagic {
+    struct Rune {
+        int spell_id, damage_symbol;
+        std::string name;
+    };
+    int user_field, always, water_guild;
+    Rune concussion, heal, death_ball, ice_lance, fireball;
+    std::vector<int> special_casters;
+};
+
+std::optional<ArcholosMagic> read_archolos_magic() {
+    using namespace minimap::services;
+    const auto index = [](const char* name) { return parser->GetIndex(zSTRING(name)); };
+    if (index("ITAR_KM_MAGE_01") < 0) return {};
+    auto* selector = map_script::symbol_at(index("B_SELECTSPELL"));
+    auto code = map_script::instructions(selector);
+    if (code.empty()) return {};
+
+    const int user_field = script_int(index("AIV_MAGICUSER"));
+    const int always = script_int(index("MAGIC_ALWAYS"));
+    const int water_guild = script_int(index("GIL_KDW"));
+    const int npc_lookup = index("HLP_GETNPC");
+    const int aivar = index("C_NPC.AIVAR");
+    if (user_field < 0 || always < 0 || water_guild < 0 || npc_lookup < 0 || aivar < 0) return {};
+
+    // The first MAGIC_ALWAYS branch contains the scripted encounters that override the standard mage loadout.
+    const auto size = code.size();
+    int start = -1;
+    selector->GetStackPos(start, 0);
+    Instruction prev, op;
+    bool magic_user_test = false;
+    while (next_instruction(code, op) && op.op != 60 && op.op != 76) {
+        if (op.op == 245 && op.index == unsigned(user_field) && op.arg == aivar)
+            magic_user_test = true;
+    }
+    if (!magic_user_test || op.op != 76 || op.arg < start) return {};
+    const auto branch_end = std::size_t(op.arg - start);
+    if (branch_end <= size - code.size() || branch_end >= size) return {};
+    code = code.first(branch_end - (size - code.size()));
+    std::vector<int> special_casters;
+    while (next_instruction(code, op)) {
+        if (op.op == 62 && op.arg == npc_lookup && prev.op == 64) special_casters.push_back(prev.arg);
+        prev = op;
+    }
+    if (special_casters.empty()) return {};
+
+    const auto rune = [&](const char* item, const char* spell, const char* damage = nullptr) {
+        return ArcholosMagic::Rune{script_int(index(spell)), damage ? index(damage) : -1,
+            map_script::item_name(index(item))};
+    };
+    return ArcholosMagic{user_field, always, water_guild,
+        rune("ITRU_CONCUSSIONBOLT", "SPL_CONCUSSIONBOLT", "SPL_DAMAGE_CONCUSSIONBOLT"),
+        rune("ITRU_FULLHEAL", "SPL_FULLHEAL"),
+        rune("ITRU_DEATHBALL", "SPL_DEATHBALL", "SPL_DAMAGE_DEATHBALL"),
+        rune("ITRU_ICELANCE", "SPL_ICELANCE", "SPL_DAMAGE_ICELANCE"),
+        rune("ITRU_INSTANTFIREBALL", "SPL_INSTANTFIREBALL", "SPL_DAMAGE_INSTANTFIREBALL"),
+        std::move(special_casters)};
+}
+#endif
+
 struct CombatScriptInfo {
     bool has_immunity_marker{}, stock_wind_fist{};
     bool separate_melee_protection{}, piercing_protection{};
     int item_count_field = -1;
     std::vector<std::string> rune_damage_labels;
+#ifndef BETTERMAP_G1
+    std::optional<ArcholosMagic> archolos_magic;
+#endif
 };
 std::optional<CombatScriptInfo> combat_script_info;
 std::unordered_map<int, std::array<int, ITM_TEXT_MAX>> rune_damage_sources;
@@ -82,6 +147,7 @@ CombatScriptInfo read_combat_script_info() {
             info.rune_damage_labels.emplace_back(label);
     }
 #ifndef BETTERMAP_G1
+    info.archolos_magic = read_archolos_magic();
     // The verified four-level Wind Fist charge script in Polish Night of the Raven.
     constexpr std::size_t logic_size = 545;
     const auto logic = map_script::instructions(map_script::symbol_at(index("SPELL_LOGIC_WINDFIST")));
@@ -182,27 +248,36 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         entry.base_damage.total = (std::max)(0, npc.attribute[NPC_ATR_STRENGTH]);
 #endif
 
-    std::bitset<SPL_MAX_SPELL> shown_spells;
+    std::vector<int> shown_spells;
+    const auto shown = [&](int id) { return std::ranges::find(shown_spells, id) != shown_spells.end(); };
     auto* book = npc.GetSpellBook();
     const int count = book ? book->GetNoOfSpells() : 0;
-    for (int i = 0; i < count; ++i) {
+    const int selected = count > 0 && npc.GetWeaponMode() == NPC_WEAPON_MAG ? book->GetSelectedSpellNr() : -1;
+    const auto append_spell = [&](int i) {
         auto* spell = book->GetSpell(i);
-        if (!spell) continue;
-        const auto name = spell->GetName();
+        if (!spell) return;
+        const int spell_id = spell->GetSpellID();
+        if (shown(spell_id)) return;
+        auto* item = book->GetSpellItem(i);
+        auto name = spell->GetName();
+        if (name.IsEmpty() && item) name = item->GetName(0);
         const char* label = name.ToChar();
-        if (!label || !*label) continue;
+        if (!label || !*label) return;
         MapNpcDamage damage;
         damage.total = (std::max)(0, spell->damagePerLevel);
-        const int spell_id = spell->GetSpellID();
         const int levels = combat_script_info && combat_script_info->stock_wind_fist && spell_id == SPL_WINDFIST &&
             spell->damageType == oEDamageType_Fly && damage.total == 50 ? 4 : 0;
-        auto* item = !levels ? book->GetSpellItem(i) : nullptr;
-        const int from_rune = combat_script_info ? rune_damage(item, *combat_script_info, damage.total) : 0;
+        const int from_rune = !levels && combat_script_info ? rune_damage(item, *combat_script_info, damage.total) : 0;
         if (from_rune) damage.total = from_rune;
         if (damage.total) damage.types = unsigned(spell->damageType);
-        entry.attacks.push_back({label, damage, !levels && !from_rune, levels});
-        if (spell_id >= 0 && spell_id < SPL_MAX_SPELL) shown_spells.set(spell_id);
-    }
+        MapNpcAttack attack{label, damage, !levels && !from_rune, levels};
+        if (i == selected) entry.attacks.insert(entry.attacks.begin(), std::move(attack));
+        else entry.attacks.push_back(std::move(attack));
+        if (spell_id >= 0) shown_spells.push_back(spell_id);
+    };
+    if (selected >= 0 && selected < count) append_spell(selected);
+    for (int i = 0; i < count; ++i)
+        if (i != selected) append_spell(i);
 
 #ifdef BETTERMAP_G1
     const auto& inventory = npc.inventory2.inventory[INV_RUNE];
@@ -214,15 +289,30 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         auto* item = node->data;
         if (!item || !(item->mainflag & ITM_CAT_RUNE) || (item->flags & ITM_FLAG_MULTI)) continue;
         const int spell_id = item->spell;
-        if (spell_id < 0 || spell_id >= SPL_MAX_SPELL || shown_spells.test(spell_id)) continue;
+        if (spell_id < 0 || shown(spell_id)) continue;
         const auto name = item->GetName(0);
         const char* label = name.ToChar();
         if (!label || !*label) continue;
         MapNpcDamage damage;
         if (combat_script_info) damage.total = rune_damage(item, *combat_script_info);
         entry.attacks.push_back({label, damage});
-        shown_spells.set(spell_id);
+        shown_spells.push_back(spell_id);
     }
+#ifndef BETTERMAP_G1
+    if (!combat_script_info || !combat_script_info->archolos_magic) return;
+    const auto& magic = *combat_script_info->archolos_magic;
+    // shortcut: Preview the standard Archolos mage loadout; scripted encounters need their own verified rules.
+    if (std::size_t(magic.user_field) >= std::size(npc.aiscriptvars) || npc.aiscriptvars[magic.user_field] != magic.always ||
+        std::ranges::find(magic.special_casters, entry.id.instance) != magic.special_casters.end()) return;
+    for (const auto* rune : {&magic.concussion, &magic.heal, &magic.death_ball,
+            npc.guild == magic.water_guild ? &magic.ice_lance : &magic.fireball}) {
+        if (rune->spell_id < 0 || rune->name.empty() || shown(rune->spell_id)) continue;
+        MapNpcDamage damage;
+        damage.total = script_int(rune->damage_symbol, 0);
+        entry.attacks.push_back({rune->name, damage});
+        shown_spells.push_back(rune->spell_id);
+    }
+#endif
 }
 bool roster_logged{};
 bool show_non_hostile = true, show_hostile{}, filters_loaded{};
@@ -230,7 +320,7 @@ constexpr const char* filter_option(bool hostile) {
     return hostile ? "MapShowHostile" : "MapShowNonHostile";
 }
 
-int script_int(int index, int fallback = -1) {
+int script_int(int index, int fallback) {
     auto* symbol = parser && index >= 0 ? parser->GetSymbol(index) : nullptr;
     if (!symbol || symbol->type != zPAR_TYPE_INT || symbol->ele != 1) return fallback;
     int value{};
