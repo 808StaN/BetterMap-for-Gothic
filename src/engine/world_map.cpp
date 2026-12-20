@@ -2037,7 +2037,7 @@ void draw_pin_tooltip(zCFont* font, const map_pins::Pin& pin) {
     draw_lines(description, description_rows, ivory);
 }
 
-constexpr std::array npc_damage_labels{"Barrier", "Blunt", "Edge", "Fire", "Knockback", "Magic", "Point", "Fall"};
+constexpr std::array npc_damage_labels{"Barrier", "Blunt", "Slashing", "Fire", "Knockback", "Magic", "Piercing", "Fall"};
 
 std::string npc_damage_label(const MapNpcDamage& damage, int levels = 0) {
     std::string split, types;
@@ -2099,9 +2099,8 @@ void append_npc_combat(std::vector<std::string>& rows, const MapNpc& npc) {
         if (merge_melee && i == oEDamageIndex_Edge) continue;
         if (!protection.empty()) protection += " / ";
         const char* label = npc_damage_labels[i];
-        if (i == oEDamageIndex_Blunt) label = merge_melee ? "Weapons" : "Blunt protection";
-        if (i == oEDamageIndex_Edge) label = "Edge protection";
-        if (i == oEDamageIndex_Point) label = npc.piercing_protection ? "Piercing" : "Projectiles";
+        if (i == oEDamageIndex_Blunt && merge_melee) label = "Weapons";
+        if (i == oEDamageIndex_Point && !npc.piercing_protection) label = "Projectiles";
 #ifndef BETTERMAP_G1
         if (i == oEDamageIndex_Fire && !npc.separate_melee_protection && !npc.piercing_protection)
             label = "Dragon fire";

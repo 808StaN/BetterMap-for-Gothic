@@ -100,7 +100,7 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
 
 #ifndef BETTERMAP_G1
     // G2 falls back to strength for physical unarmed hits with no damage value.
-    constexpr unsigned melee_types = oEDamageType_Blunt | oEDamageType_Edge;
+    constexpr unsigned melee_types = oEDamageType_Blunt | oEDamageType_Edge | oEDamageType_Point;
     if (!entry.has_weapon && npc.GetWeaponMode() == NPC_WEAPON_FIST &&
         entry.base_damage.types && !(entry.base_damage.types & ~melee_types) &&
         std::ranges::all_of(entry.base_damage.by_type, [](int amount) { return amount == 0; }))
