@@ -6,6 +6,7 @@
 #include <compare>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace BETTERMAP_ENGINE_NAMESPACE {
@@ -48,7 +49,7 @@ struct MapNpc {
     int hp{}, max_hp{}, mana{}, max_mana{}, strength{}, dexterity{};
     bool can_talk{};
     bool has_weapon{};
-    bool piercing_protection{}, has_immunity_marker{};
+    bool has_immunity_marker{};
     std::array<int, 8> protection{};
     MapNpcDamage base_damage;
     std::vector<MapNpcAttack> attacks;
@@ -67,6 +68,7 @@ struct MapNpcService {
 
 bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force = false);
 std::vector<MapNpcService> map_npc_services(const MapNpc& npc);
+std::string_view map_npc_protection_label(std::size_t type) noexcept;
 void reset_map_npcs() noexcept;
 std::span<const MapNpc> map_npcs() noexcept;
 bool map_npc_category_visible(bool hostile) noexcept;

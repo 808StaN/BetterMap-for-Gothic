@@ -2098,12 +2098,15 @@ void append_npc_combat(std::vector<std::string>& rows, const MapNpc& npc) {
         if (i == oEDamageIndex_Fly || i == oEDamageIndex_Barrier || i == oEDamageIndex_Fall ||
             (merge_melee && i == oEDamageIndex_Edge)) continue;
         if (!protection.empty()) protection += " / ";
-        const char* type = i == oEDamageIndex_Point ? (npc.piercing_protection ? "Piercing" : "Projectiles") :
-            merge_melee && i == oEDamageIndex_Blunt ? "Weapons" : npc_damage_labels[i];
-        protection += tr(type);
+        const bool combined_weapons = merge_melee && i == oEDamageIndex_Blunt;
+        const auto script_label = combined_weapons ? std::string_view{} : map_npc_protection_label(i);
+        const char* fallback = i == oEDamageIndex_Point ? "Projectiles" :
+            combined_weapons ? "Weapons" : npc_damage_labels[i];
+        protection += script_label.empty() ? std::string_view{tr(fallback)} : script_label;
+        protection += ": ";
         if (npc.has_immunity_marker && npc.protection[i] == -1)
-            protection += std::string(": ") + tr("immune");
-        else protection += " " + std::to_string(npc.protection[i]);
+            protection += tr("immune");
+        else protection += std::to_string(npc.protection[i]);
     }
     if (!protection.empty()) rows.push_back(std::string(tr("Protection")) + ": " + protection);
 }

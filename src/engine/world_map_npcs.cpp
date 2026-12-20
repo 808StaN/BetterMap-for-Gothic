@@ -34,17 +34,29 @@ std::unordered_map<int, int> dialogue_functions;
 constexpr ULONGLONG refresh_ms = 200;
 ULONGLONG sampled_at{};
 struct CombatScriptInfo {
-    bool piercing_protection{}, has_immunity_marker{}, stock_wind_fist{};
+    std::array<std::string, oEDamageIndex_MAX> protection_labels;
+    bool has_immunity_marker{}, stock_wind_fist{};
 };
 std::optional<CombatScriptInfo> combat_script_info;
 
 CombatScriptInfo read_combat_script_info() {
     if (!parser) return {};
     const auto index = [](const char* name) { return parser->GetIndex(zSTRING(name)); };
-    const auto label = minimap::npc_search_key(map_script::literal_string(index("NAME_PROT_POINT")));
     CombatScriptInfo info;
-    info.piercing_protection = label.find("kluj") != std::string::npos ||
-        label.find("klut") != std::string::npos || label.find("pierc") != std::string::npos;
+    constexpr std::pair<oEDamageIndex, const char*> labels[]{
+        {oEDamageIndex_Blunt, "NAME_PROT_BLUNT"}, {oEDamageIndex_Edge, "NAME_PROT_EDGE"},
+        {oEDamageIndex_Point, "NAME_PROT_POINT"}, {oEDamageIndex_Fire, "NAME_PROT_FIRE"},
+        {oEDamageIndex_Magic, "NAME_PROT_MAGIC"}
+    };
+    for (const auto& [type, symbol] : labels) {
+        auto label = map_script::literal_string(index(symbol));
+        const auto end = label.find_last_not_of(" :\t\r\n");
+        if (end != std::string::npos) info.protection_labels[type] = label.substr(0, end + 1);
+    }
+    // Stock scripts use the edge label for weapons in general and have no blunt label.
+    auto& blunt = info.protection_labels[oEDamageIndex_Blunt];
+    auto& edge = info.protection_labels[oEDamageIndex_Edge];
+    if (blunt.empty() || blunt == edge) edge.clear();
     auto* immune = map_script::symbol_at(index("IMMUNE"));
     if (immune && immune->type == zPAR_TYPE_INT && immune->ele == 1 && (immune->flags & zPAR_FLAG_CONST)) {
         int value{};
@@ -67,9 +79,7 @@ CombatScriptInfo read_combat_script_info() {
 void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
     static_assert(oEDamageIndex_MAX == std::tuple_size_v<decltype(entry.protection)>);
     if (!combat_script_info && parser) combat_script_info = read_combat_script_info();
-    const auto info = combat_script_info.value_or(CombatScriptInfo{});
-    entry.piercing_protection = info.piercing_protection;
-    entry.has_immunity_marker = info.has_immunity_marker;
+    entry.has_immunity_marker = combat_script_info && combat_script_info->has_immunity_marker;
     entry.hp = npc.attribute[NPC_ATR_HITPOINTS];
     entry.max_hp = npc.attribute[NPC_ATR_HITPOINTSMAX];
     entry.mana = npc.attribute[NPC_ATR_MANA];
@@ -117,7 +127,7 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
             damage.types = unsigned(spell->damageType);
             damage.total = spell->damagePerLevel;
         }
-        const int levels = info.stock_wind_fist && spell->GetSpellID() == SPL_WINDFIST &&
+        const int levels = combat_script_info && combat_script_info->stock_wind_fist && spell->GetSpellID() == SPL_WINDFIST &&
             damage.types == oEDamageType_Fly && damage.total == 50 ? 4 : 0;
         entry.attacks.push_back({label, damage, true, levels});
     }
@@ -497,6 +507,11 @@ std::vector<MapNpcService> map_npc_services(const MapNpc& npc) {
     }
     if (trade) rows.insert(rows.begin(), MapNpcService{MapNpcServiceKind::trade, tr("Trade")});
     return rows;
+}
+
+std::string_view map_npc_protection_label(std::size_t type) noexcept {
+    if (!combat_script_info || type >= combat_script_info->protection_labels.size()) return {};
+    return combat_script_info->protection_labels[type];
 }
 
 void reset_map_npcs() noexcept {
