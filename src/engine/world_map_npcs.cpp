@@ -276,11 +276,11 @@ bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force) {
     return true;
 }
 
-std::vector<std::string> map_npc_services(const MapNpc& npc) {
+std::vector<MapNpcService> map_npc_services(const MapNpc& npc) {
     using bettermap::language::tr;
     using map_script::symbol_at;
     using map_script::instructions;
-    std::vector<std::string> rows;
+    std::vector<MapNpcService> rows;
     if (!npc.can_talk || npc.id.instance < 0 || !parser || !player || !ogame || !ogame->infoman) return rows;
     const auto name = [](int i) -> std::string_view {
         auto* symbol = symbol_at(i);
@@ -322,7 +322,8 @@ std::vector<std::string> map_npc_services(const MapNpc& npc) {
         if (skill.empty()) return;
         auto line = std::string(tr("Training")) + ": ";
         line += skill;
-        if (std::ranges::find(rows, line) == rows.end()) rows.push_back(std::move(line));
+        if (std::ranges::find(rows, line, &MapNpcService::label) == rows.end())
+            rows.push_back({MapNpcServiceKind::training, std::move(line)});
     };
     const auto resolve = [&](bool address, int arg) -> minimap::services::Function {
         if (address) {
@@ -405,7 +406,7 @@ std::vector<std::string> map_npc_services(const MapNpc& npc) {
             (lessons.teaches || minimap::services::calls_teaching(action, prerequisite, resolve, budget)))
             if (const auto* title = info->pd.description.ToChar()) add(title);
     }
-    if (trade) rows.insert(rows.begin(), tr("Trade"));
+    if (trade) rows.insert(rows.begin(), MapNpcService{MapNpcServiceKind::trade, tr("Trade")});
     return rows;
 }
 

@@ -39,8 +39,15 @@ struct MapNpc {
     minimap::Vec3 marker_position(double fraction) const noexcept;
 };
 
+enum class MapNpcServiceKind { trade, training };
+
+struct MapNpcService {
+    MapNpcServiceKind kind;
+    std::string label;
+};
+
 bool refresh_map_npcs(oCWorld& world, oCNpc& hero, bool force = false);
-std::vector<std::string> map_npc_services(const MapNpc& npc);
+std::vector<MapNpcService> map_npc_services(const MapNpc& npc);
 void reset_map_npcs() noexcept;
 std::span<const MapNpc> map_npcs() noexcept;
 bool map_npc_category_visible(bool hostile) noexcept;

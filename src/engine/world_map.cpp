@@ -205,7 +205,7 @@ struct NpcMarker {
 std::vector<NpcMarker> npc_markers;
 std::optional<MapNpcId> hovered_npc;
 ULONGLONG npc_hover_since{};
-std::vector<std::string> hovered_services;
+std::vector<MapNpcService> hovered_services;
 WorldMapRoute route;
 std::vector<Point> route_line;
 std::vector<std::size_t> route_waypoint_samples;
@@ -2037,6 +2037,33 @@ void draw_pin_tooltip(zCFont* font, const map_pins::Pin& pin) {
     draw_lines(description, description_rows, ivory);
 }
 
+void draw_npc_service_icon(MapNpcServiceKind kind, double x, int row_y, int font_height) {
+    constexpr int icon_height = 9;
+    const double scale = (std::min)(1.0, double(font_height) / icon_height);
+    const double y = row_y + std::floor((font_height - icon_height * scale) / 2);
+    const auto detail = [&](int left, int top, int right, int bottom, Rgb color) {
+        fill({x + left * scale, y + top * scale, x + right * scale, y + bottom * scale}, color);
+    };
+    if (kind == MapNpcServiceKind::trade) {
+        detail(3, 0, 7, 1, gold);
+        detail(4, 1, 6, 2, brass);
+        detail(3, 2, 7, 4, gold);
+        detail(2, 4, 8, 5, gold);
+        detail(1, 5, 9, 8, gold);
+        detail(2, 8, 8, 9, brass);
+    } else {
+        detail(0, 0, 4, 7, gold);
+        detail(6, 0, 10, 7, gold);
+        detail(1, 7, 9, 8, brass);
+        detail(3, 8, 7, 9, brass);
+        detail(4, 1, 6, 7, brass);
+        detail(1, 2, 3, 3, brass);
+        detail(7, 2, 9, 3, brass);
+        detail(1, 4, 3, 5, brass);
+        detail(7, 4, 9, 5, brass);
+    }
+}
+
 void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     if (!font || !hovered_npc || now - npc_hover_since < npc_hover_delay_ms) return;
     const auto* npc = displayed_npc(*hovered_npc);
@@ -2077,7 +2104,7 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
         attributes.pop_back();
     for (const auto& line : attributes) details_width = (std::max)(details_width, text_width(font, line));
     const int details_height = (1 + int(attributes.size())) * font_height + distance_gap;
-    constexpr int divider_gap = 13, bullet_width = 13;
+    constexpr int divider_gap = 13, icon_column = 14;
     const int room = available_height - (std::max)(portrait_size, font_height + details_height) - divider_gap;
     const int services = group || live || room <= 0 ? 0 : (std::min)(int(hovered_services.size()), room / font_height);
     const int footer = services ? divider_gap + services * font_height : 0;
@@ -2106,7 +2133,7 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     for (const auto line : lines) content_width = (std::max)(content_width, text_width(font, line));
     int inner_width = portrait_width + (std::min)(content_width, text_limit);
     for (int i = 0; i < services; ++i)
-        inner_width = (std::max)(inner_width, (std::min)(available_width, bullet_width + text_width(font, hovered_services[i])));
+        inner_width = (std::max)(inner_width, (std::min)(available_width, icon_column + text_width(font, hovered_services[i].label)));
     const int width = 2 * tooltip_horizontal_padding + inner_width;
     const int text_height = int(lines.size()) * font_height + details_height;
     const int header = 2 * tooltip_vertical_padding + (std::max)(text_height, portrait_size);
@@ -2127,7 +2154,7 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
         // Keep the solid decorations in the card pass, before portrait and text blending.
         fill({start, services_y - 7.0, double(right), services_y - 6.0}, brass);
         for (int i = 0; i < services; ++i)
-            diamond({start + 4, double(services_y + i * font_height + font_height / 2)}, 4, gold);
+            draw_npc_service_icon(hovered_services[i].kind, start, services_y + i * font_height, font_height);
     }
     zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
     if (portrait_size) {
@@ -2147,7 +2174,7 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     }
     draw_text(font, x, y + distance_gap, details, ivory, right);
     for (int i = 0; i < services; ++i)
-        draw_text(font, int(start) + bullet_width, services_y + i * font_height, hovered_services[i], ivory, right);
+        draw_text(font, int(start) + icon_column, services_y + i * font_height, hovered_services[i].label, ivory, right);
 }
 
 void draw_checkbox(double x, double y, bool checked) {
