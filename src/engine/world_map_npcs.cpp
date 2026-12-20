@@ -196,8 +196,13 @@ CombatScriptInfo read_combat_script_info() {
         if (key == "NAME_DAM_FLY" || key == "NAME_DAMAGETYPE_FLY") types = oEDamageType_Fly;
         const auto existing = std::ranges::find_if(info.rune_damage_labels,
             [&](const auto& entry) { return entry.text == label && entry.bound == bound; });
-        const std::string_view display_type = key == "NAME_DAM_SPELL_PALADIN" ? bettermap::language::tr("Paladin magic") :
-            spell_type && !types ? label : std::string_view{};
+        std::string_view display_type;
+        if (key == "NAME_DAM_SPELL_WATER" || (bound != Bound::single && key.ends_with("_WATER")))
+            display_type = bettermap::language::tr("Water");
+        else if (key == "NAME_DAM_SPELL_PALADIN")
+            display_type = bettermap::language::tr("Paladin magic");
+        else if (spell_type && !types)
+            display_type = label;
         if (existing == info.rune_damage_labels.end())
             info.rune_damage_labels.push_back({std::string(label), types, bound, std::string(display_type)});
         else {
