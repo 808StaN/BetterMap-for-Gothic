@@ -2039,7 +2039,7 @@ void draw_pin_tooltip(zCFont* font, const map_pins::Pin& pin) {
 
 constexpr std::array npc_damage_labels{"Barrier", "Blunt", "Edge", "Fire", "Knockback", "Magic", "Point", "Fall"};
 
-std::string npc_damage_label(const MapNpcDamage& damage) {
+std::string npc_damage_label(const MapNpcDamage& damage, int levels = 0) {
     std::string split, types;
     std::int64_t sum{};
     unsigned split_types{};
@@ -2048,7 +2048,7 @@ std::string npc_damage_label(const MapNpcDamage& damage) {
         const auto* label = tr(npc_damage_labels[i]);
         if (value > 0) {
             if (!split.empty()) split += " + ";
-            split += std::to_string(value) + " " + label;
+            split += std::to_string(value) + " (" + label + ")";
             sum += value;
             split_types |= 1u << i;
         }
@@ -2065,7 +2065,9 @@ std::string npc_damage_label(const MapNpcDamage& damage) {
     if (!split.empty() && (!damage.total || (damage.total == sum && !(damage.types & ~split_types))))
         return split;
     if (damage.total <= 0) return split.empty() ? types : split;
-    return std::to_string(damage.total) + (types.empty() ? "" : " (" + types + ")");
+    auto amount = std::to_string(damage.total);
+    if (levels > 1) amount += "-" + std::to_string(std::int64_t(damage.total) * levels);
+    return amount + (types.empty() ? "" : " (" + types + ")");
 }
 
 void append_npc_combat(std::vector<std::string>& rows, const MapNpc& npc) {
@@ -2081,22 +2083,27 @@ void append_npc_combat(std::vector<std::string>& rows, const MapNpc& npc) {
         }
     }
     for (const auto& attack : npc.attacks) {
-        auto damage = npc_damage_label(attack.damage);
+        auto damage = npc_damage_label(attack.damage, attack.spell_levels);
         if (damage.empty()) {
             rows.push_back(attack.name);
             continue;
         }
-        if (attack.per_spell_level) damage += std::string(" / ") + tr("spell level");
+        if (attack.spell && attack.spell_levels == 0) damage += std::string(" ") + tr("(base)");
         rows.push_back(attack.name + ": " + damage);
     }
     std::string protection;
-    const bool merge_melee = npc.protection[oEDamageIndex_Blunt] == npc.protection[oEDamageIndex_Edge];
+    const bool merge_melee = npc.protection[oEDamageIndex_Blunt] == npc.protection[oEDamageIndex_Edge] &&
+        !(npc.has_immunity_marker && npc.protection[oEDamageIndex_Blunt] == -1);
     for (std::size_t i = 0; i < npc.protection.size(); ++i) {
-        if (i == oEDamageIndex_Fly || (merge_melee && i == oEDamageIndex_Edge)) continue;
+        if (i == oEDamageIndex_Fly || i == oEDamageIndex_Barrier || i == oEDamageIndex_Fall ||
+            (merge_melee && i == oEDamageIndex_Edge)) continue;
         if (!protection.empty()) protection += " / ";
-        const char* type = i == oEDamageIndex_Point ? "Projectiles" :
+        const char* type = i == oEDamageIndex_Point ? (npc.piercing_protection ? "Piercing" : "Projectiles") :
             merge_melee && i == oEDamageIndex_Blunt ? "Weapons" : npc_damage_labels[i];
-        protection += std::string(tr(type)) + " " + std::to_string(npc.protection[i]);
+        protection += tr(type);
+        if (npc.has_immunity_marker && npc.protection[i] == -1)
+            protection += std::string(": ") + tr("immune");
+        else protection += " " + std::to_string(npc.protection[i]);
     }
     if (!protection.empty()) rows.push_back(std::string(tr("Protection")) + ": " + protection);
 }
@@ -2184,7 +2191,7 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     std::vector<std::string> combat_rows;
     if (!group && !live && extra_line_limit) {
         if (show_combat) append_npc_combat(combat_rows, *npc);
-        else combat_rows.emplace_back(tr("Hold Shift: combat stats"));
+        else combat_rows.emplace_back(tr("Shift - more details"));
     }
     std::vector<std::string_view> combat_lines;
     const int combat_width = (std::min)(available_width, 32 * font_height);

@@ -32,7 +32,8 @@ struct MapNpcDamage {
 struct MapNpcAttack {
     std::string name;
     MapNpcDamage damage;
-    bool per_spell_level{};
+    bool spell{};
+    int spell_levels{};
 };
 
 struct MapNpc {
@@ -47,6 +48,7 @@ struct MapNpc {
     int hp{}, max_hp{}, mana{}, max_mana{}, strength{}, dexterity{};
     bool can_talk{};
     bool has_weapon{};
+    bool piercing_protection{}, has_immunity_marker{};
     std::array<int, 8> protection{};
     MapNpcDamage base_damage;
     std::vector<MapNpcAttack> attacks;

@@ -33,9 +33,43 @@ std::unordered_map<std::string, Vec3> waypoints;
 std::unordered_map<int, int> dialogue_functions;
 constexpr ULONGLONG refresh_ms = 200;
 ULONGLONG sampled_at{};
+struct CombatScriptInfo {
+    bool piercing_protection{}, has_immunity_marker{}, stock_wind_fist{};
+};
+std::optional<CombatScriptInfo> combat_script_info;
+
+CombatScriptInfo read_combat_script_info() {
+    if (!parser) return {};
+    const auto index = [](const char* name) { return parser->GetIndex(zSTRING(name)); };
+    const auto label = minimap::npc_search_key(map_script::literal_string(index("NAME_PROT_POINT")));
+    CombatScriptInfo info;
+    info.piercing_protection = label.find("kluj") != std::string::npos ||
+        label.find("klut") != std::string::npos || label.find("pierc") != std::string::npos;
+    auto* immune = map_script::symbol_at(index("IMMUNE"));
+    if (immune && immune->type == zPAR_TYPE_INT && immune->ele == 1 && (immune->flags & zPAR_FLAG_CONST)) {
+        int value{};
+        immune->GetValue(value, 0);
+        info.has_immunity_marker = value == -1;
+    }
+#ifndef BETTERMAP_G1
+    // The verified four-level Wind Fist charge script in Polish Night of the Raven.
+    constexpr std::size_t logic_size = 545;
+    const auto logic = map_script::instructions(map_script::symbol_at(index("SPELL_LOGIC_WINDFIST")));
+    if (logic.size() >= logic_size) {
+        std::uint32_t fingerprint = 2166136261u;
+        for (auto byte : logic.first(logic_size)) fingerprint = (fingerprint ^ byte) * 16777619u;
+        info.stock_wind_fist = fingerprint == 0xa4fde4d0u;
+    }
+#endif
+    return info;
+}
 
 void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
     static_assert(oEDamageIndex_MAX == std::tuple_size_v<decltype(entry.protection)>);
+    if (!combat_script_info && parser) combat_script_info = read_combat_script_info();
+    const auto info = combat_script_info.value_or(CombatScriptInfo{});
+    entry.piercing_protection = info.piercing_protection;
+    entry.has_immunity_marker = info.has_immunity_marker;
     entry.hp = npc.attribute[NPC_ATR_HITPOINTS];
     entry.max_hp = npc.attribute[NPC_ATR_HITPOINTSMAX];
     entry.mana = npc.attribute[NPC_ATR_MANA];
@@ -83,7 +117,9 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
             damage.types = unsigned(spell->damageType);
             damage.total = spell->damagePerLevel;
         }
-        entry.attacks.push_back({label, damage, damage.total > 0});
+        const int levels = info.stock_wind_fist && spell->GetSpellID() == SPL_WINDFIST &&
+            damage.types == oEDamageType_Fly && damage.total == 50 ? 4 : 0;
+        entry.attacks.push_back({label, damage, true, levels});
     }
 }
 bool roster_logged{};
@@ -464,6 +500,7 @@ std::vector<MapNpcService> map_npc_services(const MapNpc& npc) {
 }
 
 void reset_map_npcs() noexcept {
+    combat_script_info.reset();
     attitude_scripts.reset();
     dialogue_functions.clear();
     npcs.clear();
