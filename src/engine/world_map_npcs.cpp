@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdio>
 #include <unordered_map>
 
@@ -42,7 +43,7 @@ struct ArcholosMagic {
         std::string name;
     };
     int user_field, always, water_guild;
-    Rune concussion, heal, death_ball, ice_lance, fireball;
+    Rune concussion, death_ball, ice_lance, fireball;
     std::vector<int> special_casters;
 };
 
@@ -82,13 +83,12 @@ std::optional<ArcholosMagic> read_archolos_magic() {
     }
     if (special_casters.empty()) return {};
 
-    const auto rune = [&](const char* item, const char* spell, const char* damage = nullptr) {
-        return ArcholosMagic::Rune{script_int(index(spell)), damage ? index(damage) : -1,
+    const auto rune = [&](const char* item, const char* spell, const char* damage) {
+        return ArcholosMagic::Rune{script_int(index(spell)), index(damage),
             map_script::item_name(index(item))};
     };
     return ArcholosMagic{user_field, always, water_guild,
         rune("ITRU_CONCUSSIONBOLT", "SPL_CONCUSSIONBOLT", "SPL_DAMAGE_CONCUSSIONBOLT"),
-        rune("ITRU_FULLHEAL", "SPL_FULLHEAL"),
         rune("ITRU_DEATHBALL", "SPL_DEATHBALL", "SPL_DAMAGE_DEATHBALL"),
         rune("ITRU_ICELANCE", "SPL_ICELANCE", "SPL_DAMAGE_ICELANCE"),
         rune("ITRU_INSTANTFIREBALL", "SPL_INSTANTFIREBALL", "SPL_DAMAGE_INSTANTFIREBALL"),
@@ -97,10 +97,14 @@ std::optional<ArcholosMagic> read_archolos_magic() {
 #endif
 
 struct CombatScriptInfo {
+    struct RuneDamageLabel {
+        std::string text;
+        unsigned types{};
+    };
     bool has_immunity_marker{}, stock_wind_fist{};
     bool separate_melee_protection{}, piercing_protection{};
-    int item_count_field = -1;
-    std::vector<std::string> rune_damage_labels;
+    int item_count_field = -1, harmful_spell = -1;
+    std::vector<RuneDamageLabel> rune_damage_labels;
 #ifndef BETTERMAP_G1
     std::optional<ArcholosMagic> archolos_magic;
 #endif
@@ -120,6 +124,7 @@ CombatScriptInfo read_combat_script_info() {
     const auto index = [](const char* name) { return parser->GetIndex(zSTRING(name)); };
     CombatScriptInfo info;
     info.item_count_field = index("C_ITEM.COUNT");
+    info.harmful_spell = script_int(index("SPELL_BAD"));
     const auto blunt = minimap::npc_search_key(map_script::literal_string(index("NAME_PROT_BLUNT")));
     const auto edge = minimap::npc_search_key(map_script::literal_string(index("NAME_PROT_EDGE")));
     const auto point = minimap::npc_search_key(map_script::literal_string(index("NAME_PROT_POINT")));
@@ -142,9 +147,15 @@ CombatScriptInfo read_combat_script_info() {
             key != "NAME_DAM_FLY" && !key.starts_with("NAME_DAM_SPELL_") &&
             !key.starts_with("NAME_DAMAGETYPE_")) continue;
         const auto text = map_script::literal_string(i);
-        if (const auto label = rune_label(text); !label.empty() &&
-            std::ranges::find(info.rune_damage_labels, label) == info.rune_damage_labels.end())
-            info.rune_damage_labels.emplace_back(label);
+        const auto label = rune_label(text);
+        if (label.empty()) continue;
+        unsigned types{};
+        if (key == "NAME_DAM_MAGIC" || key == "NAME_DAMAGETYPE_MAGIC") types = oEDamageType_Magic;
+        if (key == "NAME_DAM_FIRE" || key == "NAME_DAMAGETYPE_FIRE") types = oEDamageType_Fire;
+        if (key == "NAME_DAM_FLY" || key == "NAME_DAMAGETYPE_FLY") types = oEDamageType_Fly;
+        const auto existing = std::ranges::find(info.rune_damage_labels, label, &CombatScriptInfo::RuneDamageLabel::text);
+        if (existing == info.rune_damage_labels.end()) info.rune_damage_labels.push_back({std::string(label), types});
+        else existing->types |= types;
     }
 #ifndef BETTERMAP_G1
     info.archolos_magic = read_archolos_magic();
@@ -180,19 +191,21 @@ std::array<int, ITM_TEXT_MAX> rune_initializer_sources(int item, int count_field
     return sources;
 }
 
-int rune_damage(oCItem* item, const CombatScriptInfo& info, std::optional<int> book_damage = std::nullopt) {
-    if (!item || info.rune_damage_labels.empty()) return 0;
+MapNpcDamage rune_damage(oCItem* item, const CombatScriptInfo& info, std::optional<int> book_damage = std::nullopt) {
+    if (!item || info.rune_damage_labels.empty()) return {};
     std::optional<std::size_t> row;
+    MapNpcDamage damage;
     for (std::size_t i = 0; i < std::size(item->text); ++i) {
         const char* text = item->text[i].ToChar();
-        if (!text || item->count[i] <= 0 ||
-            std::ranges::find(info.rune_damage_labels, rune_label(text)) == info.rune_damage_labels.end()) continue;
-        if (row) return 0;
+        if (!text || item->count[i] <= 0) continue;
+        const auto label = std::ranges::find(info.rune_damage_labels, rune_label(text), &CombatScriptInfo::RuneDamageLabel::text);
+        if (label == info.rune_damage_labels.end()) continue;
+        if (row) return {};
         row = i;
+        damage.total = item->count[i];
+        if (std::has_single_bit(label->types)) damage.types = label->types;
     }
-    if (!row) return 0;
-    const int damage = item->count[*row];
-    if ((book_damage && damage != *book_damage) || info.item_count_field < 0) return damage;
+    if (!row || (book_damage && damage.total != *book_damage) || info.item_count_field < 0) return damage;
 
     // On the first load the item and spell may still hold the old copy of a recalculated script value.
     const int item_id = item->GetInstance();
@@ -206,7 +219,8 @@ int rune_damage(oCItem* item, const CombatScriptInfo& info, std::optional<int> b
     if (!name || !std::string_view{name}.starts_with("SPL_DAMAGE_")) return damage;
     int current{};
     symbol->GetValue(current, 0);
-    return current > 0 ? current : damage;
+    if (current > 0) damage.total = current;
+    return damage;
 }
 
 void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
@@ -267,10 +281,16 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         damage.total = (std::max)(0, spell->damagePerLevel);
         const int levels = combat_script_info && combat_script_info->stock_wind_fist && spell_id == SPL_WINDFIST &&
             spell->damageType == oEDamageType_Fly && damage.total == 50 ? 4 : 0;
-        const int from_rune = !levels && combat_script_info ? rune_damage(item, *combat_script_info, damage.total) : 0;
-        if (from_rune) damage.total = from_rune;
-        if (damage.total) damage.types = unsigned(spell->damageType);
-        MapNpcAttack attack{label, damage, !levels && !from_rune, levels};
+        const auto from_rune = !levels && combat_script_info ? rune_damage(item, *combat_script_info, damage.total) : MapNpcDamage{};
+        if (from_rune.total) damage.total = from_rune.total;
+        if (!damage.total || (!from_rune.total && combat_script_info && combat_script_info->harmful_spell >= 0 &&
+                spell->spellType != combat_script_info->harmful_spell)) return;
+#ifndef BETTERMAP_G1
+        // shortcut: Archolos defaults to one point even without a damage script; use explicit script data to distinguish true one-point attacks.
+        if (damage.total == 1 && !from_rune.total && combat_script_info && combat_script_info->archolos_magic) return;
+#endif
+        damage.types = spell->damageType ? unsigned(spell->damageType) : from_rune.types;
+        MapNpcAttack attack{label, damage, !levels && !from_rune.total, levels};
         if (i == selected) entry.attacks.insert(entry.attacks.begin(), std::move(attack));
         else entry.attacks.push_back(std::move(attack));
         if (spell_id >= 0) shown_spells.push_back(spell_id);
@@ -293,8 +313,8 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         const auto name = item->GetName(0);
         const char* label = name.ToChar();
         if (!label || !*label) continue;
-        MapNpcDamage damage;
-        if (combat_script_info) damage.total = rune_damage(item, *combat_script_info);
+        const auto damage = combat_script_info ? rune_damage(item, *combat_script_info) : MapNpcDamage{};
+        if (!damage.total) continue;
         entry.attacks.push_back({label, damage});
         shown_spells.push_back(spell_id);
     }
@@ -304,11 +324,14 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
     // shortcut: Preview the standard Archolos mage loadout; scripted encounters need their own verified rules.
     if (std::size_t(magic.user_field) >= std::size(npc.aiscriptvars) || npc.aiscriptvars[magic.user_field] != magic.always ||
         std::ranges::find(magic.special_casters, entry.id.instance) != magic.special_casters.end()) return;
-    for (const auto* rune : {&magic.concussion, &magic.heal, &magic.death_ball,
+    for (const auto* rune : {&magic.concussion, &magic.death_ball,
             npc.guild == magic.water_guild ? &magic.ice_lance : &magic.fireball}) {
         if (rune->spell_id < 0 || rune->name.empty() || shown(rune->spell_id)) continue;
         MapNpcDamage damage;
         damage.total = script_int(rune->damage_symbol, 0);
+        if (damage.total <= 0) continue;
+        // All four spells in the verified Archolos loadout use DAM_MAGIC, including Fireball.
+        damage.types = oEDamageType_Magic;
         entry.attacks.push_back({rune->name, damage});
         shown_spells.push_back(rune->spell_id);
     }
