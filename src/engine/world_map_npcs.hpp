@@ -32,7 +32,7 @@ struct MapNpcDamage {
 struct MapNpcAttack {
     std::string name;
     MapNpcDamage damage;
-    bool spell{};
+    bool base_spell_damage{};
     int spell_levels{};
 };
 

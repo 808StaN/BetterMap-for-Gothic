@@ -36,8 +36,16 @@ ULONGLONG sampled_at{};
 struct CombatScriptInfo {
     bool has_immunity_marker{}, stock_wind_fist{};
     bool separate_melee_protection{}, piercing_protection{};
+    std::vector<std::string> rune_damage_labels;
 };
 std::optional<CombatScriptInfo> combat_script_info;
+
+std::string_view rune_label(std::string_view text) {
+    constexpr std::string_view padding = " \t\r\n:";
+    const auto first = text.find_first_not_of(padding);
+    if (first == text.npos) return {};
+    return text.substr(first, text.find_last_not_of(padding) - first + 1);
+}
 
 CombatScriptInfo read_combat_script_info() {
     if (!parser) return {};
@@ -55,6 +63,20 @@ CombatScriptInfo read_combat_script_info() {
         immune->GetValue(value, 0);
         info.has_immunity_marker = value == -1;
     }
+    const int symbols = parser->symtab.table.GetNumInList();
+    for (int i = 0; i < symbols; ++i) {
+        const auto* symbol = map_script::symbol_at(i);
+        if (!symbol || symbol->type != zPAR_TYPE_STRING) continue;
+        const char* name = symbol->name.ToChar();
+        const std::string_view key = name ? name : "";
+        if (key != "NAME_DAMAGE" && key != "NAME_DAM_MAGIC" && key != "NAME_DAM_FIRE" &&
+            key != "NAME_DAM_FLY" && !key.starts_with("NAME_DAM_SPELL_") &&
+            !key.starts_with("NAME_DAMAGETYPE_")) continue;
+        const auto text = map_script::literal_string(i);
+        if (const auto label = rune_label(text); !label.empty() &&
+            std::ranges::find(info.rune_damage_labels, label) == info.rune_damage_labels.end())
+            info.rune_damage_labels.emplace_back(label);
+    }
 #ifndef BETTERMAP_G1
     // The verified four-level Wind Fist charge script in Polish Night of the Raven.
     constexpr std::size_t logic_size = 545;
@@ -66,6 +88,18 @@ CombatScriptInfo read_combat_script_info() {
     }
 #endif
     return info;
+}
+
+int rune_damage(oCItem* item, const std::vector<std::string>& labels) {
+    if (!item || labels.empty()) return 0;
+    int damage{};
+    for (std::size_t i = 0; i < std::size(item->text); ++i) {
+        const char* text = item->text[i].ToChar();
+        if (!text || item->count[i] <= 0 || std::ranges::find(labels, rune_label(text)) == labels.end()) continue;
+        if (damage) return 0;
+        damage = item->count[i];
+    }
+    return damage;
 }
 
 void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
@@ -117,13 +151,14 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         const char* label = name.ToChar();
         if (!label || !*label) continue;
         MapNpcDamage damage;
-        if (spell->damagePerLevel > 0) {
-            damage.types = unsigned(spell->damageType);
-            damage.total = spell->damagePerLevel;
-        }
+        damage.total = (std::max)(0, spell->damagePerLevel);
         const int levels = combat_script_info && combat_script_info->stock_wind_fist && spell->GetSpellID() == SPL_WINDFIST &&
-            damage.types == oEDamageType_Fly && damage.total == 50 ? 4 : 0;
-        entry.attacks.push_back({label, damage, true, levels});
+            spell->damageType == oEDamageType_Fly && damage.total == 50 ? 4 : 0;
+        const int from_rune = combat_script_info && !levels ?
+            rune_damage(book->GetSpellItem(i), combat_script_info->rune_damage_labels) : 0;
+        if (from_rune) damage.total = from_rune;
+        if (damage.total) damage.types = unsigned(spell->damageType);
+        entry.attacks.push_back({label, damage, !levels && !from_rune, levels});
     }
 }
 bool roster_logged{};

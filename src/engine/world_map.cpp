@@ -2088,7 +2088,7 @@ void append_npc_combat(std::vector<std::string>& rows, const MapNpc& npc) {
             rows.push_back(attack.name);
             continue;
         }
-        if (attack.spell && attack.spell_levels == 0) damage += std::string(" ") + tr("(base)");
+        if (attack.base_spell_damage) damage += std::string(" ") + tr("(base)");
         rows.push_back(attack.name + ": " + damage);
     }
     std::string protection;
