@@ -1,17 +1,17 @@
 # Graph Report - Gothic Minimap - union plugin  (2026-12-20)
 
 ## Corpus Check
-- 96 files · ~151,158 words
+- 96 files · ~151,282 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 10 file(s) not represented in the graph (top: .bat 4, (none) 1, .vm 1)
 
 ## Summary
-- 2576 nodes · 5867 edges · 240 communities (134 shown, 106 thin omitted)
+- 2577 nodes · 5868 edges · 239 communities (131 shown, 108 thin omitted)
 - Extraction: 90% EXTRACTED · 10% INFERRED · 0% AMBIGUOUS · INFERRED: 594 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `43b23e2e`
+- Built from commit: `d93b438a`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -26,12 +26,12 @@
 - .Blit
 - InteriorPlan
 - log_line
-- MapNpc
+- world_map_npcs.hpp
 - engine/world_map.hpp
 - Gothic Minimap
 - hud_layout.cpp
 - World-aligned tiled HUD runtime evidence
-- redraw_terrain
+- union_hud_probe.cpp
 - Pinned Gothic API
 - Union paired flat and textured BMP probe
 - Union bounded BSP runtime verification
@@ -50,9 +50,9 @@
 - Cumulative diagnostic modes and independent mode 6
 - Safe DLL and VDF deployment
 - Gothic API BSD-3-Clause with legacy header banners
-- union_hud_probe.cpp
+- redraw_terrain
 - world_map_autorun.cpp
-- world_map_pins.hpp
+- MapNpc
 - map_installation_fingerprint
 - Vec3
 - Archive
@@ -67,7 +67,7 @@
 - TerrainTile
 - world_map_npcs.cpp
 - Capture
-- uint64_t
+- DetailHeader
 - TileDiskCache
 - TextureFormat
 - ItemPlacement
@@ -85,33 +85,33 @@
 - HudTiming
 - ExplorationFade
 - zCTexture
-- InteriorTrace
+- Vec3
 - ItemSearch
-- npc_navigation.hpp
+- item_search.hpp
 - world_map_is_open
 - interior_plan.hpp
 - read_pointer
 - HudRowFilter
-- ULONGLONG
+- update_union_hud_probe
 - Texture
-- Pixels
+- CachedPortrait
 - language.cpp
 - ItemKind
 - Region
 - world_map_disk.cpp
 - Command
 - Row
-- AtlasTile
+- WorldMapInterior
 - hud.cpp
-- InteriorMapSnapshot
+- NpcSearch
 - settings_menu_scroll.cpp
 - MinimapRouteLayer
 - plugin.cpp
 - world_map.cpp
 - CachedHudTile
 - WorldMapInteriorTileRequest
-- TileKey
-- Pin
+- world_map_interior.cpp
+- world_map_pins.hpp
 - TileValidation
 - ram_overlay.hpp
 - PolygonBounds
@@ -127,47 +127,46 @@
 - World
 - bsp_capture.cpp
 - route_stroke.hpp
-- atlas_schedule.hpp
+- NpcAttitudeScripts
 - Point
 - skin_positions
 - generate-pin-art.py
 - DiskTileBatch
 - ram_counter.cpp
-- skin_positions
-- TestInstallation
+- .add_mesh
+- main
 - tile_disk_cache.cpp
 - copy_vector
 - world_map_items.cpp
 - TileHeader
 - .HandleEvent
-- invalidate
-- world_map_npcs.hpp
-- FogView
+- HudDial
+- MapNpcService
+- TileKey
 - WorldMapLod
 - ItemSource
 - BetterMap on Steam Workshop
 - WorldMapCamera
 - Stage
-- CreaturePortrait
+- Pixels
 - .Blit
 - Triangle
 - Read
-- InventoryBehavior
+- WorldMapRoute
 - DecorationCapture
 - log.hpp
 - DllMain
-- Binding
+- .column
 - Sample
-- Language
-- item_search.hpp
+- DllMain
+- ItemGroup
 - cstdint
-- filesystem
-- map_material.hpp
-- HudLayout
+- NpcLocation
+- cstring
+- Candidate
 - HudPinPlacement
 - NpcDestination
-- SurfaceDimming
-- ControlHelpLine
+- ReleasePrototype
 - LegacyKey
 
 ## God Nodes (most connected - your core abstractions)
@@ -180,43 +179,43 @@
 7. `MapRect` - 49 edges
 8. `TileKey` - 48 edges
 9. `Rgb` - 47 edges
-10. `MapNpc` - 44 edges
+10. `MapNpc` - 45 edges
 
 ## Surprising Connections (you probably didn't know these)
 - `main()` --calls--> `interior_overlay_argb()`  [INFERRED]
   tests/map_preview_tests.cpp → src/map/world_map_interior.hpp
 - `main()` --calls--> `save_disk_tile()`  [INFERRED]
   tests/tile_disk_cache_tests.cpp → src/engine/tile_disk_cache.cpp
-- `main()` --calls--> `hud_bezel_argb4444()`  [INFERRED]
-  tests/map_preview_tests.cpp → src/map/hud_layout.cpp
-- `main()` --calls--> `hud_terrain_argb1555()`  [INFERRED]
-  tests/map_preview_tests.cpp → src/map/hud_layout.cpp
-- `main()` --calls--> `hud_filter_radius()`  [INFERRED]
-  tests/map_preview_tests.cpp → src/map/hud_tile.hpp
+- `main()` --calls--> `is_world_save()`  [INFERRED]
+  tests/map_preview_tests.cpp → src/engine/world_archive.hpp
+- `main()` --calls--> `interior_overview_level()`  [INFERRED]
+  tests/map_preview_tests.cpp → src/map/world_map_interior.cpp
+- `main()` --calls--> `interior_overview_page()`  [INFERRED]
+  tests/map_preview_tests.cpp → src/map/world_map_interior.cpp
 
 ## Import Cycles
 - None detected.
 
-## Communities (240 total, 106 thin omitted)
+## Communities (239 total, 108 thin omitted)
 
 ### Community 0 - "TileModels"
 Cohesion: 0.09
-Nodes (17): TileModels, excluded, face, front_facing_canopy, leaf_index, node_index, node_visual_id, prop_base (+9 more)
+Nodes (18): draw_model_surface(), TileModels, excluded, face, front_facing_canopy, leaf_index, node_index, node_visual_id (+10 more)
 
 ### Community 1 - "GroundItem"
 Cohesion: 0.13
 Nodes (12): GroundItem, amount, empty_site, instance, key, kind, locked, meters (+4 more)
 
 ### Community 2 - "InteriorTile"
-Cohesion: 0.05
-Nodes (37): append_npc_combat(), center_of(), InteriorOverview, level, pages, revisions, InteriorOverviewPage, dirty (+29 more)
+Cohesion: 0.07
+Nodes (29): append_npc_combat(), center_of(), InteriorOverview, level, pages, revisions, InteriorOverviewPage, dirty (+21 more)
 
 ### Community 3 - "EnclosedFloorSurvey"
-Cohesion: 0.06
-Nodes (19): Column, first, floors, EnclosedFloorSurvey::project_batch(), EnclosedFloorSurvey::take_plan(), EnclosedFloorSurvey, columns_, floor_count_ (+11 more)
+Cohesion: 0.08
+Nodes (15): EnclosedFloorSurvey::take_plan(), EnclosedFloorSurvey, columns_, floor_count_, next_, next_column_, origin_, pending_ (+7 more)
 
 ### Community 4 - "WorldMapPyramid"
-Cohesion: 0.12
+Cohesion: 0.13
 Nodes (13): LiveMap, camera, enclosed, id, interior, pyramid, title, world_map_pyramid() (+5 more)
 
 ### Community 5 - "world_map_route.cpp"
@@ -228,7 +227,7 @@ Cohesion: 0.14
 Nodes (11): Get-GameCandidates(), Get-RegistryValue(), Get-SteamLibraries(), Invoke-Tool(), Publish-StagedFile(), Resolve-GameRoot(), Test-UnionGame(), Assert-NoOtherMapPlugin() (+3 more)
 
 ### Community 7 - ".Blit"
-Cohesion: 0.17
+Cohesion: 0.18
 Nodes (14): draw_compass_labels(), draw_hud_quad(), draw_minimap_pins(), draw_navigation_pin(), draw_player_arrow(), draw_square_fallback(), hud_depth(), hud_vertex() (+6 more)
 
 ### Community 8 - "InteriorPlan"
@@ -236,12 +235,12 @@ Cohesion: 0.08
 Nodes (16): InteriorPlan, center_, default_reach, floors_, grid_center_, half_, InteriorPlan::InteriorPlan(), max_step (+8 more)
 
 ### Community 9 - "log_line"
-Cohesion: 0.08
-Nodes (32): log_line(), begin_union_hud_load(), end_union_hud_load(), update_union_hud_probe(), begin_exploration_save_load(), update_exploration(), Trace, after (+24 more)
+Cohesion: 0.13
+Nodes (15): log_line(), end_union_hud_load(), oCGame, Trace, after, start_tile_disk_cache(), CApplication, on_g1_change_level() (+7 more)
 
-### Community 10 - "MapNpc"
-Cohesion: 0.06
-Nodes (32): MapNpc, approximate, attacks, attitude, base_damage, can_talk, guild, id (+24 more)
+### Community 10 - "world_map_npcs.hpp"
+Cohesion: 0.12
+Nodes (16): MapNpcAttack, damage, name, per_spell_level, MapNpcAttitude, angry, friendly, hostile (+8 more)
 
 ### Community 11 - "engine/world_map.hpp"
 Cohesion: 0.12
@@ -252,16 +251,16 @@ Cohesion: 0.13
 Nodes (11): Compatibility diagnostics, Geometry proof, Standalone geometry proof, Floor-aware local maps, Technical implementation plan, BSP leaf and polygon collections, Engine research, Win32 build and CTest evidence (+3 more)
 
 ### Community 13 - "hud_layout.cpp"
-Cohesion: 0.12
-Nodes (27): arrow_screen_size(), argb(), arrow_at(), arrow_pixel(), arrow_texture_pixel(), bezel_at(), bezel_pixel(), destination_pin_at() (+19 more)
+Cohesion: 0.14
+Nodes (25): argb(), arrow_at(), arrow_pixel(), arrow_texture_pixel(), bezel_at(), bezel_pixel(), destination_pin_at(), destination_pin_texture_pixel() (+17 more)
 
 ### Community 14 - "World-aligned tiled HUD runtime evidence"
 Cohesion: 0.40
 Nodes (5): ARGB4444 ordered dithering fallback, HUD area filter and antialiasing, World-aligned tiled HUD runtime evidence, Union HUD runtime verification, Union tiled HUD probe
 
-### Community 15 - "redraw_terrain"
-Cohesion: 0.13
-Nodes (24): exploration_enabled(), set_exploration_animations(), set_exploration_enabled(), set_exploration_radius(), renderer_surface_lost(), hud_dimensions(), hud_terrain_radius(), read_union_hud_options() (+16 more)
+### Community 15 - "union_hud_probe.cpp"
+Cohesion: 0.08
+Nodes (33): begin_union_hud_load(), renderer_surface_lost(), clear_zoom_notice(), Clock, CompassLabels, all, none, north_only (+25 more)
 
 ### Community 16 - "Pinned Gothic API"
 Cohesion: 0.50
@@ -271,80 +270,80 @@ Nodes (3): Pinned Gothic API, GothicMinimap build target, map_preview static lib
 Cohesion: 0.67
 Nodes (3): Union paired BMP runtime verification, Union flat BMP probe, Union paired flat and textured BMP probe
 
-### Community 39 - "union_hud_probe.cpp"
+### Community 39 - "redraw_terrain"
 Cohesion: 0.13
-Nodes (22): attach_panel(), clear_zoom_notice(), Clock, hud_x(), HudFormat, dithered, full_color, layered (+14 more)
+Nodes (26): exploration_enabled(), attach_panel(), hud_dimensions(), hud_terrain_radius(), HudFormat, dithered, full_color, layered (+18 more)
 
 ### Community 40 - "world_map_autorun.cpp"
-Cohesion: 0.05
-Nodes (43): AutorunInput, can_run(), configure_hooks(), continue_running(), feet_position(), gameplay_available(), hold_world_map_enter(), InputState (+35 more)
+Cohesion: 0.06
+Nodes (37): AutorunInput, can_run(), configure_hooks(), continue_running(), feet_position(), gameplay_available(), hold_world_map_enter(), InputState (+29 more)
 
-### Community 41 - "world_map_pins.hpp"
-Cohesion: 0.15
-Nodes (6): follow(), read(), refresh_links(), unique_instance(), write(), zCTexture
+### Community 41 - "MapNpc"
+Cohesion: 0.11
+Nodes (17): MapNpc, approximate, attacks, attitude, base_damage, can_talk, guild, has_weapon (+9 more)
 
 ### Community 42 - "map_installation_fingerprint"
-Cohesion: 0.21
-Nodes (7): Candidate, cached, geometry, region, TileFingerprint, value, pin_world_identity()
+Cohesion: 0.29
+Nodes (5): map_installation_fingerprint(), slot_path(), TileFingerprint, value, pin_world_identity()
 
 ### Community 43 - "Vec3"
-Cohesion: 0.16
-Nodes (18): set_route(), update_navigation(), Vec3, x, y, z, advance_world_map_route(), world_map_remaining_distance() (+10 more)
+Cohesion: 0.29
+Nodes (13): span, advance_world_map_route(), world_map_remaining_distance(), world_map_route_distance(), world_map_route_head(), world_map_segment_fraction(), world_map_segment_point(), world_map_walk_arrived() (+5 more)
 
 ### Community 44 - "Archive"
-Cohesion: 0.15
+Cohesion: 0.14
 Nodes (11): HudTilePixels, map_tile_checksum(), Archive, assets_, current_details_, header_, input_, output_ (+3 more)
 
 ### Community 45 - "zoom_keys.cpp"
-Cohesion: 0.18
-Nodes (21): read_exploration_radius(), reset_settings_menu_scroll(), zCMenu, adjust_exploration_radius(), adjust_language(), check_activation_key_released(), configure_hook(), consume_menu_key() (+13 more)
+Cohesion: 0.13
+Nodes (27): read_exploration_radius(), reset_settings_menu_scroll(), zCMenu, adjust_exploration_radius(), adjust_language(), Binding, default_index, label_item (+19 more)
 
 ### Community 46 - "Preview"
 Cohesion: 0.09
 Nodes (15): Preview::bmp(), Preview::overlay_pixels(), Preview, detail_size, floor_, height_, interior_above_floor, interior_below_floor (+7 more)
 
 ### Community 47 - "MapNpcId"
-Cohesion: 0.25
-Nodes (13): MapNpcId, instance, token, find_portrait_npc(), inspect_appearance(), log_portrait_status(), model_asset(), npc_model() (+5 more)
+Cohesion: 0.26
+Nodes (12): MapNpcId, instance, token, find_portrait_npc(), inspect_appearance(), log_portrait_status(), model_asset(), npc_model() (+4 more)
 
 ### Community 48 - "AtlasDisk"
 Cohesion: 0.09
 Nodes (18): AtlasDisk, changed_, generation_, mutex_, pending_, result_, stopped_, thread_ (+10 more)
 
 ### Community 49 - "preview.cpp"
-Cohesion: 0.22
+Cohesion: 0.21
 Nodes (7): palette(), edge(), finite(), MapVertex, position, uv, slope_shade()
 
 ### Community 50 - "map/exploration.cpp"
-Cohesion: 0.17
-Nodes (13): cell_at(), exploration_bit(), exploration_radius_meters(), ExplorationProgress, ExplorationTiles, explored_bands(), is_explored(), read_exploration() (+5 more)
+Cohesion: 0.08
+Nodes (24): cell_at(), ExplorationFogTile::has_feather(), exploration_bit(), exploration_radius_meters(), ExplorationBand, bottom, spans, top (+16 more)
 
 ### Community 51 - "InteriorTileCapture"
 Cohesion: 0.22
 Nodes (7): interior_stamp(), InteriorTileEntry, pixels, stamp, InteriorTileStamp, cells, hash
 
 ### Community 52 - "interior_map.cpp"
-Cohesion: 0.26
-Nodes (13): begin_plan(), Clock, confirm_floor_change(), confirm_mode(), different_floor(), focus_world_interior(), has_roof(), locate_world_interior() (+5 more)
+Cohesion: 0.16
+Nodes (18): advance_enclosed_geometry(), begin_plan(), Clock, collect_interior_waypoints(), confirm_floor_change(), confirm_mode(), different_floor(), focus_world_interior() (+10 more)
 
 ### Community 53 - "TerrainTile"
 Cohesion: 0.20
 Nodes (10): TerrainTile, arrived, decorations, decorations_arrived, decorations_ready, detail_arrived, detail_ready, detailed_decorations (+2 more)
 
 ### Community 54 - "world_map_npcs.cpp"
-Cohesion: 0.09
-Nodes (31): Attitude, attitude_to_hero(), copy_position(), engine_activation_position(), filter_option(), map_attitude(), map_npc_services(), NpcAttitudeScripts (+23 more)
+Cohesion: 0.23
+Nodes (14): Attitude, attitude_to_hero(), copy_position(), engine_activation_position(), filter_option(), map_attitude(), read_attitude_scripts(), refresh_map_npcs() (+6 more)
 
 ### Community 55 - "Capture"
 Cohesion: 0.14
 Nodes (14): Capture, decoded, detailed, faces, flat, forward, frames, leaf_index (+6 more)
 
-### Community 56 - "uint64_t"
-Cohesion: 0.14
-Nodes (18): cache_portrait(), DetailHeader, assets, checksum, level, revision, version, x (+10 more)
+### Community 56 - "DetailHeader"
+Cohesion: 0.25
+Nodes (8): DetailHeader, assets, checksum, level, revision, version, x, z
 
 ### Community 57 - "TileDiskCache"
-Cohesion: 0.14
+Cohesion: 0.15
 Nodes (10): discard_tile_disk_reads(), TileDiskCache, changed_, mutex_, pending_, ready_, serial_, stopped_ (+2 more)
 
 ### Community 58 - "TextureFormat"
@@ -360,8 +359,8 @@ Cohesion: 0.08
 Nodes (45): available(), calls_teaching(), checks_unlearned(), Code, evaluate(), evaluate_guard(), Function, code (+37 more)
 
 ### Community 61 - "world_map_portrait.cpp"
-Cohesion: 0.17
-Nodes (10): DetachedModel, has_compiled_visual(), load_detached_npc_model(), release_map_npc_portrait_texture(), ReleasePrototype, ReleaseVisual, reset_map_npc_portraits(), upload_map_npc_portrait() (+2 more)
+Cohesion: 0.18
+Nodes (13): DetachedModel, exact_portrait(), has_compiled_visual(), load_detached_npc_model(), map_npc_portrait_key(), portrait_pixels(), release_map_npc_portrait_texture(), ReleaseVisual (+5 more)
 
 ### Community 62 - "OceanCrop"
 Cohesion: 0.07
@@ -369,15 +368,15 @@ Nodes (25): cropped_level(), Edges, east, north, south, west, OceanCrop, budget 
 
 ### Community 63 - "MapRect"
 Cohesion: 0.04
-Nodes (50): ControlsLayout, button, column_gap, input_width, line_height, padding, panel, section_gap (+42 more)
+Nodes (51): ControlsLayout, button, column_gap, input_width, line_height, padding, panel, section_gap (+43 more)
 
 ### Community 64 - "engine/exploration.cpp"
-Cohesion: 0.12
-Nodes (24): browse_exploration(), configure_hooks(), CopyToCurrent, current_tiles(), exploration_bands(), exploration_fog_tile(), exploration_revision(), exploration_tiles() (+16 more)
+Cohesion: 0.09
+Nodes (30): begin_exploration_save_load(), browse_exploration(), configure_hooks(), CopyToCurrent, current_tiles(), exploration_bands(), exploration_fades(), exploration_fog_tile() (+22 more)
 
 ### Community 65 - "Layout"
-Cohesion: 0.12
-Nodes (13): Layout, back, back_y, bar_left, bar_width, bottom, count, left (+5 more)
+Cohesion: 0.09
+Nodes (15): draw_scrollbar(), Layout, back, back_y, bar_left, bar_width, bottom, count (+7 more)
 
 ### Community 66 - "TerrainRequest"
 Cohesion: 0.06
@@ -392,36 +391,36 @@ Cohesion: 0.23
 Nodes (9): fingerprint_polygon(), is_baked_canopy_backface(), map_polygon(), PolygonSurface, bounds, have_uv, points, read_polygon_surface() (+1 more)
 
 ### Community 69 - "MapNpc"
-Cohesion: 0.12
-Nodes (33): exploration_visible(), add_pin_at(), reset_world_map_autorun(), set_world_map_autorun_input_enabled(), can_route_to_pin(), choose_search_result(), click_items(), click_map() (+25 more)
+Cohesion: 0.11
+Nodes (34): exploration_visible(), add_pin_at(), reset_world_map_autorun(), set_world_map_autorun_input_enabled(), can_route_to_pin(), choose_search_result(), click_items(), click_map() (+26 more)
 
 ### Community 70 - "texture_for"
-Cohesion: 0.40
-Nodes (6): sample_scrollbar_colors(), invisible_ocean_helper(), compiled_texture_name(), compiled_world_texture_name(), read_compiled_world_texture(), read_world_texture()
+Cohesion: 0.23
+Nodes (7): texture_for(), invisible_ocean_helper(), classic_face(), compiled_texture_name(), compiled_world_texture_name(), read_compiled_world_texture(), read_world_texture()
 
 ### Community 72 - "HudTiming"
 Cohesion: 0.17
 Nodes (10): HudTiming, capture, compose, latency, since, texture, Timing, count (+2 more)
 
 ### Community 73 - "ExplorationFade"
-Cohesion: 0.14
-Nodes (11): ExplorationFade, bands, start, tiles, ExplorationBand, bottom, spans, top (+3 more)
+Cohesion: 0.40
+Nodes (4): ExplorationFade, bands, start, tiles
 
 ### Community 74 - "zCTexture"
-Cohesion: 0.16
-Nodes (12): pack_argb4444(), prepare_navigation_route(), prepare_navigation_textures(), upload_world_map_argb(), draw_item_icon(), upload_item_icons(), map_pins::upload_art(), draw_map_npc() (+4 more)
+Cohesion: 0.27
+Nodes (7): upload_world_map_argb(), draw_item_icon(), upload_item_icons(), map_pins::upload_art(), upload_map_npc_marker(), upload_map_art(), upload_search_icon()
 
-### Community 75 - "InteriorTrace"
-Cohesion: 0.25
-Nodes (5): collect_interior_waypoints(), InteriorTrace, previous_, survey_enclosed_world(), world_map_interior_feet()
+### Community 75 - "Vec3"
+Cohesion: 0.23
+Nodes (7): world_map_interior_feet(), set_route(), update_navigation(), Vec3, x, y, z
 
 ### Community 76 - "ItemSearch"
-Cohesion: 0.10
-Nodes (20): ItemGroup, center, count, index, ItemSearch, categories, counts, dirty (+12 more)
+Cohesion: 0.11
+Nodes (16): ItemSearch, categories, counts, dirty, first, grouped_scale, groups, hits (+8 more)
 
-### Community 78 - "npc_navigation.hpp"
-Cohesion: 0.40
-Nodes (3): npc_marker_position(), npc_route_target_moved(), npc_search_key()
+### Community 78 - "item_search.hpp"
+Cohesion: 0.18
+Nodes (5): item_key(), plant_instance(), npc_marker_position(), npc_route_target_moved(), npc_search_key()
 
 ### Community 81 - "world_map_is_open"
 Cohesion: 0.15
@@ -432,40 +431,40 @@ Cohesion: 0.19
 Nodes (3): InteriorPlan, normalize_cached_background(), interior_overlay_argb()
 
 ### Community 83 - "read_pointer"
-Cohesion: 0.14
-Nodes (18): destination_custom_pin(), DestinationClick, pin, pixel, tick, draw_custom_pins(), interior_overview_ready(), interior_tile_revision() (+10 more)
+Cohesion: 0.13
+Nodes (23): click_pins(), confirm_pin_dialog(), destination_custom_pin(), DestinationClick, pin, pixel, tick, draw_custom_pins() (+15 more)
 
 ### Community 84 - "HudRowFilter"
 Cohesion: 0.21
-Nodes (8): hud_filter_pixel(), HudRowFilter, rows, source_rows, TileTap, local, tile, weight
+Nodes (7): HudRowFilter, rows, source_rows, TileTap, local, tile, weight
 
-### Community 85 - "ULONGLONG"
-Cohesion: 0.13
-Nodes (14): floor_at_time(), FloorTile, current, detail, detail_arrived, detail_ready, previous, previous_detail (+6 more)
+### Community 85 - "update_union_hud_probe"
+Cohesion: 0.08
+Nodes (28): update_union_hud_probe(), DecorationTilePixels, floor_at_time(), FloorTile, current, detail, detail_arrived, detail_ready (+20 more)
 
 ### Community 86 - "Texture"
 Cohesion: 0.15
 Nodes (10): Texture::fully_transparent(), Texel, alpha, color, Texture, height_, max_mip_side, max_side (+2 more)
 
-### Community 88 - "Pixels"
-Cohesion: 0.11
-Nodes (18): CachedPortrait, appearance, has_model, pixels, CreatureAppearance, details, instance, exact_portrait() (+10 more)
+### Community 88 - "CachedPortrait"
+Cohesion: 0.18
+Nodes (10): CachedPortrait, appearance, has_model, pixels, CreatureAppearance, details, instance, PortraitAppearance (+2 more)
 
 ### Community 89 - "language.cpp"
-Cohesion: 0.19
-Nodes (9): catalog(), cycle(), display_name(), encode(), field(), identify(), initialize(), refresh() (+1 more)
+Cohesion: 0.13
+Nodes (14): catalog(), cycle(), display_name(), encode(), field(), identify(), initialize(), Language (+6 more)
 
 ### Community 91 - "ItemKind"
 Cohesion: 0.13
 Nodes (13): ItemKind, ammo, armor, chest, document, food, jewelry, other (+5 more)
 
 ### Community 93 - "Region"
-Cohesion: 0.11
+Cohesion: 0.12
 Nodes (15): AtlasCapture, capture, models, terrain_done, PendingPage, image, region, map_window() (+7 more)
 
 ### Community 94 - "world_map_disk.cpp"
 Cohesion: 0.14
-Nodes (19): stop_tile_disk_cache(), discard_atlas_disk_work(), discard_visited_atlas(), open_atlas_archive(), open_visited_atlas(), publish_atlas_archive(), read_atlas_detail(), read_atlas_tiles() (+11 more)
+Nodes (21): cache_portrait(), discard_atlas_disk_work(), discard_visited_atlas(), Header, assets, revision, slots, version (+13 more)
 
 ### Community 95 - "Command"
 Cohesion: 0.10
@@ -475,52 +474,52 @@ Nodes (20): AtlasDiskOperation, discard, open, publish, read, read_detail, write
 Cohesion: 0.18
 Nodes (10): Row, control, heading, heading_height, height, label, label_height, start (+2 more)
 
-### Community 97 - "AtlasTile"
-Cohesion: 0.10
-Nodes (18): exploration_fades(), AtlasTile, fade_start, last_seen, pixels, retry_upload, texture, draw_exploration_fog() (+10 more)
+### Community 97 - "WorldMapInterior"
+Cohesion: 0.13
+Nodes (8): Column, first, floors, WorldMapInterior, columns_, direction_, next_, pending_
 
 ### Community 99 - "hud.cpp"
-Cohesion: 0.27
-Nodes (11): can_draw(), clear_minimap_page(), copy_vector(), draw_map(), draw_minimap_hud(), draw_square(), release(), release_minimap_hud() (+3 more)
+Cohesion: 0.21
+Nodes (13): can_draw(), clear_minimap_page(), copy_vector(), draw_map(), draw_minimap_hud(), draw_square(), oCGame, release() (+5 more)
 
-### Community 100 - "InteriorMapSnapshot"
-Cohesion: 0.18
-Nodes (9): InteriorMapSnapshot, active, complete, layer, plan, InteriorPlan, oCNpc, oCWorld (+1 more)
+### Community 100 - "NpcSearch"
+Cohesion: 0.14
+Nodes (14): NpcSearch, confirm, dirty, first, hits, length, open, selected (+6 more)
 
 ### Community 102 - "settings_menu_scroll.cpp"
-Cohesion: 0.20
-Nodes (11): cursor_position(), drag_to(), draw_scrollbar(), font_height(), keep_selection_visible(), measure(), move_y(), render_settings_menu() (+3 more)
+Cohesion: 0.30
+Nodes (10): cursor_position(), drag_to(), font_height(), keep_selection_visible(), measure(), move_y(), render_settings_menu(), sample_scrollbar_colors() (+2 more)
 
 ### Community 103 - "MinimapRouteLayer"
-Cohesion: 0.15
-Nodes (11): MinimapRouteLayer, coverage, fog_revision, half, offset, pixels, projection, retry (+3 more)
+Cohesion: 0.14
+Nodes (12): MinimapRouteLayer, coverage, fog_revision, half, offset, pixels, projection, retry (+4 more)
 
 ### Community 104 - "plugin.cpp"
-Cohesion: 0.15
-Nodes (15): minimap_is_loading(), oCGame, set_flat_minimap(), oCGame, zCRnd_D3D, captures_map(), configure_hooks(), first_call() (+7 more)
+Cohesion: 0.13
+Nodes (18): begin_minimap_load(), end_minimap_load(), invalidate(), minimap_is_loading(), reset_minimap_capture(), set_flat_minimap(), captures_map(), configure_hooks() (+10 more)
 
 ### Community 105 - "world_map.cpp"
-Cohesion: 0.10
-Nodes (49): world_map_interior_plan(), AtlasKey, baseline_level(), can_open_map(), clear_interior_tiles(), clear_world_map_tiles(), close_world_map(), detail_level() (+41 more)
+Cohesion: 0.07
+Nodes (58): world_map_interior_plan(), AtlasKey, AtlasTile, fade_start, last_seen, pixels, retry_upload, texture (+50 more)
 
 ### Community 106 - "CachedHudTile"
-Cohesion: 0.20
-Nodes (8): CachedHudTile, geometry, tile, HudTile, key, pixels, save_disk_tile(), is_world_save()
+Cohesion: 0.23
+Nodes (11): CachedHudTile, geometry, tile, HudTile, key, pixels, read_tile(), save_disk_tile() (+3 more)
 
 ### Community 107 - "WorldMapInteriorTileRequest"
 Cohesion: 0.16
 Nodes (11): WorldInteriorCapture, bsp_done, capture, models, request, set_world_map_interior_overview(), WorldMapInteriorTileRequest, detail_level (+3 more)
 
-### Community 108 - "TileKey"
-Cohesion: 0.11
-Nodes (18): needs_union_hud_decorations(), needs_union_hud_detail(), HudTileBounds, first, last, TileKey, x, z (+10 more)
+### Community 108 - "world_map_interior.cpp"
+Cohesion: 0.23
+Nodes (5): EnclosedFloorSurvey::project_batch(), EnclosedFloorSurvey::rasterize_batch(), interior_overview_level(), interior_overview_page(), write_interior_overview_patch()
 
-### Community 109 - "Pin"
-Cohesion: 0.15
-Nodes (13): NpcLink, session, symbol, unique, Pin, description, floor, hidden (+5 more)
+### Community 109 - "world_map_pins.hpp"
+Cohesion: 0.10
+Nodes (20): follow(), NpcLink, session, symbol, unique, Pin, description, floor (+12 more)
 
 ### Community 110 - "TileValidation"
-Cohesion: 0.17
+Cohesion: 0.18
 Nodes (10): TileValidation, active, candidates, leaf_index, poly_index, polygons, read_ms, started (+2 more)
 
 ### Community 112 - "ram_overlay.hpp"
@@ -528,11 +527,11 @@ Cohesion: 0.31
 Nodes (5): RamTiles, bytes, seen, update_ram_overlay(), count_atlas_pixels()
 
 ### Community 113 - "PolygonBounds"
-Cohesion: 0.18
+Cohesion: 0.20
 Nodes (10): PolygonBounds, max_x, max_z, min_x, min_z, PolygonStamp, applied, bounds (+2 more)
 
 ### Community 115 - "InteriorTileCapture"
-Cohesion: 0.22
+Cohesion: 0.25
 Nodes (7): InteriorTileCapture, bsp_done, capture, keys, models, snapshot, stamp
 
 ### Community 116 - "time_point"
@@ -541,27 +540,27 @@ Nodes (6): InteriorTileCache, overlaps(), overlaps_leaf(), prepare_world_interio
 
 ### Community 117 - "TileValidation"
 Cohesion: 0.14
-Nodes (9): Entry, position, texture, texture_for(), WorldTextureCache, budget, bytes, order (+1 more)
+Nodes (8): Entry, position, texture, WorldTextureCache, budget, bytes, order, textures
 
 ### Community 118 - "NpcPortraitTexture"
-Cohesion: 0.39
-Nodes (6): map_npc_portrait_texture(), NpcPortraitTexture, texture, uv, saved_portrait_texture(), uploaded_portrait()
+Cohesion: 0.38
+Nodes (5): map_npc_portrait_texture(), NpcPortraitTexture, texture, uv, uploaded_portrait()
 
 ### Community 119 - "texture.cpp"
 Cohesion: 0.35
 Nodes (7): Byte, expand(), little16(), mix(), rgb565(), unpack(), unpack_block()
 
 ### Community 120 - "main"
-Cohesion: 0.15
-Nodes (24): hud_distance_to_tile(), hud_fade_weight(), hud_filter_axis(), hud_filter_radius(), hud_mix_overlay(), hud_mix_rgb(), hud_tile_at(), hud_tile_bounds() (+16 more)
+Cohesion: 0.13
+Nodes (26): hud_distance_to_tile(), hud_fade_weight(), hud_filter_axis(), hud_filter_pixel(), hud_filter_radius(), hud_mix_overlay(), hud_mix_rgb(), hud_tile_at() (+18 more)
 
 ### Community 122 - "TileLayers"
-Cohesion: 0.06
-Nodes (26): TerrainPixels, TileLayers, decoration_weight, decorations, detail_weight, detailed_decorations, detailed_floor, detailed_previous_floor (+18 more)
+Cohesion: 0.07
+Nodes (27): InteriorMapSnapshot, active, complete, layer, plan, InteriorPlan, oCNpc, oCWorld (+19 more)
 
 ### Community 123 - "WorldMapTileId"
-Cohesion: 0.19
-Nodes (8): AtlasSchedule, leaves_, ready_, remaining_, tile_distance_squared(), WorldMapTileId, key, level
+Cohesion: 0.13
+Nodes (12): AtlasSchedule, leaves_, ready_, remaining_, AtlasWork, cost_, finished_, total_ (+4 more)
 
 ### Community 125 - "ColorSample"
 Cohesion: 0.17
@@ -572,24 +571,24 @@ Cohesion: 0.15
 Nodes (13): read(), Registry, snapshot(), World, bounds, center, extra_levels, level (+5 more)
 
 ### Community 127 - "bsp_capture.cpp"
-Cohesion: 0.18
-Nodes (4): Clock, draw_model_surface(), span, read_world_geometry()
+Cohesion: 0.12
+Nodes (3): Clock, is_world_save(), read_world_geometry()
 
 ### Community 130 - "route_stroke.hpp"
-Cohesion: 0.17
-Nodes (10): clip_route_pixel_to_circle(), round_route(), route_coverage_argb(), route_line_position(), RouteCoverage, core, outline, RouteLinePosition (+2 more)
+Cohesion: 0.21
+Nodes (9): clip_route_pixel_to_circle(), route_coverage_argb(), route_line_position(), RouteCoverage, core, outline, RouteLinePosition, head (+1 more)
 
-### Community 131 - "atlas_schedule.hpp"
-Cohesion: 0.29
-Nodes (4): AtlasWork, cost_, finished_, total_
+### Community 131 - "NpcAttitudeScripts"
+Cohesion: 0.15
+Nodes (12): NpcAttitudeScripts, addon_world, attack_state, bandit_armor, current_level, has_bandit_disguise, ignores_armor, ignores_fake_guild (+4 more)
 
 ### Community 132 - "Point"
-Cohesion: 0.15
-Nodes (25): diamond(), draw_arrow(), draw_destination_pin(), draw_pin_icon(), draw_pin_sprite(), draw_route(), draw_terrain_tile(), draw_triangle() (+17 more)
+Cohesion: 0.12
+Nodes (29): diamond(), draw_arrow(), draw_destination_pin(), draw_pin_icon(), draw_pin_sprite(), draw_route(), draw_terrain_tile(), draw_triangle() (+21 more)
 
 ### Community 133 - "skin_positions"
-Cohesion: 0.11
-Nodes (13): classic_face(), Face, color, points, texture, Portrait, bottom, faces (+5 more)
+Cohesion: 0.15
+Nodes (11): Face, color, points, texture, Portrait, bottom, faces, left (+3 more)
 
 ### Community 135 - "DiskTileBatch"
 Cohesion: 0.32
@@ -599,17 +598,17 @@ Nodes (4): DiskTileBatch, read_ms, tiles, take_disk_tiles()
 Cohesion: 0.28
 Nodes (3): bettermap_live_bytes(), operator delete(), operator new()
 
-### Community 140 - "skin_positions"
-Cohesion: 0.33
-Nodes (3): skin_positions(), standing_animation(), standing_bones()
+### Community 140 - ".add_mesh"
+Cohesion: 0.18
+Nodes (5): portrait_texture(), skin_positions(), skin_texture_state(), standing_animation(), standing_bones()
 
-### Community 143 - "TestInstallation"
-Cohesion: 0.25
-Nodes (5): TestInstallation, root, source, staged, steamapps
+### Community 143 - "main"
+Cohesion: 0.13
+Nodes (13): stop_tile_disk_cache(), stop_atlas_disk(), await_atlas(), check(), main(), restore(), system_path(), TestInstallation (+5 more)
 
 ### Community 144 - "tile_disk_cache.cpp"
-Cohesion: 0.29
-Nodes (10): Clock, map_installation_fingerprint(), read_tile(), slot_path(), staged_volume(), volume_header(), volume_name(), VolumeHeader (+2 more)
+Cohesion: 0.31
+Nodes (6): Clock, staged_volume(), volume_header(), volume_name(), VolumeHeader, WorkshopSources
 
 ### Community 147 - "copy_vector"
 Cohesion: 0.32
@@ -624,20 +623,20 @@ Cohesion: 0.25
 Nodes (7): TileHeader, checksum, format_id, geometry, world, x, z
 
 ### Community 159 - ".HandleEvent"
-Cohesion: 0.29
-Nodes (6): AtlasView, confirm_pin_dialog(), move_item_selection(), toggle_npc_search(), type_map_key(), type_npc_search_key()
-
-### Community 163 - "invalidate"
-Cohesion: 0.25
-Nodes (6): begin_minimap_load(), end_minimap_load(), invalidate(), reset_minimap_capture(), LoadScope, on_done()
-
-### Community 166 - "world_map_npcs.hpp"
-Cohesion: 0.16
-Nodes (7): MapNpcService, kind, label, MapNpcServiceKind, trade, training, zCTexture
-
-### Community 167 - "FogView"
 Cohesion: 0.33
-Nodes (5): FogView, fade_time, first, last, revision
+Nodes (5): AtlasView, move_item_selection(), toggle_npc_search(), type_map_key(), type_npc_search_key()
+
+### Community 163 - "HudDial"
+Cohesion: 0.31
+Nodes (6): arrow_screen_size(), hud_bezel_argb4444(), hud_rgb555(), hud_terrain_argb1555(), HudDial, scale
+
+### Community 166 - "MapNpcService"
+Cohesion: 0.33
+Nodes (6): MapNpcService, kind, label, MapNpcServiceKind, trade, training
+
+### Community 167 - "TileKey"
+Cohesion: 0.13
+Nodes (13): needs_union_hud_decorations(), needs_union_hud_detail(), FogView, fade_time, first, last, revision, HudTileBounds (+5 more)
 
 ### Community 169 - "WorldMapLod"
 Cohesion: 0.36
@@ -659,61 +658,57 @@ Nodes (6): WorldMapCamera, bounds, center, opening_focus, viewport, zoom
 Cohesion: 0.25
 Nodes (8): Stage, AttachOnly, Capture, EndFrame, EndFrameWithoutRender, Hud, Loads, Render
 
-### Community 179 - "CreaturePortrait"
-Cohesion: 0.33
-Nodes (4): CreaturePortrait, ambiguous, model_asset, pixels
+### Community 179 - "Pixels"
+Cohesion: 0.15
+Nodes (9): CreaturePortrait, ambiguous, model_asset, pixels, Pixels, argb, end_column, first_column (+1 more)
 
 ### Community 182 - ".Blit"
-Cohesion: 0.21
-Nodes (32): bottom_map_button_row(), controls_layout(), draw_checkbox(), draw_controls(), draw_interior_button(), draw_item_search(), draw_item_tooltip(), draw_map_panel() (+24 more)
+Cohesion: 0.19
+Nodes (33): bottom_map_button_row(), controls_layout(), draw_checkbox(), draw_controls(), draw_interior_button(), draw_item_search(), draw_item_tooltip(), draw_map_panel() (+25 more)
 
 ### Community 183 - "Triangle"
 Cohesion: 0.29
 Nodes (7): Triangle, a, b, c, cursor, first, last
 
 ### Community 184 - "Read"
-Cohesion: 0.24
-Nodes (8): Read, keys, serial, side, world, request_disk_tiles(), Write, world
+Cohesion: 0.29
+Nodes (6): Read, keys, serial, side, world, request_disk_tiles()
 
-### Community 186 - "InventoryBehavior"
-Cohesion: 0.50
-Nodes (4): InventoryBehavior, hide, keep_position, move_left
+### Community 186 - "WorldMapRoute"
+Cohesion: 0.24
+Nodes (7): oCNpc, oCWorld, WorldMapRoute, first_nonwalking_point, npc_target, points, reaches_pin
 
 ### Community 187 - "DecorationCapture"
-Cohesion: 0.29
+Cohesion: 0.25
 Nodes (7): DecorationCapture, capture, complete, key, models, models_done, pixels
 
 ### Community 189 - "DllMain"
 Cohesion: 0.25
 Nodes (3): system_path(), DllMain(), read_stage()
 
-### Community 190 - "Binding"
-Cohesion: 0.33
-Nodes (6): Binding, default_index, label_item, legacy_option, scan_code_option, value_item
-
 ### Community 191 - "Sample"
 Cohesion: 0.40
 Nodes (5): Sample, key, position, queued, y
 
-### Community 192 - "Language"
-Cohesion: 0.33
-Nodes (5): Language, code, iso, name, page
-
-### Community 194 - "item_search.hpp"
-Cohesion: 0.25
-Nodes (5): oCWorld, zCRenderer, zCTexture, item_key(), plant_instance()
+### Community 194 - "ItemGroup"
+Cohesion: 0.40
+Nodes (4): ItemGroup, center, count, index
 
 ### Community 195 - "cstdint"
-Cohesion: 0.33
+Cohesion: 0.25
 Nodes (3): Run, argb, count
 
-### Community 197 - "map_material.hpp"
+### Community 196 - "NpcLocation"
 Cohesion: 0.50
-Nodes (3): advance_enclosed_geometry(), sun_blocker(), sun_blocker_name()
+Nodes (3): NpcLocation, routine, spawn
 
-### Community 199 - "HudLayout"
+### Community 197 - "cstring"
+Cohesion: 0.25
+Nodes (6): sun_blocker(), sun_blocker_name(), inspect(), Instruction, op, value
+
+### Community 199 - "Candidate"
 Cohesion: 0.50
-Nodes (4): hud_layout(), HudLayout, center, half
+Nodes (4): Candidate, cached, geometry, region
 
 ### Community 200 - "HudPinPlacement"
 Cohesion: 0.40
@@ -723,36 +718,28 @@ Nodes (5): hud_pin_placement(), HudPinPlacement, edge_weight, outward, tip
 Cohesion: 0.50
 Nodes (4): NpcDestination, id, routed_approximate, routed_position
 
-### Community 217 - "SurfaceDimming"
-Cohesion: 0.21
-Nodes (8): CompassLabels, all, none, north_only, SurfaceDimming, from, started, target
-
-### Community 232 - "ControlHelpLine"
-Cohesion: 0.67
-Nodes (3): ControlHelpLine, action, input
-
 ### Community 236 - "LegacyKey"
 Cohesion: 0.67
 Nodes (3): LegacyKey, code, name
 
 ## Knowledge Gaps
-- **822 isolated node(s):** `pixels`, `texture`, `last_seen`, `retry_upload`, `fade_start` (+817 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 1141 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **106 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **823 isolated node(s):** `pixels`, `texture`, `last_seen`, `retry_upload`, `fade_start` (+818 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 1142 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **108 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Vec3` connect `Vec3` to `GroundItem`, `EnclosedFloorSurvey`, `skin_positions`, `world_map_route.cpp`, `InteriorPlan`, `log_line`, `MapNpc`, `hud_layout.cpp`, `redraw_terrain`, `copy_vector`, `world_map_items.cpp`, `union_hud_probe.cpp`, `world_map_autorun.cpp`, `preview.cpp`, `interior_map.cpp`, `world_map_npcs.cpp`, `Capture`, `Triangle`, `OceanCrop`, `Sample`, `TerrainRequest`, `WorldInteriorSurvey`, `InteriorTrace`, `NpcDestination`, `npc_navigation.hpp`, `interior_plan.hpp`, `read_pointer`, `Region`, `hud.cpp`, `world_map.cpp`, `WorldMapInteriorTileRequest`, `TileKey`, `time_point`, `main`?**
-  _High betweenness centrality (0.117) - this node is a cross-community bridge._
+- **Why does `Vec3` connect `Vec3` to `GroundItem`, `EnclosedFloorSurvey`, `world_map_route.cpp`, `InteriorPlan`, `.add_mesh`, `hud_layout.cpp`, `copy_vector`, `world_map_items.cpp`, `redraw_terrain`, `world_map_autorun.cpp`, `MapNpc`, `Vec3`, `preview.cpp`, `interior_map.cpp`, `world_map_npcs.cpp`, `Capture`, `Triangle`, `WorldMapRoute`, `OceanCrop`, `.column`, `engine/exploration.cpp`, `Sample`, `TerrainRequest`, `WorldInteriorSurvey`, `NpcLocation`, `NpcDestination`, `item_search.hpp`, `interior_plan.hpp`, `read_pointer`, `update_union_hud_probe`, `Region`, `WorldMapInterior`, `hud.cpp`, `world_map.cpp`, `WorldMapInteriorTileRequest`, `world_map_interior.cpp`, `time_point`, `main`?**
+  _High betweenness centrality (0.119) - this node is a cross-community bridge._
 - **Are the 93 inferred relationships involving `main()` (e.g. with `sun_blocker_name()` and `cropped_level()`) actually correct?**
   _`main()` has 93 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `pixels`, `texture`, `last_seen` to the rest of the system?**
-  _822 weakly-connected nodes found - possible documentation gaps or missing edges._
+  _823 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `TileModels` be split into smaller, more focused modules?**
-  _Cohesion score 0.09333333333333334 - nodes in this community are weakly interconnected._
-- **Why does `span` connect `bsp_capture.cpp` to `TileModels`, `route_stroke.hpp`, `WorldMapPyramid`, `skin_positions`, `MapNpc`, `engine/world_map.hpp`, `skin_positions`, `tile_disk_cache.cpp`, `world_map_items.cpp`, `world_map_npcs.hpp`, `world_map_pins.hpp`, `Vec3`, `preview.cpp`, `uint64_t`, `npc_services.hpp`, `OceanCrop`, `engine/exploration.cpp`, `bsp_capture.cpp`, `MapNpc`, `zCTexture`, `interior_plan.hpp`, `WorldMapInteriorTileRequest`, `TileKey`, `TileValidation`, `TileValidation`, `texture.cpp`, `main`, `World`?**
-  _High betweenness centrality (0.053) - this node is a cross-community bridge._
+  _Cohesion score 0.08831908831908832 - nodes in this community are weakly interconnected._
+- **Why does `main()` connect `main` to `route_stroke.hpp`, `WorldMapPyramid`, `.Blit`, `InteriorPlan`, `hud_layout.cpp`, `HudDial`, `WorldMapLod`, `Vec3`, `WorldMapCamera`, `map/exploration.cpp`, `OceanCrop`, `MapRect`, `ItemGroup`, `cstring`, `HudPinPlacement`, `item_search.hpp`, `interior_plan.hpp`, `ItemKind`, `Region`, `world_map_interior.cpp`, `texture.cpp`, `WorldMapTileId`, `bsp_capture.cpp`?**
+  _High betweenness centrality (0.050) - this node is a cross-community bridge._
 - **Are the 59 inferred relationships involving `log_line()` (e.g. with `begin_union_hud_load()` and `capture_minimap_frame()`) actually correct?**
   _`log_line()` has 59 INFERRED edges - model-reasoned connections that need verification._
 - **Should `GroundItem` be split into smaller, more focused modules?**

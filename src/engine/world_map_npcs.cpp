@@ -43,6 +43,7 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
 
     for (auto* weapon : {npc.GetEquippedMeleeWeapon(), npc.GetEquippedRangedWeapon()}) {
         if (!weapon) continue;
+        entry.has_weapon = true;
         const auto name = weapon->GetName(0);
         const char* label = name.ToChar();
         if (!label || !*label) continue;
@@ -52,6 +53,15 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         damage.total = weapon->damageTotal;
         entry.attacks.push_back({label, damage});
     }
+
+#ifndef BETTERMAP_G1
+    // G2 falls back to strength for physical unarmed hits with no damage value.
+    constexpr unsigned melee_types = oEDamageType_Blunt | oEDamageType_Edge;
+    if (!entry.has_weapon && npc.GetWeaponMode() == NPC_WEAPON_FIST &&
+        entry.base_damage.types && !(entry.base_damage.types & ~melee_types) &&
+        std::ranges::all_of(entry.base_damage.by_type, [](int amount) { return amount == 0; }))
+        entry.base_damage.total = (std::max)(0, npc.attribute[NPC_ATR_STRENGTH]);
+#endif
 
     auto* book = npc.GetSpellBook();
     if (!book) return;

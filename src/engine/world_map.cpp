@@ -2069,8 +2069,14 @@ std::string npc_damage_label(const MapNpcDamage& damage) {
 }
 
 void append_npc_combat(std::vector<std::string>& rows, const MapNpc& npc, bool all_protections) {
-    if (const auto base = npc_damage_label(npc.base_damage); !base.empty())
-        rows.push_back(std::string(tr("Base damage")) + ": " + base);
+    if (!npc.has_weapon) {
+        const auto& damage = npc.base_damage;
+        if (const auto base = npc_damage_label(damage); !base.empty()) {
+            const bool has_amount = damage.total > 0 ||
+                std::ranges::any_of(damage.by_type, [](int amount) { return amount > 0; });
+            rows.push_back(std::string(tr(has_amount ? "Attack" : "Attack type")) + ": " + base);
+        }
+    }
     for (const auto& attack : npc.attacks) {
         auto damage = npc_damage_label(attack.damage);
         if (damage.empty()) continue;
@@ -2078,10 +2084,14 @@ void append_npc_combat(std::vector<std::string>& rows, const MapNpc& npc, bool a
         rows.push_back(attack.name + ": " + damage);
     }
     std::string protection;
+    const bool merge_melee = !all_protections &&
+        npc.protection[oEDamageIndex_Blunt] == npc.protection[oEDamageIndex_Edge];
     for (std::size_t i = 0; i < npc.protection.size(); ++i) {
-        if (!npc.protection[i] && !all_protections) continue;
+        if ((!npc.protection[i] && !all_protections) || (merge_melee && i == oEDamageIndex_Edge)) continue;
         if (!protection.empty()) protection += " / ";
-        protection += std::string(tr(npc_damage_labels[i])) + " " + std::to_string(npc.protection[i]);
+        const char* type = i == oEDamageIndex_Point ? "Projectiles" :
+            merge_melee && i == oEDamageIndex_Blunt ? "Weapons" : npc_damage_labels[i];
+        protection += std::string(tr(type)) + " " + std::to_string(npc.protection[i]);
     }
     if (!protection.empty()) rows.push_back(std::string(tr("Protection")) + ": " + protection);
 }

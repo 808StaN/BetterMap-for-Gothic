@@ -46,6 +46,7 @@ struct MapNpc {
     std::string guild;
     int max_hp{};
     bool can_talk{};
+    bool has_weapon{};
     std::array<int, 8> protection{};
     MapNpcDamage base_damage;
     std::vector<MapNpcAttack> attacks;
