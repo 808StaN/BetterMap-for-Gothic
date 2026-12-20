@@ -2067,7 +2067,9 @@ std::string npc_damage_label(const MapNpcDamage& damage, int levels = 0) {
         return split;
     if (damage.total <= 0) return split.empty() ? types : split;
     auto amount = std::to_string(damage.total);
-    if (levels > 1) amount += "-" + std::to_string(std::int64_t(damage.total) * levels);
+    const auto maximum = damage.maximum ? damage.maximum : std::int64_t(damage.total) * (std::max)(1, levels);
+    if (maximum > damage.total) amount += "-" + std::to_string(maximum);
+    if (!damage.type_label.empty()) types = damage.type_label;
     return amount + (types.empty() ? "" : " (" + types + ")");
 }
 

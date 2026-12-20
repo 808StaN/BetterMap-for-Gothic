@@ -27,6 +27,8 @@ struct MapNpcDamage {
     std::array<int, 8> by_type{};
     unsigned types{};
     int total{};
+    int maximum{};
+    std::string type_label;
 };
 
 struct MapNpcAttack {
