@@ -2081,6 +2081,7 @@ void append_npc_combat(std::vector<std::string>& rows, const MapNpc& npc, bool a
         auto damage = npc_damage_label(attack.damage);
         if (damage.empty()) continue;
         if (attack.per_spell_level) damage += std::string(" / ") + tr("spell level");
+        if (attack.weapon_damage_only) damage += std::string(" [") + tr("weapon only") + "]";
         rows.push_back(attack.name + ": " + damage);
     }
     std::string protection;

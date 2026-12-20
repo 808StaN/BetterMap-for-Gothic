@@ -76,6 +76,7 @@ L"Trade;Handel;Handel;Торговля;Торгівля;Obchod;Comercio;Commerci
 L"Training;Nauka;Training;Обучение;Навчання;Výcvik;Entrenamiento;Addestramento;Formation;Képzés",
 L"Attack;Atak;;;;;;;;",
 L"Attack type;Typ ataku;;;;;;;;",
+L"weapon only;tylko broń;;;;;;;;",
 L"Projectiles;Pociski;;;;;;;;",
 L"Protection;Ochrona;;;;;;;;",
 L"Damage type mask;Maska typów obrażeń;;;;;;;;",

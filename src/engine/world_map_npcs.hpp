@@ -26,13 +26,14 @@ struct MapNpcId {
 struct MapNpcDamage {
     std::array<int, 8> by_type{};
     unsigned types{};
-    int total{};
+    std::int64_t total{};
 };
 
 struct MapNpcAttack {
     std::string name;
     MapNpcDamage damage;
     bool per_spell_level{};
+    bool weapon_damage_only{};
 };
 
 struct MapNpc {

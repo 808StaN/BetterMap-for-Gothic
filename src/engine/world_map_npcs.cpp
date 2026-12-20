@@ -33,6 +33,63 @@ std::unordered_map<std::string, Vec3> waypoints;
 std::unordered_map<int, int> dialogue_functions;
 constexpr ULONGLONG refresh_ms = 200;
 ULONGLONG sampled_at{};
+std::optional<bool> stock_combat_scripts;
+
+bool has_stock_combat_scripts() {
+#ifdef BETTERMAP_G1
+    return false;
+#else
+    if (!parser) return false;
+    if (!stock_combat_scripts) {
+        const auto& stack = parser->stack;
+        // Stock Polish Gothic II: Night of the Raven script bytecode.
+        constexpr int size = 2248542;
+        std::uint32_t fingerprint = 2166136261u;
+        if (stack.stack && stack.stacksize >= size && parser->stack.GetDynSize() == size)
+            for (const auto byte : std::span(stack.stack, size)) fingerprint = (fingerprint ^ byte) * 16777619u;
+        stock_combat_scripts = fingerprint == 0x2a6e379eu;
+    }
+    return *stock_combat_scripts;
+#endif
+}
+
+int weapon_bonus_attribute(oCItem& weapon, bool ranged) {
+    if (parser) {
+        // Optional per-item Daedalus constant: -1 = no bonus; otherwise a C_NPC.ATTRIBUTE index.
+        if (auto* item = map_script::symbol_at(weapon.GetInstance())) {
+            std::string key = "BETTERMAP_ATTACK_ATTRIBUTE_";
+            if (const char* instance = item->name.ToChar(); instance && *instance) {
+                key += instance;
+                auto* rule = map_script::symbol_at(parser->GetIndex(zSTRING(key.c_str())));
+                if (rule && rule->type == zPAR_TYPE_INT && rule->ele == 1 &&
+                    (rule->flags & zPAR_FLAG_CONST) && !(rule->flags & zPAR_FLAG_CLASSVAR)) {
+                    int attribute{};
+                    rule->GetValue(attribute, 0);
+                    return attribute;
+                }
+            }
+        }
+    }
+    if (!has_stock_combat_scripts()) return -2;
+    return ranged ? NPC_ATR_DEXTERITY : NPC_ATR_STRENGTH;
+}
+
+bool add_weapon_bonus(MapNpcDamage& damage, oCNpc& npc, int attribute) {
+    if (attribute == -1) return true;
+    if (attribute < 0 || attribute >= int(std::size(npc.attribute))) return false;
+    std::int64_t typed_total{};
+    for (unsigned i = 0; i < damage.by_type.size(); ++i) {
+        if (damage.by_type[i] <= 0) continue;
+        typed_total += damage.by_type[i];
+        damage.types |= 1u << i;
+    }
+    const auto value = damage.total > 0 ? damage.total : typed_total;
+    if (value <= 0) return false;
+    damage.total = value + (std::max)(0, npc.attribute[attribute]);
+    // The total is known; do not allocate an attribute bonus across multiple damage types.
+    damage.by_type.fill(0);
+    return true;
+}
 
 void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
     static_assert(oEDamageIndex_MAX == std::tuple_size_v<decltype(entry.protection)>);
@@ -41,7 +98,9 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
     for (int i = 0; i < oEDamageIndex_MAX; ++i)
         entry.protection[i] = npc.GetProtectionByIndex(static_cast<oEIndexDamage>(i));
 
-    for (auto* weapon : {npc.GetEquippedMeleeWeapon(), npc.GetEquippedRangedWeapon()}) {
+    auto* melee = npc.GetEquippedMeleeWeapon();
+    auto* ranged = npc.GetEquippedRangedWeapon();
+    for (auto* weapon : {melee, ranged}) {
         if (!weapon) continue;
         entry.has_weapon = true;
         const auto name = weapon->GetName(0);
@@ -51,7 +110,8 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         std::ranges::copy(weapon->damage, damage.by_type.begin());
         damage.types = weapon->damageTypes;
         damage.total = weapon->damageTotal;
-        entry.attacks.push_back({label, damage});
+        const bool has_attack_total = add_weapon_bonus(damage, npc, weapon_bonus_attribute(*weapon, weapon == ranged));
+        entry.attacks.push_back({label, damage, false, !has_attack_total});
     }
 
 #ifndef BETTERMAP_G1
@@ -457,6 +517,7 @@ std::vector<MapNpcService> map_npc_services(const MapNpc& npc) {
 }
 
 void reset_map_npcs() noexcept {
+    stock_combat_scripts.reset();
     attitude_scripts.reset();
     dialogue_functions.clear();
     npcs.clear();
