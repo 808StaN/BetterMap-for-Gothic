@@ -36,9 +36,11 @@ ULONGLONG sampled_at{};
 struct CombatScriptInfo {
     bool has_immunity_marker{}, stock_wind_fist{};
     bool separate_melee_protection{}, piercing_protection{};
+    int item_count_field = -1;
     std::vector<std::string> rune_damage_labels;
 };
 std::optional<CombatScriptInfo> combat_script_info;
+std::unordered_map<int, std::array<int, ITM_TEXT_MAX>> rune_damage_sources;
 
 std::string_view rune_label(std::string_view text) {
     constexpr std::string_view padding = " \t\r\n:";
@@ -51,6 +53,7 @@ CombatScriptInfo read_combat_script_info() {
     if (!parser) return {};
     const auto index = [](const char* name) { return parser->GetIndex(zSTRING(name)); };
     CombatScriptInfo info;
+    info.item_count_field = index("C_ITEM.COUNT");
     const auto blunt = minimap::npc_search_key(map_script::literal_string(index("NAME_PROT_BLUNT")));
     const auto edge = minimap::npc_search_key(map_script::literal_string(index("NAME_PROT_EDGE")));
     const auto point = minimap::npc_search_key(map_script::literal_string(index("NAME_PROT_POINT")));
@@ -90,16 +93,53 @@ CombatScriptInfo read_combat_script_info() {
     return info;
 }
 
-int rune_damage(oCItem* item, const std::vector<std::string>& labels) {
-    if (!item || labels.empty()) return 0;
-    int damage{};
+std::array<int, ITM_TEXT_MAX> rune_initializer_sources(int item, int count_field) {
+    using namespace minimap::services;
+    std::array<int, ITM_TEXT_MAX> sources;
+    sources.fill(-1);
+    auto code = map_script::instructions(map_script::symbol_at(item));
+    Instruction first{}, second{}, op;
+    while (next_instruction(code, op)) {
+        if (op.op == 60) return sources;
+        if (op.op == 61 || op.op == 62 || op.op == 75 || op.op == 76) break;
+        if (second.arg == count_field && (second.op == 65 || second.op == 245) && second.index < sources.size()) {
+            if (op.op == 9 || (op.op >= 19 && op.op <= 22))
+                sources[second.index] = op.op == 9 && first.op == 65 ? first.arg : -1;
+        }
+        first = second;
+        second = op;
+    }
+    sources.fill(-1);
+    return sources;
+}
+
+int rune_damage(oCItem* item, const CombatScriptInfo& info, int book_damage) {
+    if (!item || info.rune_damage_labels.empty()) return 0;
+    std::optional<std::size_t> row;
     for (std::size_t i = 0; i < std::size(item->text); ++i) {
         const char* text = item->text[i].ToChar();
-        if (!text || item->count[i] <= 0 || std::ranges::find(labels, rune_label(text)) == labels.end()) continue;
-        if (damage) return 0;
-        damage = item->count[i];
+        if (!text || item->count[i] <= 0 ||
+            std::ranges::find(info.rune_damage_labels, rune_label(text)) == info.rune_damage_labels.end()) continue;
+        if (row) return 0;
+        row = i;
     }
-    return damage;
+    if (!row) return 0;
+    const int damage = item->count[*row];
+    if (damage != book_damage || info.item_count_field < 0) return damage;
+
+    // On the first load the item and spell may still hold the old copy of a recalculated script value.
+    const int item_id = item->GetInstance();
+    auto sources = rune_damage_sources.find(item_id);
+    if (sources == rune_damage_sources.end())
+        sources = rune_damage_sources.emplace(item_id, rune_initializer_sources(item_id, info.item_count_field)).first;
+    auto* symbol = map_script::symbol_at(sources->second[*row]);
+    if (!symbol || symbol->type != zPAR_TYPE_INT || symbol->ele != 1 || !(symbol->flags & zPAR_FLAG_CONST) ||
+        (symbol->flags & zPAR_FLAG_CLASSVAR)) return damage;
+    const char* name = symbol->name.ToChar();
+    if (!name || !std::string_view{name}.starts_with("SPL_DAMAGE_")) return damage;
+    int current{};
+    symbol->GetValue(current, 0);
+    return current > 0 ? current : damage;
 }
 
 void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
@@ -154,8 +194,8 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         damage.total = (std::max)(0, spell->damagePerLevel);
         const int levels = combat_script_info && combat_script_info->stock_wind_fist && spell->GetSpellID() == SPL_WINDFIST &&
             spell->damageType == oEDamageType_Fly && damage.total == 50 ? 4 : 0;
-        const int from_rune = combat_script_info && !levels ?
-            rune_damage(book->GetSpellItem(i), combat_script_info->rune_damage_labels) : 0;
+        auto* item = !levels ? book->GetSpellItem(i) : nullptr;
+        const int from_rune = combat_script_info ? rune_damage(item, *combat_script_info, damage.total) : 0;
         if (from_rune) damage.total = from_rune;
         if (damage.total) damage.types = unsigned(spell->damageType);
         entry.attacks.push_back({label, damage, !levels && !from_rune, levels});
@@ -539,6 +579,7 @@ std::vector<MapNpcService> map_npc_services(const MapNpc& npc) {
 }
 
 void reset_map_npcs() noexcept {
+    rune_damage_sources.clear();
     combat_script_info.reset();
     attitude_scripts.reset();
     dialogue_functions.clear();
