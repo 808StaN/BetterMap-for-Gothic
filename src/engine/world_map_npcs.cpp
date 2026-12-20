@@ -104,6 +104,7 @@ struct CombatScriptInfo {
     bool has_immunity_marker{}, stock_wind_fist{};
     bool separate_melee_protection{}, piercing_protection{};
     int item_count_field = -1, harmful_spell = -1;
+    std::string generic_rune_name;
     std::vector<RuneDamageLabel> rune_damage_labels;
 #ifndef BETTERMAP_G1
     std::optional<ArcholosMagic> archolos_magic;
@@ -119,12 +120,32 @@ std::string_view rune_label(std::string_view text) {
     return text.substr(first, text.find_last_not_of(padding) - first + 1);
 }
 
+std::string spell_display_name(const char* spell_name, oCItem* item, std::string_view generic_rune_name) {
+    const auto generic = [&](std::string_view name) {
+        name = rune_label(name);
+        return name.empty() || name == generic_rune_name || name == "Runa" || name == "Rune";
+    };
+    const std::string_view spell = spell_name ? spell_name : "";
+    if (!generic(spell) || !item) return std::string(spell);
+
+    const auto name = item->GetName(0);
+    const std::string_view item_name = name.ToChar() ? name.ToChar() : "";
+    if (!generic(item_name)) return std::string(item_name);
+    if (item->mainflag & ITM_CAT_RUNE) {
+        // Returning uses NAME_RUNE as the item name and stores the spell title in DESCRIPTION.
+        const char* description = item->GetDescription().ToChar();
+        if (description && !generic(description)) return std::string(rune_label(description));
+    }
+    return std::string(item_name.empty() ? spell : item_name);
+}
+
 CombatScriptInfo read_combat_script_info() {
     if (!parser) return {};
     const auto index = [](const char* name) { return parser->GetIndex(zSTRING(name)); };
     CombatScriptInfo info;
     info.item_count_field = index("C_ITEM.COUNT");
     info.harmful_spell = script_int(index("SPELL_BAD"));
+    info.generic_rune_name = rune_label(map_script::literal_string(index("NAME_RUNE")));
     const auto blunt = minimap::npc_search_key(map_script::literal_string(index("NAME_PROT_BLUNT")));
     const auto edge = minimap::npc_search_key(map_script::literal_string(index("NAME_PROT_EDGE")));
     const auto point = minimap::npc_search_key(map_script::literal_string(index("NAME_PROT_POINT")));
@@ -264,6 +285,7 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
 
     std::vector<int> shown_spells;
     const auto shown = [&](int id) { return std::ranges::find(shown_spells, id) != shown_spells.end(); };
+    const std::string_view generic_rune_name = combat_script_info ? combat_script_info->generic_rune_name : std::string_view{};
     auto* book = npc.GetSpellBook();
     const int count = book ? book->GetNoOfSpells() : 0;
     const int selected = count > 0 && npc.GetWeaponMode() == NPC_WEAPON_MAG ? book->GetSelectedSpellNr() : -1;
@@ -273,10 +295,9 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         const int spell_id = spell->GetSpellID();
         if (shown(spell_id)) return;
         auto* item = book->GetSpellItem(i);
-        auto name = spell->GetName();
-        if (name.IsEmpty() && item) name = item->GetName(0);
-        const char* label = name.ToChar();
-        if (!label || !*label) return;
+        const auto name = spell->GetName();
+        auto label = spell_display_name(name.ToChar(), item, generic_rune_name);
+        if (label.empty()) return;
         MapNpcDamage damage;
         damage.total = (std::max)(0, spell->damagePerLevel);
         const int levels = combat_script_info && combat_script_info->stock_wind_fist && spell_id == SPL_WINDFIST &&
@@ -290,7 +311,7 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         if (damage.total == 1 && !from_rune.total && combat_script_info && combat_script_info->archolos_magic) return;
 #endif
         damage.types = spell->damageType ? unsigned(spell->damageType) : from_rune.types;
-        MapNpcAttack attack{label, damage, !levels && !from_rune.total, levels};
+        MapNpcAttack attack{std::move(label), damage, !levels && !from_rune.total, levels};
         if (i == selected) entry.attacks.insert(entry.attacks.begin(), std::move(attack));
         else entry.attacks.push_back(std::move(attack));
         if (spell_id >= 0) shown_spells.push_back(spell_id);
@@ -310,12 +331,11 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         if (!item || !(item->mainflag & ITM_CAT_RUNE) || (item->flags & ITM_FLAG_MULTI)) continue;
         const int spell_id = item->spell;
         if (spell_id < 0 || shown(spell_id)) continue;
-        const auto name = item->GetName(0);
-        const char* label = name.ToChar();
-        if (!label || !*label) continue;
         const auto damage = combat_script_info ? rune_damage(item, *combat_script_info) : MapNpcDamage{};
         if (!damage.total) continue;
-        entry.attacks.push_back({label, damage});
+        auto label = spell_display_name(nullptr, item, generic_rune_name);
+        if (label.empty()) continue;
+        entry.attacks.push_back({std::move(label), damage});
         shown_spells.push_back(spell_id);
     }
 #ifndef BETTERMAP_G1
