@@ -2075,7 +2075,7 @@ void append_npc_combat(std::vector<std::string>& rows, const MapNpc& npc) {
     rows.push_back(std::string(tr("Mana")) + ": " + std::to_string(npc.mana) + "/" + std::to_string(npc.max_mana));
     rows.push_back(std::string(tr("Strength")) + ": " + std::to_string(npc.strength) +
         " / " + tr("Dexterity") + ": " + std::to_string(npc.dexterity));
-    if (!npc.has_weapon) {
+    if (!npc.has_weapon && npc.attacks.empty()) {
         const auto& damage = npc.base_damage;
         if (const auto base = npc_damage_label(damage); !base.empty()) {
             const bool has_amount = damage.total > 0 ||

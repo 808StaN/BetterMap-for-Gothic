@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cstdio>
 #include <unordered_map>
 
@@ -113,7 +114,7 @@ std::array<int, ITM_TEXT_MAX> rune_initializer_sources(int item, int count_field
     return sources;
 }
 
-int rune_damage(oCItem* item, const CombatScriptInfo& info, int book_damage) {
+int rune_damage(oCItem* item, const CombatScriptInfo& info, std::optional<int> book_damage = std::nullopt) {
     if (!item || info.rune_damage_labels.empty()) return 0;
     std::optional<std::size_t> row;
     for (std::size_t i = 0; i < std::size(item->text); ++i) {
@@ -125,7 +126,7 @@ int rune_damage(oCItem* item, const CombatScriptInfo& info, int book_damage) {
     }
     if (!row) return 0;
     const int damage = item->count[*row];
-    if (damage != book_damage || info.item_count_field < 0) return damage;
+    if ((book_damage && damage != *book_damage) || info.item_count_field < 0) return damage;
 
     // On the first load the item and spell may still hold the old copy of a recalculated script value.
     const int item_id = item->GetInstance();
@@ -181,9 +182,9 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         entry.base_damage.total = (std::max)(0, npc.attribute[NPC_ATR_STRENGTH]);
 #endif
 
+    std::bitset<SPL_MAX_SPELL> shown_spells;
     auto* book = npc.GetSpellBook();
-    if (!book) return;
-    const int count = book->GetNoOfSpells();
+    const int count = book ? book->GetNoOfSpells() : 0;
     for (int i = 0; i < count; ++i) {
         auto* spell = book->GetSpell(i);
         if (!spell) continue;
@@ -192,13 +193,35 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         if (!label || !*label) continue;
         MapNpcDamage damage;
         damage.total = (std::max)(0, spell->damagePerLevel);
-        const int levels = combat_script_info && combat_script_info->stock_wind_fist && spell->GetSpellID() == SPL_WINDFIST &&
+        const int spell_id = spell->GetSpellID();
+        const int levels = combat_script_info && combat_script_info->stock_wind_fist && spell_id == SPL_WINDFIST &&
             spell->damageType == oEDamageType_Fly && damage.total == 50 ? 4 : 0;
         auto* item = !levels ? book->GetSpellItem(i) : nullptr;
         const int from_rune = combat_script_info ? rune_damage(item, *combat_script_info, damage.total) : 0;
         if (from_rune) damage.total = from_rune;
         if (damage.total) damage.types = unsigned(spell->damageType);
         entry.attacks.push_back({label, damage, !levels && !from_rune, levels});
+        if (spell_id >= 0 && spell_id < SPL_MAX_SPELL) shown_spells.set(spell_id);
+    }
+
+#ifdef BETTERMAP_G1
+    const auto& inventory = npc.inventory2.inventory[INV_RUNE];
+#else
+    const auto& inventory = npc.inventory2.inventory;
+#endif
+    // shortcut: Packed items are skipped; add a read-only packed-item lookup if mods pack NPC runes.
+    for (auto* node = inventory.next; node; node = node->next) {
+        auto* item = node->data;
+        if (!item || !(item->mainflag & ITM_CAT_RUNE) || (item->flags & ITM_FLAG_MULTI)) continue;
+        const int spell_id = item->spell;
+        if (spell_id < 0 || spell_id >= SPL_MAX_SPELL || shown_spells.test(spell_id)) continue;
+        const auto name = item->GetName(0);
+        const char* label = name.ToChar();
+        if (!label || !*label) continue;
+        MapNpcDamage damage;
+        if (combat_script_info) damage.total = rune_damage(item, *combat_script_info);
+        entry.attacks.push_back({label, damage});
+        shown_spells.set(spell_id);
     }
 }
 bool roster_logged{};
