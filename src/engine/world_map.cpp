@@ -30,6 +30,7 @@
 
 #include <array>
 #include <algorithm>
+#include <cassert>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -2091,13 +2092,20 @@ void append_npc_combat(std::vector<std::string>& rows, const MapNpc& npc) {
         if (attack.base_spell_damage) damage += std::string(" ") + tr("(base)");
         rows.push_back(attack.name + ": " + damage);
     }
-    std::string protection;
+}
+
+struct NpcTooltipLine {
+    std::string text;
+    int indent{};
+};
+
+void append_npc_protection(std::vector<NpcTooltipLine>& lines, const MapNpc& npc, zCFont* font, int width) {
+    std::vector<std::string> entries;
     const bool merge_melee = !npc.separate_melee_protection &&
         npc.protection[oEDamageIndex_Blunt] == npc.protection[oEDamageIndex_Edge] &&
         !(npc.has_immunity_marker && npc.protection[oEDamageIndex_Blunt] == -1);
     for (auto i : {oEDamageIndex_Blunt, oEDamageIndex_Edge, oEDamageIndex_Point, oEDamageIndex_Fire, oEDamageIndex_Magic}) {
         if (merge_melee && i == oEDamageIndex_Edge) continue;
-        if (!protection.empty()) protection += " / ";
         const char* label = npc_damage_labels[i];
         if (i == oEDamageIndex_Blunt && merge_melee) label = "Weapons";
         if (i == oEDamageIndex_Point && !npc.piercing_protection) label = "Projectiles";
@@ -2105,12 +2113,32 @@ void append_npc_combat(std::vector<std::string>& rows, const MapNpc& npc) {
         if (i == oEDamageIndex_Fire && !npc.separate_melee_protection && !npc.piercing_protection)
             label = "Dragon fire";
 #endif
-        protection += tr(label);
+        std::string entry = tr(label);
         if (npc.has_immunity_marker && npc.protection[i] == -1)
-            protection += std::string(": ") + tr("immune");
-        else protection += " " + std::to_string(npc.protection[i]);
+            entry += std::string(": ") + tr("immune");
+        else entry += " " + std::to_string(npc.protection[i]);
+        entries.push_back(std::move(entry));
     }
-    if (!protection.empty()) rows.push_back(std::string(tr("Protection")) + ": " + protection);
+
+    std::string heading = std::string(tr("Protection")) + ": ";
+    const int heading_width = text_width(font, heading);
+    // shortcut: An entry wider than the viewport clips; use a different layout if such labels are added.
+    const int indent = std::ranges::all_of(entries, [&](const auto& entry) {
+        return heading_width + text_width(font, entry) <= width;
+    }) ? heading_width : 0;
+    lines.push_back({std::move(heading)});
+    bool has_entry = false;
+    for (const auto& entry : entries) {
+        auto& line = lines.back();
+        auto combined = line.text + (has_entry ? " / " : "") + entry;
+        if (line.indent + text_width(font, combined) <= width) {
+            line.text = std::move(combined);
+        } else {
+            assert(indent + text_width(font, entry) <= width || indent == 0);
+            lines.push_back({entry, indent});
+        }
+        has_entry = true;
+    }
 }
 
 void draw_npc_service_icon(MapNpcServiceKind kind, double x, int row_y, int font_height) {
@@ -2174,7 +2202,7 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     int portrait_size = portrait ? npc_portrait_display_size(width_ratio) : 0;
     const auto& port = camera.viewport;
     const int font_height = font->GetFontY();
-    const int available_width = int(port.width()) - 2 - 2 * tooltip_horizontal_padding;
+    const int available_width = (std::min)(24 * font_height, int(port.width()) - 2 - 2 * tooltip_horizontal_padding);
     const int available_height = int(port.height()) - 2 - 2 * tooltip_vertical_padding;
     int details_width = text_width(font, details);
     if (font_height <= 0 || available_width < details_width || available_height < 2 * font_height + distance_gap) return;
@@ -2198,14 +2226,17 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
         if (show_combat) append_npc_combat(combat_rows, *npc);
         else combat_rows.emplace_back(tr("Shift - more details"));
     }
-    std::vector<std::string_view> combat_lines;
-    const int combat_width = (std::min)(available_width, 32 * font_height);
+    std::vector<NpcTooltipLine> combat_lines;
     for (const auto& row : combat_rows) {
-        for (auto line : wrap_map_text(*font, row, combat_width)) {
+        for (auto line : wrap_map_text(*font, row, available_width)) {
             if (combat_lines.size() == extra_line_limit) break;
-            combat_lines.push_back(line);
+            combat_lines.push_back({std::string(line)});
         }
         if (combat_lines.size() == extra_line_limit) break;
+    }
+    if (show_combat && combat_lines.size() < extra_line_limit) {
+        append_npc_protection(combat_lines, *npc, font, available_width);
+        combat_lines.resize((std::min)(combat_lines.size(), extra_line_limit));
     }
     const int footer = service_height + (combat_lines.empty() ? 0 : combat_gap + int(combat_lines.size()) * font_height);
 
@@ -2234,8 +2265,8 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     int inner_width = portrait_width + (std::min)(content_width, text_limit);
     for (int i = 0; i < services; ++i)
         inner_width = (std::max)(inner_width, (std::min)(available_width, icon_column + text_width(font, hovered_services[i].label)));
-    for (auto line : combat_lines)
-        inner_width = (std::max)(inner_width, (std::min)(available_width, text_width(font, line)));
+    for (const auto& line : combat_lines)
+        inner_width = (std::max)(inner_width, (std::min)(available_width, line.indent + text_width(font, line.text)));
     const int width = 2 * tooltip_horizontal_padding + inner_width;
     const int text_height = int(lines.size()) * font_height + details_height;
     const int header = 2 * tooltip_vertical_padding + (std::max)(text_height, portrait_size);
@@ -2281,7 +2312,8 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     for (int i = 0; i < services; ++i)
         draw_text(font, int(start) + icon_column, services_y + i * font_height, hovered_services[i].label, ivory, right);
     for (std::size_t i = 0; i < combat_lines.size(); ++i)
-        draw_text(font, int(start), combat_y + int(i) * font_height, combat_lines[i], show_combat ? ivory : gold, right);
+        draw_text(font, int(start) + combat_lines[i].indent, combat_y + int(i) * font_height,
+            combat_lines[i].text, show_combat ? ivory : gold, right);
 }
 
 void draw_checkbox(double x, double y, bool checked) {
