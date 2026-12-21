@@ -107,16 +107,32 @@ struct CombatScriptInfo {
     bool has_immunity_marker{}, stock_wind_fist{};
     bool separate_melee_protection{}, piercing_protection{};
     int item_count_field = -1, harmful_spell = -1;
+    int item_spell_field = -1, item_description_field = -1, item_text_field = -1;
+    int item_mainflag_field = -1, item_flags_field = -1;
     std::string generic_rune_name;
+    std::string per_mana;
     std::string hidden_returning_spell;
     std::array<int, 2> paladin_spells{-1, -1};
     std::vector<RuneDamageLabel> rune_damage_labels;
 #ifndef BETTERMAP_G1
     std::optional<ArcholosMagic> archolos_magic;
+    struct ScriptedRunes {
+        int guild, magic_user;
+        std::vector<int> items;
+    };
+    std::vector<ScriptedRunes> scripted_runes;
+    int magic_user_field = -1, undead_high_priest = -1, skull_rune = -1;
+    int orc_shaman = -1, orc_shaman_rune = -1;
 #endif
+};
+struct InventoryRune {
+    int spell_id, damage_symbol;
+    unsigned types;
+    std::string name;
 };
 std::optional<CombatScriptInfo> combat_script_info;
 std::unordered_map<int, std::array<int, ITM_TEXT_MAX>> rune_damage_sources;
+std::unordered_map<int, std::optional<InventoryRune>> inventory_runes;
 
 std::string_view rune_label(std::string_view text) {
     constexpr std::string_view padding = " \t\r\n:";
@@ -156,8 +172,14 @@ CombatScriptInfo read_combat_script_info() {
     const auto index = [](const char* name) { return parser->GetIndex(zSTRING(name)); };
     CombatScriptInfo info;
     info.item_count_field = index("C_ITEM.COUNT");
+    info.item_spell_field = index("C_ITEM.SPELL");
+    info.item_description_field = index("C_ITEM.DESCRIPTION");
+    info.item_text_field = index("C_ITEM.TEXT");
+    info.item_mainflag_field = index("C_ITEM.MAINFLAG");
+    info.item_flags_field = index("C_ITEM.FLAGS");
     info.harmful_spell = script_int(index("SPELL_BAD"));
     info.generic_rune_name = rune_label(map_script::literal_string(index("NAME_RUNE")));
+    info.per_mana = rune_label(map_script::literal_string(index("NAME_PERMANA")));
     if (index("ITRU_CONCUSSIONBOLT_INT") >= 0)
         info.hidden_returning_spell = rune_label(map_script::literal_string(index("NAME_SPL_CONCUSSIONBOLT")));
     if (index("NAME_DAM_SPELL_PALADIN") >= 0)
@@ -212,6 +234,32 @@ CombatScriptInfo read_combat_script_info() {
     }
 #ifndef BETTERMAP_G1
     info.archolos_magic = read_archolos_magic();
+    const auto selector = map_script::instructions(map_script::symbol_at(index("B_SELECTSPELL")));
+    if (selector.size() >= 3151) {
+        std::uint32_t fingerprint = 2166136261u;
+        for (auto byte : selector.first(3151)) fingerprint = (fingerprint ^ byte) * 16777619u;
+        // Stock NotR grants these runes during combat; never call B_SelectSpell from the map.
+        // shortcut: only the verified Polish selector is recognized; verify other script revisions before extending.
+        if (fingerprint == 0x2869f2bbu) {
+            info.magic_user_field = 51;
+            info.undead_high_priest = index("DMT_1299_OBERDEMENTOR_DI");
+            info.skull_rune = index("ITRU_SKULL");
+            info.orc_shaman = script_int(index("ID_ORCSHAMAN"));
+            info.orc_shaman_rune = index("ITRU_INSTANTFIREBALL");
+            const auto add = [&](const char* guild, int magic_user, std::initializer_list<const char*> runes) {
+                CombatScriptInfo::ScriptedRunes loadout{script_int(index(guild)), magic_user, {}};
+                for (auto* rune : runes) loadout.items.push_back(index(rune));
+                info.scripted_runes.push_back(std::move(loadout));
+            };
+            const int always = script_int(index("MAGIC_ALWAYS"));
+            add("GIL_DMT", always, {"ITRU_INSTANTFIREBALL", "ITRU_DEATHBOLT", "ITRU_DEATHBALL",
+                "ITRU_FIRERAIN", "ITRU_THUNDERSTORM", "ITRU_LIGHTNINGFLASH", "ITRU_FIRESTORM"});
+            add("GIL_KDF", always, {"ITRU_CONCUSSIONBOLT", "ITRU_INSTANTFIREBALL", "ITRU_DEATHBALL"});
+            add("GIL_SKELETON_MAGE", -1, {"ITRU_ICEBOLT", "ITRU_ICECUBE"});
+            add("GIL_ICEGOLEM", -1, {"ITRU_ICECUBE"});
+            add("GIL_FIREGOLEM", -1, {"ITRU_INSTANTFIREBALL"});
+        }
+    }
     // The verified four-level Wind Fist charge script in Polish Night of the Raven.
     constexpr std::size_t logic_size = 545;
     const auto logic = map_script::instructions(map_script::symbol_at(index("SPELL_LOGIC_WINDFIST")));
@@ -253,7 +301,10 @@ MapNpcDamage rune_damage(oCItem* item, const CombatScriptInfo& info, std::option
     for (std::size_t i = 0; i < std::size(item->text); ++i) {
         const char* text = item->text[i].ToChar();
         if (!text || item->count[i] <= 0) continue;
-        const auto label = std::ranges::find(info.rune_damage_labels, rune_label(text), &CombatScriptInfo::RuneDamageLabel::text);
+        auto key = rune_label(text);
+        if (!info.per_mana.empty() && key.ends_with(info.per_mana))
+            key = rune_label(key.substr(0, key.size() - info.per_mana.size()));
+        const auto label = std::ranges::find(info.rune_damage_labels, key, &CombatScriptInfo::RuneDamageLabel::text);
         if (label == info.rune_damage_labels.end()) continue;
         const auto slot = std::size_t(label->bound);
         if (rows[slot]) return {};
@@ -289,6 +340,52 @@ MapNpcDamage rune_damage(oCItem* item, const CombatScriptInfo& info, std::option
     symbol->GetValue(current, 0);
     if (current > 0) damage.total = current;
     return damage;
+}
+
+std::optional<InventoryRune> read_inventory_rune(int instance, const CombatScriptInfo& info) {
+    using namespace minimap::services;
+    auto* item = map_script::symbol_at(instance);
+    if (!item || item->type != zPAR_TYPE_INSTANCE) return {};
+    auto code = map_script::instructions(item);
+    int mainflag{}, flags{}, spell_id = -1;
+    std::string name;
+    std::array<int, ITM_TEXT_MAX> counts{}, texts{};
+    counts.fill(-1);
+    texts.fill(-1);
+    Instruction first{}, field{}, op;
+    while (next_instruction(code, op) && op.op != 60) {
+        if (op.op == 61 || op.op == 75 || op.op == 76) return {};
+        if (op.op == 9 && field.op == 65 && (first.op == 64 || first.op == 65)) {
+            if (field.arg == info.item_spell_field)
+                spell_id = first.op == 64 ? first.arg : script_int(first.arg);
+            if (field.arg == info.item_mainflag_field)
+                mainflag = first.op == 64 ? first.arg : script_int(first.arg);
+            if (field.arg == info.item_flags_field)
+                flags = first.op == 64 ? first.arg : script_int(first.arg);
+        }
+        if (first.op == 65 && (field.op == 65 || field.op == 245) && field.index < texts.size()) {
+            if (op.op == 9 && field.arg == info.item_count_field) counts[field.index] = first.arg;
+            if (op.op == 70 && field.arg == info.item_text_field) texts[field.index] = first.arg;
+            if (op.op == 70 && field.arg == info.item_description_field) name = map_script::literal_string(first.arg);
+        }
+        first = field;
+        field = op;
+    }
+    if (op.op != 60 || !(mainflag & ITM_CAT_RUNE) || (flags & ITM_FLAG_MULTI) ||
+        spell_id < 0 || spell_id >= SPL_MAX_SPELL || name.empty() ||
+        (!info.hidden_returning_spell.empty() && rune_label(name) == info.hidden_returning_spell)) return {};
+
+    // shortcut: only explicit damage constants are previewed without a live rune or spell.
+    for (std::size_t row = 0; row < counts.size(); ++row) {
+        auto* damage = map_script::symbol_at(counts[row]);
+        const char* symbol = damage ? damage->name.ToChar() : nullptr;
+        if (!symbol || !std::string_view(symbol).starts_with("SPL_DAMAGE_") || script_int(counts[row], 0) <= 0) continue;
+        const auto text = map_script::literal_string(texts[row]);
+        const auto label = std::ranges::find(info.rune_damage_labels, rune_label(text), &CombatScriptInfo::RuneDamageLabel::text);
+        const unsigned types = label != info.rune_damage_labels.end() && std::has_single_bit(label->types) ? label->types : 0;
+        return InventoryRune{spell_id, counts[row], types, std::move(name)};
+    }
+    return {};
 }
 
 void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
@@ -377,7 +474,6 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
 #else
     const auto& inventory = npc.inventory2.inventory;
 #endif
-    // shortcut: Packed items are skipped; add a read-only packed-item lookup if mods pack NPC runes.
     for (auto* node = inventory.next; node; node = node->next) {
         auto* item = node->data;
         if (!item || !(item->mainflag & ITM_CAT_RUNE) || (item->flags & ITM_FLAG_MULTI)) continue;
@@ -390,8 +486,46 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         entry.attacks.push_back({std::move(label), damage});
         shown_spells.push_back(spell_id);
     }
-#ifndef BETTERMAP_G1
-    if (!combat_script_info || !combat_script_info->archolos_magic) return;
+    if (!combat_script_info) return;
+    const auto& info = *combat_script_info;
+    const auto append_inventory_rune = [&](int instance) {
+        if (instance < 0) return;
+        auto it = inventory_runes.find(instance);
+        if (it == inventory_runes.end())
+            it = inventory_runes.emplace(instance, read_inventory_rune(instance, info)).first;
+        const auto& rune = it->second;
+        if (!rune || shown(rune->spell_id)) return;
+        MapNpcDamage damage;
+        damage.total = script_int(rune->damage_symbol, 0);
+        if (damage.total <= 0) return;
+        damage.types = rune->types;
+        entry.attacks.push_back({rune->name, damage});
+        shown_spells.push_back(rune->spell_id);
+    };
+#ifdef BETTERMAP_G1
+    const char* packed = npc.inventory2.packString[INV_RUNE].ToChar();
+    std::string_view items = packed ? packed : "";
+    while (!items.empty()) {
+        const auto comma = items.find(',');
+        const auto token = items.substr(0, comma);
+        const auto name = token.substr(0, token.find(':'));
+        if (!name.empty()) append_inventory_rune(parser->GetIndex(zSTRING(std::string(name).c_str())));
+        items.remove_prefix(comma == items.npos ? items.size() : comma + 1);
+    }
+#else
+    // Slot 43 is the monster ID in the verified selector.
+    if (info.orc_shaman >= 0 && npc.aiscriptvars[43] == info.orc_shaman)
+        append_inventory_rune(info.orc_shaman_rune);
+    for (const auto& loadout : info.scripted_runes) {
+        if (npc.guild != loadout.guild ||
+            (loadout.magic_user >= 0 && npc.aiscriptvars[info.magic_user_field] != loadout.magic_user)) continue;
+        if (info.undead_high_priest >= 0 && entry.id.instance == info.undead_high_priest) {
+            append_inventory_rune(info.skull_rune);
+            break;
+        }
+        for (int item : loadout.items) append_inventory_rune(item);
+    }
+    if (!info.archolos_magic) return;
     const auto& magic = *combat_script_info->archolos_magic;
     // shortcut: Preview the standard Archolos mage loadout; scripted encounters need their own verified rules.
     if (std::size_t(magic.user_field) >= std::size(npc.aiscriptvars) || npc.aiscriptvars[magic.user_field] != magic.always ||
@@ -788,6 +922,7 @@ std::vector<MapNpcService> map_npc_services(const MapNpc& npc) {
 
 void reset_map_npcs() noexcept {
     rune_damage_sources.clear();
+    inventory_runes.clear();
     combat_script_info.reset();
     attitude_scripts.reset();
     dialogue_functions.clear();
