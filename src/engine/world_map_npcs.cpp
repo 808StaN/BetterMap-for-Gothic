@@ -114,15 +114,20 @@ struct CombatScriptInfo {
     std::string hidden_returning_spell;
     std::array<int, 2> paladin_spells{-1, -1};
     std::vector<RuneDamageLabel> rune_damage_labels;
-#ifndef BETTERMAP_G1
+#ifdef BETTERMAP_G1
+    std::array<bool, SPL_MAX_SPELL> four_level_spells{};
+#else
     std::optional<ArcholosMagic> archolos_magic;
     struct ScriptedRunes {
-        int guild, magic_user;
+        int guild;
+        bool requires_magic;
         std::vector<int> items;
     };
     std::vector<ScriptedRunes> scripted_runes;
     int magic_user_field = -1, undead_high_priest = -1, skull_rune = -1;
     int orc_shaman = -1, orc_shaman_rune = -1;
+    int always_magic = -1, water_mage_guild = -1;
+    std::array<int, 2> water_mage_armor{-1, -1};
 #endif
 };
 struct InventoryRune {
@@ -165,6 +170,14 @@ bool hidden_spell(oCItem* item, std::string_view name, const CombatScriptInfo& i
     // Returning reuses the spell ID for different runes, so prefer the actual item's title.
     const char* title = item ? item->GetDescription().ToChar() : nullptr;
     return rune_label(title && *title ? title : name) == info.hidden_returning_spell;
+}
+
+bool matches_script(int symbol, std::size_t length, std::uint32_t expected) {
+    const auto code = map_script::instructions(map_script::symbol_at(symbol));
+    if (code.size() < length) return false;
+    std::uint32_t fingerprint = 2166136261u;
+    for (auto byte : code.first(length)) fingerprint = (fingerprint ^ byte) * 16777619u;
+    return fingerprint == expected;
 }
 
 CombatScriptInfo read_combat_script_info() {
@@ -232,44 +245,61 @@ CombatScriptInfo read_combat_script_info() {
             if (existing->display_type.empty()) existing->display_type = display_type;
         }
     }
-#ifndef BETTERMAP_G1
+#ifdef BETTERMAP_G1
+    // shortcut: four charge levels are verified for these stock scripts only.
+    const auto charge = [&](int id, const char* logic, std::uint32_t hash) {
+        info.four_level_spells[id] = matches_script(index(logic), 132, hash);
+    };
+    charge(SPL_WINDFIST, "SPELL_LOGIC_WINDFIST", 0x0bdfe122u);
+    charge(SPL_STORMFIST, "SPELL_LOGIC_STORMFIST", 0x9b0573e0u);
+    charge(SPL_FIREBALL, "SPELL_LOGIC_FIREBALL", 0x1484ad22u);
+    charge(SPL_FIRESTORM, "SPELL_LOGIC_FIRESTORM", 0x1d33a81u);
+    charge(SPL_THUNDERBALL, "SPELL_LOGIC_THUNDERBALL", 0x86cade69u);
+#else
     info.archolos_magic = read_archolos_magic();
-    const auto selector = map_script::instructions(map_script::symbol_at(index("B_SELECTSPELL")));
-    if (selector.size() >= 3151) {
-        std::uint32_t fingerprint = 2166136261u;
-        for (auto byte : selector.first(3151)) fingerprint = (fingerprint ^ byte) * 16777619u;
-        // Stock NotR grants these runes during combat; never call B_SelectSpell from the map.
-        // shortcut: only the verified Polish selector is recognized; verify other script revisions before extending.
-        if (fingerprint == 0x2869f2bbu) {
-            info.magic_user_field = 51;
+    const int selector = index("B_SELECTSPELL");
+    const bool stock = matches_script(selector, 3151, 0x2869f2bbu);
+    // shortcut: scripted loadouts are recognized only for the two verified local selectors.
+    if (stock || matches_script(selector, 3291, 0x563d388eu)) {
+        info.magic_user_field = script_int(index("AIV_MAGICUSER"));
+        info.always_magic = script_int(index("MAGIC_ALWAYS"));
+        info.water_mage_guild = script_int(index("GIL_KDW"));
+        info.water_mage_armor = {index("ITAR_KDW_L_ADDON"), index("ITAR_KDW_H")};
+        info.orc_shaman = script_int(index("ID_ORCSHAMAN"));
+        info.orc_shaman_rune = index("ITRU_INSTANTFIREBALL");
+        const auto add = [&](const char* guild, bool requires_magic, std::initializer_list<const char*> runes) {
+            CombatScriptInfo::ScriptedRunes loadout{script_int(index(guild)), requires_magic, {}};
+            for (auto* rune : runes) loadout.items.push_back(index(rune));
+            info.scripted_runes.push_back(std::move(loadout));
+        };
+        if (stock) {
             info.undead_high_priest = index("DMT_1299_OBERDEMENTOR_DI");
             info.skull_rune = index("ITRU_SKULL");
-            info.orc_shaman = script_int(index("ID_ORCSHAMAN"));
-            info.orc_shaman_rune = index("ITRU_INSTANTFIREBALL");
-            const auto add = [&](const char* guild, int magic_user, std::initializer_list<const char*> runes) {
-                CombatScriptInfo::ScriptedRunes loadout{script_int(index(guild)), magic_user, {}};
-                for (auto* rune : runes) loadout.items.push_back(index(rune));
-                info.scripted_runes.push_back(std::move(loadout));
-            };
-            const int always = script_int(index("MAGIC_ALWAYS"));
-            add("GIL_DMT", always, {"ITRU_INSTANTFIREBALL", "ITRU_DEATHBOLT", "ITRU_DEATHBALL",
+            add("GIL_DMT", true, {"ITRU_INSTANTFIREBALL", "ITRU_DEATHBOLT", "ITRU_DEATHBALL",
                 "ITRU_FIRERAIN", "ITRU_THUNDERSTORM", "ITRU_LIGHTNINGFLASH", "ITRU_FIRESTORM"});
-            add("GIL_KDF", always, {"ITRU_CONCUSSIONBOLT", "ITRU_INSTANTFIREBALL", "ITRU_DEATHBALL"});
-            add("GIL_SKELETON_MAGE", -1, {"ITRU_ICEBOLT", "ITRU_ICECUBE"});
-            add("GIL_ICEGOLEM", -1, {"ITRU_ICECUBE"});
-            add("GIL_FIREGOLEM", -1, {"ITRU_INSTANTFIREBALL"});
+        } else {
+            add("GIL_DMT", true, {"ITRU_DEATHBALL"});
         }
+        // Water mages can receive the same combat runes as fire mages; Saturas's saved loadout confirms it.
+        add("GIL_KDW", false, {"ITRU_CONCUSSIONBOLT", "ITRU_INSTANTFIREBALL", "ITRU_DEATHBALL"});
+        add("GIL_KDF", false, {"ITRU_CONCUSSIONBOLT", "ITRU_INSTANTFIREBALL", "ITRU_DEATHBALL"});
+        add("GIL_SKELETON_MAGE", false, {"ITRU_ICEBOLT", "ITRU_ICECUBE"});
+        add("GIL_ICEGOLEM", false, {"ITRU_ICECUBE"});
+        add("GIL_FIREGOLEM", false, {"ITRU_INSTANTFIREBALL"});
     }
     // The verified four-level Wind Fist charge script in Polish Night of the Raven.
-    constexpr std::size_t logic_size = 545;
-    const auto logic = map_script::instructions(map_script::symbol_at(index("SPELL_LOGIC_WINDFIST")));
-    if (logic.size() >= logic_size) {
-        std::uint32_t fingerprint = 2166136261u;
-        for (auto byte : logic.first(logic_size)) fingerprint = (fingerprint ^ byte) * 16777619u;
-        info.stock_wind_fist = fingerprint == 0xa4fde4d0u;
-    }
+    info.stock_wind_fist = matches_script(index("SPELL_LOGIC_WINDFIST"), 545, 0xa4fde4d0u);
 #endif
     return info;
+}
+
+int spell_charge_levels(const CombatScriptInfo& info, int spell_id, const MapNpcDamage& damage) {
+#ifdef BETTERMAP_G1
+    return !damage.maximum && spell_id >= 0 && spell_id < SPL_MAX_SPELL && info.four_level_spells[spell_id] ? 4 : 0;
+#else
+    return info.stock_wind_fist && spell_id == SPL_WINDFIST &&
+        damage.types == oEDamageType_Fly && damage.total == 50 ? 4 : 0;
+#endif
 }
 
 std::array<int, ITM_TEXT_MAX> rune_initializer_sources(int item, int count_field) {
@@ -418,14 +448,18 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         entry.attacks.push_back({label, damage});
     }
 
-#ifndef BETTERMAP_G1
-    // G2 falls back to strength for physical unarmed hits with no damage value.
+#ifdef BETTERMAP_G1
+    // G1 OnDamage_Hit uses strength for a natural strike with no explicit damage.
+    constexpr unsigned melee_types = oEDamageType_Blunt | oEDamageType_Edge | oEDamageType_Point | oEDamageType_Fly;
+    const bool natural_attack = npc.IsMonster() && !npc.IsGoblin() && !npc.IsOrc() && !npc.IsSkeleton();
+#else
     constexpr unsigned melee_types = oEDamageType_Blunt | oEDamageType_Edge | oEDamageType_Point;
-    if (!entry.has_weapon && npc.GetWeaponMode() == NPC_WEAPON_FIST &&
+    const bool natural_attack = npc.GetWeaponMode() == NPC_WEAPON_FIST;
+#endif
+    if (!entry.has_weapon && natural_attack &&
         entry.base_damage.types && !(entry.base_damage.types & ~melee_types) &&
         std::ranges::all_of(entry.base_damage.by_type, [](int amount) { return amount == 0; }))
-        entry.base_damage.total = (std::max)(0, npc.attribute[NPC_ATR_STRENGTH]);
-#endif
+        entry.base_damage.total = (std::max)(0, entry.strength);
 
     std::vector<int> shown_spells;
     const auto shown = [&](int id) { return std::ranges::find(shown_spells, id) != shown_spells.end(); };
@@ -444,9 +478,13 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         if (label.empty() || (combat_script_info && hidden_spell(item, label, *combat_script_info))) return;
         MapNpcDamage damage;
         damage.total = (std::max)(0, spell->damagePerLevel);
-        const int levels = combat_script_info && combat_script_info->stock_wind_fist && spell_id == SPL_WINDFIST &&
-            spell->damageType == oEDamageType_Fly && damage.total == 50 ? 4 : 0;
-        const auto from_rune = !levels && combat_script_info ? rune_damage(item, *combat_script_info, damage.total) : MapNpcDamage{};
+        damage.types = unsigned(spell->damageType);
+        const int initial_levels = combat_script_info ? spell_charge_levels(*combat_script_info, spell_id, damage) : 0;
+#ifdef BETTERMAP_G1
+        const auto from_rune = combat_script_info ? rune_damage(item, *combat_script_info, damage.total) : MapNpcDamage{};
+#else
+        const auto from_rune = !initial_levels && combat_script_info ? rune_damage(item, *combat_script_info, damage.total) : MapNpcDamage{};
+#endif
         if (from_rune.total) damage.total = from_rune.total;
         if (!damage.total || (!from_rune.total && combat_script_info && combat_script_info->harmful_spell >= 0 &&
                 spell->spellType != combat_script_info->harmful_spell)) return;
@@ -457,6 +495,7 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         damage.types = spell->damageType ? unsigned(spell->damageType) : from_rune.types;
         damage.maximum = from_rune.maximum;
         damage.type_label = from_rune.type_label;
+        const int levels = damage.maximum ? 0 : initial_levels;
         if (damage.type_label.empty() && combat_script_info && spell_id >= 0 &&
             std::ranges::find(combat_script_info->paladin_spells, spell_id) != combat_script_info->paladin_spells.end())
             damage.type_label = bettermap::language::tr("Paladin magic");
@@ -483,7 +522,7 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         if (!damage.total) continue;
         auto label = spell_display_name(nullptr, item, generic_rune_name);
         if (label.empty() || (combat_script_info && hidden_spell(item, label, *combat_script_info))) continue;
-        entry.attacks.push_back({std::move(label), damage});
+        entry.attacks.push_back({std::move(label), damage, false, spell_charge_levels(*combat_script_info, spell_id, damage)});
         shown_spells.push_back(spell_id);
     }
     if (!combat_script_info) return;
@@ -499,26 +538,40 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         damage.total = script_int(rune->damage_symbol, 0);
         if (damage.total <= 0) return;
         damage.types = rune->types;
-        entry.attacks.push_back({rune->name, damage});
+        entry.attacks.push_back({rune->name, damage, false, spell_charge_levels(info, rune->spell_id, damage)});
         shown_spells.push_back(rune->spell_id);
     };
 #ifdef BETTERMAP_G1
     const char* packed = npc.inventory2.packString[INV_RUNE].ToChar();
+#else
+    const char* packed = info.scripted_runes.empty() ? nullptr : npc.inventory2.packString.ToChar();
+#endif
     std::string_view items = packed ? packed : "";
     while (!items.empty()) {
         const auto comma = items.find(',');
         const auto token = items.substr(0, comma);
         const auto name = token.substr(0, token.find(':'));
-        if (!name.empty()) append_inventory_rune(parser->GetIndex(zSTRING(std::string(name).c_str())));
+#ifdef BETTERMAP_G1
+        if (!name.empty())
+#else
+        if (name.starts_with("ITRU_"))
+#endif
+            append_inventory_rune(parser->GetIndex(zSTRING(std::string(name).c_str())));
         items.remove_prefix(comma == items.npos ? items.size() : comma + 1);
     }
-#else
+#ifndef BETTERMAP_G1
     // Slot 43 is the monster ID in the verified selector.
     if (info.orc_shaman >= 0 && npc.aiscriptvars[43] == info.orc_shaman)
         append_inventory_rune(info.orc_shaman_rune);
+    const bool always_casts = std::size_t(info.magic_user_field) < std::size(npc.aiscriptvars) &&
+        info.always_magic >= 0 && npc.aiscriptvars[info.magic_user_field] == info.always_magic;
+    auto* armor = always_casts ? npc.GetEquippedArmor() : nullptr;
+    const int armor_id = armor ? armor->GetInstance() : -1;
+    const bool water_mage = armor_id >= 0 && std::ranges::find(info.water_mage_armor, armor_id) != info.water_mage_armor.end();
+    const int water_guild = water_mage ? info.water_mage_guild : -1;
     for (const auto& loadout : info.scripted_runes) {
-        if (npc.guild != loadout.guild ||
-            (loadout.magic_user >= 0 && npc.aiscriptvars[info.magic_user_field] != loadout.magic_user)) continue;
+        if (loadout.guild < 0 || (npc.guild != loadout.guild && water_guild != loadout.guild) ||
+            (loadout.requires_magic && !always_casts)) continue;
         if (info.undead_high_priest >= 0 && entry.id.instance == info.undead_high_priest) {
             append_inventory_rune(info.skull_rune);
             break;
