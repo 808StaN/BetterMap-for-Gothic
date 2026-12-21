@@ -2177,21 +2177,26 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
 
     constexpr int distance_gap = 3;
     const auto* group = hovered_npc_group();
-    const bool show_combat = !group && !live && GetAsyncKeyState(VK_SHIFT) < 0;
+    bool show_stats = !live;
     std::string group_names;
     if (group) {
         std::set<std::string_view> names{npc->name};
-        for (const auto id : group->others)
-            if (const auto* member = displayed_npc(id)) names.insert(member->name);
+        for (const auto id : group->others) {
+            const auto* member = displayed_npc(id);
+            if (member) names.insert(member->name);
+            show_stats = show_stats && member && npc->id.instance >= 0 &&
+                member->id.instance == npc->id.instance && member->name == npc->name;
+        }
         for (const auto name : names) {
             if (!group_names.empty()) group_names += ", ";
             group_names += name;
         }
     }
+    const bool show_combat = show_stats && GetAsyncKeyState(VK_SHIFT) < 0;
     const std::string_view label = group ? std::string_view{group_names} : std::string_view{npc->name};
     std::vector<std::string> attributes;
     if (group) attributes.push_back(std::string(tr("Quantity")) + ": " + std::to_string(group->others.size() + 1));
-    else if (!live) {
+    if (show_stats) {
         if (!npc->guild.empty()) attributes.push_back(npc->guild);
         if (npc->max_hp > 0)
             attributes.push_back((show_combat ? std::to_string(npc->hp) + "/" : "") + std::to_string(npc->max_hp) + " HP");
@@ -2224,7 +2229,7 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     const int remaining = available_height - (std::max)(portrait_size, font_height + details_height) - service_height;
     const auto extra_line_limit = std::size_t((std::max)(0, remaining - combat_gap) / font_height);
     std::vector<std::string> combat_rows;
-    if (!group && !live && extra_line_limit) {
+    if (show_stats && extra_line_limit) {
         if (show_combat) append_npc_combat(combat_rows, *npc);
         else combat_rows.emplace_back(tr("Shift - more details"));
     }
