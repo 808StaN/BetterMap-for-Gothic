@@ -116,6 +116,7 @@ struct CombatScriptInfo {
     std::vector<RuneDamageLabel> rune_damage_labels;
 #ifdef BETTERMAP_G1
     std::array<bool, SPL_MAX_SPELL> four_level_spells{};
+    std::array<unsigned, SPL_MAX_SPELL> spell_damage_types{};
 #else
     std::optional<ArcholosMagic> archolos_magic;
     struct ScriptedRunes {
@@ -246,6 +247,25 @@ CombatScriptInfo read_combat_script_info() {
         }
     }
 #ifdef BETTERMAP_G1
+    // The engine uses SpellFXInstanceNames[spell ID] to resolve the spell initializer.
+    const int spell_names = index("SPELLFXINSTANCENAMES");
+    const int damage_type = index("C_SPELL.DAMAGETYPE");
+    for (unsigned id = 0; id < info.spell_damage_types.size(); ++id) {
+        const auto name = map_script::literal_string(spell_names, id);
+        if (name.empty()) continue;
+        auto* spell = map_script::symbol_at(index(("SPELL_" + name).c_str()));
+        if (!spell || spell->type != zPAR_TYPE_INSTANCE) continue;
+        int types{};
+        const auto read_type = [&](auto first, int field, auto last) {
+            if (field == damage_type && last.op == minimap::treasure::assign)
+                types = first.op == minimap::treasure::push_int ? first.value : script_int(first.value, 0);
+        };
+        if (spell->parent && spell->parent->type == zPAR_TYPE_PROTOTYPE)
+            minimap::treasure::inspect(map_script::instructions(spell->parent), read_type);
+        if (minimap::treasure::inspect(map_script::instructions(spell), read_type) && types > 0)
+            info.spell_damage_types[id] = unsigned(types);
+    }
+
     // shortcut: four charge levels are verified for these stock scripts only.
     const auto charge = [&](int id, const char* logic, std::uint32_t hash) {
         info.four_level_spells[id] = matches_script(index(logic), 132, hash);
@@ -412,7 +432,10 @@ std::optional<InventoryRune> read_inventory_rune(int instance, const CombatScrip
         if (!symbol || !std::string_view(symbol).starts_with("SPL_DAMAGE_") || script_int(counts[row], 0) <= 0) continue;
         const auto text = map_script::literal_string(texts[row]);
         const auto label = std::ranges::find(info.rune_damage_labels, rune_label(text), &CombatScriptInfo::RuneDamageLabel::text);
-        const unsigned types = label != info.rune_damage_labels.end() && std::has_single_bit(label->types) ? label->types : 0;
+        unsigned types = label != info.rune_damage_labels.end() && std::has_single_bit(label->types) ? label->types : 0;
+#ifdef BETTERMAP_G1
+        if (info.spell_damage_types[spell_id]) types = info.spell_damage_types[spell_id];
+#endif
         return InventoryRune{spell_id, counts[row], types, std::move(name)};
     }
     return {};
@@ -518,8 +541,12 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         if (!item || !(item->mainflag & ITM_CAT_RUNE) || (item->flags & ITM_FLAG_MULTI)) continue;
         const int spell_id = item->spell;
         if (spell_id < 0 || shown(spell_id)) continue;
-        const auto damage = combat_script_info ? rune_damage(item, *combat_script_info) : MapNpcDamage{};
+        auto damage = combat_script_info ? rune_damage(item, *combat_script_info) : MapNpcDamage{};
         if (!damage.total) continue;
+#ifdef BETTERMAP_G1
+        if (spell_id < SPL_MAX_SPELL && combat_script_info->spell_damage_types[spell_id])
+            damage.types = combat_script_info->spell_damage_types[spell_id];
+#endif
         auto label = spell_display_name(nullptr, item, generic_rune_name);
         if (label.empty() || (combat_script_info && hidden_spell(item, label, *combat_script_info))) continue;
         entry.attacks.push_back({std::move(label), damage, false, spell_charge_levels(*combat_script_info, spell_id, damage)});

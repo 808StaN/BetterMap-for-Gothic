@@ -1,7 +1,7 @@
 # Graph Report - Gothic Minimap - union plugin  (2026-12-22)
 
 ## Corpus Check
-- 96 files · ~154,346 words
+- 96 files · ~154,471 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 10 file(s) not represented in the graph (top: .bat 4, (none) 1, .vm 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `17cb6e95`
+- Built from commit: `d33021d1`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -193,13 +193,13 @@
 ## Surprising Connections (you probably didn't know these)
 - `restore()` --calls--> `request_disk_tiles()`  [INFERRED]
   tests/tile_disk_cache_tests.cpp → src/engine/tile_disk_cache.cpp
+- `main()` --calls--> `save_disk_tile()`  [INFERRED]
+  tests/tile_disk_cache_tests.cpp → src/engine/tile_disk_cache.cpp
 - `main()` --calls--> `exploration_bit()`  [INFERRED]
   tests/map_preview_tests.cpp → src/map/exploration.hpp
 - `main()` --calls--> `exploration_radius_meters()`  [INFERRED]
   tests/map_preview_tests.cpp → src/map/exploration.hpp
 - `main()` --calls--> `explored_bands()`  [INFERRED]
-  tests/map_preview_tests.cpp → src/map/exploration.cpp
-- `main()` --calls--> `is_explored()`  [INFERRED]
   tests/map_preview_tests.cpp → src/map/exploration.cpp
 
 ## Import Cycles
@@ -780,15 +780,15 @@ Nodes (4): hud_layout(), HudLayout, center, half
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Vec3` connect `Vec3` to `GroundItem`, `EnclosedFloorSurvey`, `WorldMapPyramid`, `Portrait`, `world_map_route.cpp`, `.rasterize`, `InteriorPlan`, `WorldInteriorSurvey`, `update_world_map`, `hud_layout.cpp`, `world_map_items.cpp`, `world_map_autorun.cpp`, `MapNpc`, `world_map_interior.cpp`, `hud.cpp`, `MapVertex`, `Vec3`, `world_map_npcs.cpp`, `Triangle`, `world_map.cpp`, `Sample`, `Capture`, `NpcSearch`, `OceanCrop`, `WorldMapInterior`, `engine/exploration.cpp`, `TerrainRequest`, `update_world_map`, `union_hud_probe.cpp`, `WorldMapRoute`, `interior_plan.hpp`, `TileKey`, `bsp_capture.cpp`, `redraw_terrain`, `NpcDestination`, `time_point`, `WorldMapInteriorTileRequest`, `main`?**
-  _High betweenness centrality (0.100) - this node is a cross-community bridge._
+  _High betweenness centrality (0.082) - this node is a cross-community bridge._
 - **Are the 93 inferred relationships involving `main()` (e.g. with `sun_blocker_name()` and `cropped_level()`) actually correct?**
   _`main()` has 93 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `spell_id`, `damage_symbol`, `name` to the rest of the system?**
   _877 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `TileModels` be split into smaller, more focused modules?**
   _Cohesion score 0.09090909090909091 - nodes in this community are weakly interconnected._
-- **Why does `log_line()` connect `log_line` to `update_world_map`, `windows`, `FloorTile`, `world_map_autorun.cpp`, `Archive`, `zoom_keys.cpp`, `AtlasDisk`, `hud.cpp`, `upload_world_map_argb`, `Vec3`, `.Blit`, `world_map_npcs.cpp`, `world_map.cpp`, `map_installation_fingerprint`, `MapNpcId`, `OceanCrop`, `engine/exploration.cpp`, `update_world_map`, `texture_for`, `union_hud_probe.cpp`, `bsp_capture.cpp`, `plugin.cpp`, `redraw_terrain`, `DllMain`, `time_point`?**
-  _High betweenness centrality (0.042) - this node is a cross-community bridge._
+- **Why does `span` connect `span` to `World`, `Rgb`, `route_stroke.hpp`, `Portrait`, `.rasterize`, `world_map_items.cpp`, `Vec3`, `engine/world_map.hpp`, `upload_world_map_argb`, `MapVertex`, `WorldMapNavigation`, `Capture`, `npc_services.hpp`, `OceanCrop`, `tile_disk_cache.cpp`, `PolygonSurface`, `update_world_map`, `texture_for`, `interior_plan.hpp`, `bsp_capture.cpp`, `uint64_t`, `render_portrait`, `WorldMapTileId`, `TileDiskCache`, `world_map_npcs.hpp`, `Pin`, `TileValidation`, `main`, `hud_tile.hpp`?**
+  _High betweenness centrality (0.045) - this node is a cross-community bridge._
 - **Are the 59 inferred relationships involving `log_line()` (e.g. with `begin_union_hud_load()` and `capture_minimap_frame()`) actually correct?**
   _`log_line()` has 59 INFERRED edges - model-reasoned connections that need verification._
 - **Should `GroundItem` be split into smaller, more focused modules?**
