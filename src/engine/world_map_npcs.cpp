@@ -356,11 +356,15 @@ bool hidden_spell(oCItem* item, std::string_view name, const CombatScriptInfo& i
 }
 
 #ifdef BETTERMAP_G1
-bool has_four_spell_levels(int symbol, int debug, int log_category, int next_level, int cast, int invest) {
+struct SpellChargeSymbols {
+    int debug, log_category, next_level, cast, invest, hero, self, instance_id, attribute;
+};
+
+bool has_four_spell_levels(int symbol, const SpellChargeSymbols& symbols) {
     using namespace minimap::services;
     auto* function = map_script::symbol_at(symbol);
     auto code = map_script::instructions(function);
-    if (code.empty() || next_level < 0 || cast < 0 || invest < 0) return false;
+    if (code.empty() || symbols.next_level < 0 || symbols.cast < 0 || symbols.invest < 0) return false;
     const auto size = code.size();
     int start{};
     function->GetStackPos(start, 0);
@@ -372,12 +376,27 @@ bool has_four_spell_levels(int symbol, int debug, int log_category, int next_lev
     const auto operand_is = [&](unsigned expected, int arg) {
         return read(expected) && op.arg == arg;
     };
+    const auto skip_debug = [&] {
+        if (op.op != 65 || symbols.log_category < 0 || op.arg != symbols.log_category) return true;
+        return symbols.debug >= 0 && read(65) && operand_is(61, symbols.debug) && next_instruction(code, op);
+    };
 
     if (!read(65)) return false;
     const int invested_mana = op.arg;
-    if (!read(9) || !next_instruction(code, op)) return false;
-    if (op.op == 65 && log_category >= 0 && op.arg == log_category) {
-        if (debug < 0 || !read(65) || !operand_is(61, debug) || !next_instruction(code, op)) return false;
+    if (!read(9) || !next_instruction(code, op) || !skip_debug()) return false;
+
+    int npc_branch_end = -1;
+    if (op.op == 67 && symbols.hero >= 0 && op.arg == symbols.hero) {
+        // Mroczne Tajemnice puts the NPC's charge logic in the else branch of SELF == HERO.
+        if (symbols.self < 0 || symbols.instance_id < 0 || !operand_is(62, symbols.instance_id) ||
+            !operand_is(67, symbols.self) || !operand_is(62, symbols.instance_id) || !read(16) || !read(76)) return false;
+        if (op.arg < address()) return false;
+        const auto skip = std::size_t(op.arg - address());
+        if (skip < 5 || skip >= code.size()) return false;
+        code = code.subspan(skip - 5);
+        if (!read(75) || op.arg <= address() || std::size_t(op.arg - address()) >= code.size()) return false;
+        npc_branch_end = op.arg;
+        if (!next_instruction(code, op) || !skip_debug()) return false;
     }
 
     // shortcut: recognize the standard three proportional mana thresholds and cast tail, without evaluating Daedalus.
@@ -390,11 +409,26 @@ bool has_four_spell_levels(int symbol, int debug, int log_category, int next_lev
     }
     if (script_int(cast_cost, 0) < 3 || op.op != 11 || !read(11) || !read(76)) return false;
     const int after_level = op.arg;
-    if (!operand_is(65, next_level) || !read(60) || address() != after_level ||
+    if (!operand_is(65, symbols.next_level) || !read(60) || address() != after_level ||
         !operand_is(65, cast_cost) || !operand_is(65, invested_mana) || !read(18) || !read(76)) return false;
     const int after_cast = op.arg;
-    return operand_is(65, cast) && read(60) && address() == after_cast &&
-        operand_is(65, invest) && read(60) && read(60);
+    if (!operand_is(65, symbols.cast) || !read(60) || address() != after_cast || !next_instruction(code, op))
+        return false;
+
+    // Thunderball in Mroczne Tajemnice first deducts one mana for a specific NPC; both paths then return INVEST.
+    if (npc_branch_end >= 0 && op.op == 64 && op.arg == 0) {
+        if (symbols.attribute < 0 || !operand_is(65, invested_mana) || !read(16) || !read(76)) return false;
+        const int continue_investing = op.arg;
+        if (!operand_is(67, symbols.self) || !operand_is(62, symbols.instance_id) || !read(65)) return false;
+        const int npc_instance = op.arg;
+        if (!read(9) || !read(64) || !operand_is(65, npc_instance) || !read(16) ||
+            !operand_is(76, continue_investing) || !operand_is(64, 1) ||
+            !operand_is(80, symbols.self) || !operand_is(245, symbols.attribute) || op.index != NPC_ATR_MANA ||
+            !read(1) || !operand_is(80, symbols.self) || !operand_is(245, symbols.attribute) ||
+            op.index != NPC_ATR_MANA || !read(9) || address() != continue_investing || !read(65)) return false;
+    }
+    return op.op == 65 && op.arg == symbols.invest && read(60) &&
+        (npc_branch_end < 0 || address() == npc_branch_end) && read(60);
 }
 #else
 bool matches_script(int symbol, std::size_t length, std::uint32_t expected) {
@@ -494,10 +528,11 @@ CombatScriptInfo read_combat_script_info() {
     int debug_address = -1;
     if (auto* debug = map_script::symbol_at(index("PRINTDEBUGNPC")); !map_script::instructions(debug).empty())
         debug->GetStackPos(debug_address, 0);
-    const int log_category = index("PD_MAGIC"), next_level = index("SPL_NEXTLEVEL");
-    const int cast = index("SPL_SENDCAST"), invest = index("SPL_RECEIVEINVEST");
+    const SpellChargeSymbols charge_symbols{debug_address, index("PD_MAGIC"), index("SPL_NEXTLEVEL"),
+        index("SPL_SENDCAST"), index("SPL_RECEIVEINVEST"), index("HERO"), index("SELF"),
+        index("HLP_GETINSTANCEID"), index("C_NPC.ATTRIBUTE")};
     const auto charge = [&](int id, const char* logic) {
-        info.four_level_spells[id] = has_four_spell_levels(index(logic), debug_address, log_category, next_level, cast, invest);
+        info.four_level_spells[id] = has_four_spell_levels(index(logic), charge_symbols);
     };
     charge(SPL_WINDFIST, "SPELL_LOGIC_WINDFIST");
     charge(SPL_STORMFIST, "SPELL_LOGIC_STORMFIST");
