@@ -11,7 +11,7 @@ Para sumergirte de lleno en el juego, te recomiendo dejar activado el [b]Modo de
 [*][b]Planificación de rutas[/b] - elige un destino y sigue la ruta en el minimapa.
 [*][b]Carrera automática[/b] - deja que tu personaje recorra la ruta por su cuenta.
 [*][b]Búsqueda de personajes[/b] - busca un personaje por nombre y traza una ruta hasta él en el mundo actual.
-[*][b]Información de los personajes[/b] - pasa el cursor sobre un marcador para ver el retrato y los detalles del personaje.
+[*][b]Información de los personajes[/b] - consulta en el mapa el retrato, las estadísticas, el gremio y las opciones de comercio y entrenamiento disponibles.
 [*][b]Búsqueda de objetos[/b] - busca por nombre o filtra por categoría y traza una ruta hasta el objeto que elijas.
 [*][b]Cofres y tesoros enterrados[/b] - pasa el cursor sobre un marcador para ver el contenido y comprobar si un cofre está cerrado con llave.
 [*][b]Objetos en el minimapa[/b] - muestra los objetos que coincidan con tu búsqueda mientras exploras.

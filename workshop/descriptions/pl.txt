@@ -11,7 +11,7 @@
 [*][b]Planowanie tras[/b] - wyznacz trasę do wybranego miejsca i śledź ją na minimapie.
 [*][b]Autorun[/b] - automatycznie podążaj wyznaczoną trasą.
 [*][b]Wyszukiwanie postaci[/b] - znajdź postać po imieniu i wyznacz do niej trasę w bieżącym świecie.
-[*][b]Informacje o postaciach[/b] - najedź na znacznik, żeby zobaczyć portret i szczegóły postaci.
+[*][b]Informacje o postaciach[/b] - sprawdź na mapie portret i statystyki postaci, jej przynależność do gildii, ofertę handlu i dostępne lekcje.
 [*][b]Wyszukiwanie przedmiotów[/b] - wpisz fragment nazwy lub wybierz kategorię i wyznacz trasę do wybranego przedmiotu.
 [*][b]Skrzynie i zakopane skarby[/b] - najedź na znacznik, aby sprawdzić zawartość i zobaczyć, czy skrzynia jest zamknięta na zamek.
 [*][b]Przedmioty na minimapie[/b] - wyświetlaj pasujące przedmioty podczas eksploracji świata.

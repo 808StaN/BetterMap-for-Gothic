@@ -11,7 +11,7 @@ Pro větší pocit z objevování doporučuji nechat zapnutý [b]Režim průzkum
 [*][b]Plánování tras[/b] - vyber cíl a sleduj trasu na minimapě.
 [*][b]Automatický běh[/b] - nech hrdinu běžet po naplánované trase.
 [*][b]Vyhledávání postav[/b] - najdi postavu podle jména a naplánuj k ní trasu v aktuálním světě.
-[*][b]Podrobnosti o postavách[/b] - najeď kurzorem na značku a zobrazí se portrét a informace o postavě.
+[*][b]Podrobnosti o postavách[/b] - na mapě si prohlédni portrét, statistiky, gildu a dostupné možnosti obchodování a výcviku.
 [*][b]Vyhledávání předmětů[/b] - hledej podle názvu nebo filtruj podle kategorie a naplánuj trasu k vybranému předmětu.
 [*][b]Truhly a zakopané poklady[/b] - najeď na značku a prohlédni si obsah nebo zjisti, zda je truhla zamčená.
 [*][b]Předměty na minimapě[/b] - zobraz si při průzkumu světa předměty odpovídající hledání.

@@ -11,7 +11,7 @@ For a more immersive experience, I recommend leaving [b]Exploration Mode[/b] on.
 [*][b]Route planning[/b] - pick a destination and follow the route on the minimap.
 [*][b]Autorun[/b] - let your character follow the route automatically.
 [*][b]Character search[/b] - find a character by name and plan a route to them in your current world.
-[*][b]Character details[/b] - hover over a marker to see a portrait and character information.
+[*][b]Character details[/b] - check a character's portrait, stats, guild, and available trade and training options on the map.
 [*][b]Item search[/b] - search by name or filter by category, then plan a route to a match.
 [*][b]Chests and buried treasures[/b] - hover over a marker to preview the contents and see whether a chest is locked.
 [*][b]Items on the minimap[/b] - show matching items as you explore.

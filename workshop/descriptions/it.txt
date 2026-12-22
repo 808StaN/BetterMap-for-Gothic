@@ -11,7 +11,7 @@ Per immergerti nel mondo di gioco, ti consiglio di lasciare attiva la [b]Modalit
 [*][b]Pianificazione dei percorsi[/b] - scegli una destinazione e segui il percorso sulla minimappa.
 [*][b]Corsa automatica[/b] - lascia che il personaggio segua il percorso da solo.
 [*][b]Ricerca dei personaggi[/b] - cerca un personaggio per nome e traccia un percorso per raggiungerlo nel mondo attuale.
-[*][b]Dettagli dei personaggi[/b] - passa il cursore su un indicatore per vedere il ritratto e le informazioni sul personaggio.
+[*][b]Dettagli dei personaggi[/b] - consulta sulla mappa il ritratto, le statistiche, la gilda e le opzioni di commercio e addestramento disponibili.
 [*][b]Ricerca di oggetti[/b] - cerca per nome o filtra per categoria e pianifica un percorso fino all’oggetto scelto.
 [*][b]Forzieri e tesori sepolti[/b] - passa il cursore su un indicatore per vedere il contenuto e verificare se un forziere è chiuso a chiave.
 [*][b]Oggetti sulla minimappa[/b] - visualizza gli oggetti che corrispondono alla ricerca mentre esplori.

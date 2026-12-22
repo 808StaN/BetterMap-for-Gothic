@@ -11,7 +11,7 @@ Ha szeretnél jobban elmerülni a játék világában, azt javaslom, hogy hagyd 
 [*][b]Útvonaltervezés[/b] - válassz célt, majd kövesd az útvonalat a minitérképen.
 [*][b]Automatikus futás[/b] - a hős magától végigfut a kijelölt útvonalon.
 [*][b]Karakterkeresés[/b] - keress név szerint, és tervezz útvonalat az adott világban lévő karakterhez.
-[*][b]Karakteradatok[/b] - vidd az egérmutatót a jelölő fölé a portré és az adatok megtekintéséhez.
+[*][b]Karakteradatok[/b] - nézd meg a térképen a karakter portréját, értékeit, céhét és az elérhető kereskedési és tanulási lehetőségeket.
 [*][b]Tárgykeresés[/b] - keress név alapján vagy szűrj kategória szerint, majd tervezz útvonalat a kiválasztott tárgyhoz.
 [*][b]Ládák és elásott kincsek[/b] - vidd az egeret a jelölés fölé, hogy lásd a tartalmat és azt, hogy zárva van-e a láda.
 [*][b]Tárgyak a minitérképen[/b] - jelenítsd meg a keresésnek megfelelő tárgyakat felfedezés közben.

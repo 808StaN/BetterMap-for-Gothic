@@ -1,0 +1,41 @@
+BetterMap 1.2.0
+
+English
+- Character tooltips on the world map now show guild, current and maximum health, whether the character can trade, and available lessons.
+- Hold Shift to see expanded character stats: mana, strength, dexterity, damage and damage types, combat spells, and protection.
+
+Polski
+- Podpowiedzi postaci na mapie świata pokazują teraz gildię, aktualne i maksymalne zdrowie, możliwość handlu oraz dostępne lekcje.
+- Przytrzymanie Shift wyświetla rozszerzone statystyki postaci: manę, siłę, zręczność, obrażenia i ich typy, zaklęcia bojowe oraz ochronę.
+
+Deutsch
+- Die Charakter-Tooltips auf der Weltkarte zeigen jetzt die Gilde, aktuelle und maximale Lebenspunkte sowie an, ob Handel möglich ist und welche Lektionen verfügbar sind.
+- Halte die Umschalttaste gedrückt, um weitere Werte zu sehen: Mana, Stärke, Geschick, Schaden und Schadensarten, Kampfzauber und Schutzwerte.
+
+Русский
+- Подсказки персонажей на карте мира теперь показывают гильдию, текущее и максимальное здоровье, возможность торговли и доступные уроки.
+- Удерживайте Shift, чтобы увидеть дополнительные характеристики: ману, силу, ловкость, урон и его типы, боевые заклинания и защиту.
+
+Українська
+- Підказки персонажів на мапі світу тепер показують гільдію, поточне й максимальне здоров’я, можливість торгівлі та доступні уроки.
+- Утримуйте Shift, щоб побачити розширені характеристики: ману, силу, спритність, шкоду та її типи, бойові закляття й захист.
+
+Čeština
+- Popisky postav na mapě světa nyní zobrazují gildu, aktuální a maximální zdraví, možnost obchodování a dostupné lekce.
+- Podržením klávesy Shift zobrazíš podrobnější statistiky: manu, sílu, obratnost, poškození a jeho typy, bojová kouzla a ochranu.
+
+Español
+- Las fichas de los personajes en el mapa del mundo ahora muestran el gremio, la salud actual y máxima, si se puede comerciar con ellos y las lecciones disponibles.
+- Mantén pulsada la tecla Mayús para ver más estadísticas: maná, fuerza, destreza, daño y sus tipos, hechizos de combate y protección.
+
+Italiano
+- I riquadri dei personaggi sulla mappa del mondo mostrano ora la gilda, la salute attuale e massima, la possibilità di commerciare e le lezioni disponibili.
+- Tieni premuto Maiusc per vedere le statistiche estese: mana, forza, destrezza, danni e relativi tipi, incantesimi da combattimento e protezione.
+
+Français
+- Les infobulles des personnages sur la carte du monde affichent désormais la guilde, les points de vie actuels et maximums, la possibilité de commercer et les leçons disponibles.
+- Maintenez Maj pour afficher les statistiques détaillées : mana, force, dextérité, dégâts et types de dégâts, sorts de combat et protection.
+
+Magyar
+- A világtérképen a karakterek adatlapja mostantól mutatja a céhet, az aktuális és maximális életerőt, a kereskedési lehetőséget és az elérhető leckéket.
+- A Shift nyomva tartásával részletesebb adatok jelennek meg: mana, erő, ügyesség, sebzés és sebzéstípusok, harci varázslatok és védelem.

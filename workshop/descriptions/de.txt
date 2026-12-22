@@ -11,7 +11,7 @@ Um tiefer in die Spielwelt einzutauchen, empfehle ich dir, den [b]Erkundungsmodu
 [*][b]Routenplanung[/b] - wähle ein Ziel und folge der Route auf der Minikarte.
 [*][b]Automatisches Laufen[/b] - lass deinen Helden der Route automatisch folgen.
 [*][b]Figurensuche[/b] - suche nach einem Namen und plane in der aktuellen Welt eine Route zur Figur.
-[*][b]Figurendetails[/b] - bewege den Mauszeiger über eine Markierung, um Porträt und Details zu sehen.
+[*][b]Figurendetails[/b] - sieh auf der Karte Porträt, Werte, Gildenzugehörigkeit und verfügbare Handels- und Lernoptionen.
 [*][b]Gegenstandssuche[/b] - suche nach Namen oder filtere nach Kategorie und plane eine Route zu einem Treffer.
 [*][b]Truhen und vergrabene Schätze[/b] - bewege die Maus über eine Markierung, um den Inhalt zu sehen und zu prüfen, ob eine Truhe verschlossen ist.
 [*][b]Gegenstände auf der Minikarte[/b] - lass dir unterwegs passende Gegenstände anzeigen.

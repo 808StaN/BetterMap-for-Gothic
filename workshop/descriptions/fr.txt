@@ -11,7 +11,7 @@ Pour mieux vous immerger dans le jeu, je vous conseille de laisser le [b]Mode ex
 [*][b]Itinéraires[/b] - choisissez une destination et suivez le tracé sur la mini-carte.
 [*][b]Course automatique[/b] - laissez votre personnage suivre l’itinéraire tout seul.
 [*][b]Recherche de personnages[/b] - cherchez un personnage par son nom et tracez un itinéraire pour le rejoindre dans le monde actuel.
-[*][b]Fiches des personnages[/b] - survolez un repère pour afficher le portrait et les informations du personnage.
+[*][b]Fiches des personnages[/b] - consultez sur la carte le portrait, les statistiques, la guilde et les options de commerce et d’entraînement disponibles.
 [*][b]Recherche d’objets[/b] - recherchez un objet par nom ou filtrez par catégorie, puis tracez un itinéraire vers l’objet choisi.
 [*][b]Coffres et trésors enfouis[/b] - survolez un repère pour voir le contenu et vérifier si un coffre est verrouillé.
 [*][b]Objets sur la mini-carte[/b] - affichez les objets correspondant à votre recherche pendant vos explorations.
