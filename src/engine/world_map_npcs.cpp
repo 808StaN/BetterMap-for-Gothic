@@ -47,6 +47,145 @@ struct ArcholosMagic {
     std::vector<int> special_casters;
 };
 
+struct SpellSelector {
+    struct Condition {
+        int field; // -1: guild, -2: instance, otherwise AIVAR index
+        std::vector<int> values;
+    };
+    struct Preview {
+        std::vector<Condition> conditions;
+        int spell;
+    };
+    std::vector<Preview> previews;
+};
+
+SpellSelector read_spell_selector() {
+    using namespace minimap::services;
+    const auto index = [](const char* name) { return parser->GetIndex(zSTRING(name)); };
+    const int guild = index("C_NPC.GUILD"), aivar = index("C_NPC.AIVAR"), instance = index("HLP_GETINSTANCEID");
+    const int selector = index("B_SELECTSPELL");
+    const int ai_ready = index("AI_READYSPELL");
+    if (selector < 0 || guild < 0 || aivar < 0 || instance < 0) return {};
+    struct Located { Instruction op; int address; };
+    const auto read = [](int function) {
+        std::vector<Located> result;
+        auto* symbol = map_script::symbol_at(function);
+        auto code = map_script::instructions(symbol);
+        if (code.empty()) return result;
+        int address{};
+        symbol->GetStackPos(address, 0);
+        const int start = address;
+        while (!code.empty()) {
+            const auto before = code.size();
+            Instruction op;
+            if (!next_instruction(code, op)) return std::vector<Located>{};
+            result.push_back({op, address});
+            address += int(before - code.size());
+            if (op.op == 60 && std::ranges::none_of(result, [&](const Located& entry) {
+                return (entry.op.op == 75 || entry.op.op == 76) && entry.op.arg >= address;
+            })) return result;
+            if ((op.op == 75 || op.op == 76) && op.arg < start) return std::vector<Located>{};
+        }
+        return std::vector<Located>{};
+    };
+    const auto code = read(selector);
+    auto* selector_symbol = map_script::symbol_at(selector);
+    if (code.size() < 4 || !selector_symbol || code[2].op.op != 67 || code[0].op.op != 67) return {};
+    const int self = code[2].op.arg, other = code[0].op.arg;
+    const auto is = [](Instruction op, unsigned opcode, int operand) {
+        return operand >= 0 && op.op == opcode && op.arg == operand;
+    };
+    struct Scope { int end; std::optional<SpellSelector::Condition> condition; };
+    std::vector<Scope> scopes;
+    SpellSelector result;
+    std::unordered_map<int, int> functions;
+    const int count = parser->symtab.table.GetNumInList();
+    for (int id = 0; id < count; ++id) {
+        auto* symbol = map_script::symbol_at(id);
+        if (!symbol || symbol->type != zPAR_TYPE_FUNC || !(symbol->flags & zPAR_FLAG_CONST) ||
+            (symbol->flags & zPAR_FLAG_EXTERNAL)) continue;
+        int address = -1;
+        symbol->GetStackPos(address, 0);
+        if (address >= 0) functions.try_emplace(address, id);
+    }
+    std::unordered_map<int, bool> ready_wrappers;
+    const auto ready_wrapper = [&](int address) {
+        const auto [cached, added] = ready_wrappers.try_emplace(address, false);
+        if (!added) return cached->second;
+        const auto found = functions.find(address);
+        if (found == functions.end()) return false;
+        const auto body = read(found->second);
+        if (body.size() < 7 || body[0].op.op != 65 || body[1].op.op != 9 || body[2].op.op != 65 ||
+            body[3].op.op != 9 || body[4].op.op != 67 || body[5].op.op != 74) return false;
+        for (std::size_t n = 9; n < body.size(); ++n) {
+            if (is(body[n].op, 62, ai_ready) && is(body[n - 3].op, 67, body[4].op.arg) &&
+                is(body[n - 2].op, 65, body[2].op.arg) && is(body[n - 1].op, 65, body[0].op.arg))
+                return cached->second = true;
+        }
+        return false;
+    };
+    const auto direct_spell = [&](const std::vector<Located>& function, std::size_t n, int actor) {
+        if (n < 3 || !is(function[n - 3].op, 67, actor)) return -1;
+        const auto call = function[n].op, arg = function[n - 2].op;
+        if (arg.op != 65 || !(is(call, 62, ai_ready) || (call.op == 61 && ready_wrapper(call.arg)))) return -1;
+        const auto* symbol = map_script::symbol_at(arg.arg);
+        const char* name = symbol ? symbol->name.ToChar() : nullptr;
+        return name && std::string_view(name).starts_with("SPL_") ? script_int(arg.arg) : -1;
+    };
+    // shortcut: recognize simple actor predicates and direct one-level tactics; skip unsupported selectors.
+    for (std::size_t n = 0; n < code.size(); ++n) {
+        const auto op = code[n].op;
+        std::erase_if(scopes, [&](const Scope& scope) { return scope.end <= code[n].address; });
+        if (op.op == 76 && n >= 4) {
+            std::optional<SpellSelector::Condition> condition;
+            const auto value = code[n - 4].op, actor = code[n - 3].op, member = code[n - 2].op;
+            if (code[n - 1].op.op == 16 && value.op == 65 && is(actor, 80, self) &&
+                (is(member, 65, guild) || is(member, 245, aivar))) {
+                condition = SpellSelector::Condition{member.op == 245 ? int(member.index) : -1, {script_int(value.arg)}};
+            } else {
+                // Instance alternatives are consecutive Hlp_GetInstanceID equality checks joined with OR.
+                std::vector<int> ids;
+                auto end = n;
+                if (end >= 5 && code[end - 1].op.op == 12 && code[end - 2].op.op == 16 &&
+                    is(code[end - 3].op, 62, index("NPC_ISPLAYER")) && is(code[end - 4].op, 67, other))
+                    end -= 5;
+                unsigned alternatives = 0;
+                while (end && code[end - 1].op.op == 11) { --end; ++alternatives; }
+                for (unsigned i = 0; i <= alternatives; ++i) {
+                    if (end < 5 || code[end - 5].op.op != 67 || !is(code[end - 4].op, 62, instance) ||
+                        !is(code[end - 3].op, 67, self) || !is(code[end - 2].op, 62, instance) ||
+                        code[end - 1].op.op != 16) break;
+                    ids.push_back(code[end - 5].op.arg);
+                    end -= 5;
+                }
+                if (ids.size() == alternatives + 1) condition = SpellSelector::Condition{-2, std::move(ids)};
+            }
+            scopes.push_back({op.arg, std::move(condition)});
+        }
+        if (scopes.empty() || std::ranges::any_of(scopes, [](const Scope& s) { return !s.condition; })) continue;
+        const auto append = [&](int spell) {
+            if (spell < 0 || std::ranges::any_of(scopes, [](const Scope& s) {
+                return std::ranges::find(s.condition->values, -1) != s.condition->values.end();
+            })) return;
+            auto& preview = result.previews.emplace_back(SpellSelector::Preview{{}, spell});
+            for (const auto& scope : scopes) preview.conditions.push_back(*scope.condition);
+        };
+        append(direct_spell(code, n, self));
+        if (n < 2 || op.op != 61 || !is(code[n - 2].op, 67, self) || !is(code[n - 1].op, 67, other)) continue;
+        if (const auto function = functions.find(op.arg); function != functions.end()) {
+            const auto helper = read(function->second);
+            if (helper.size() <= 3 || helper[2].op.op != 67) continue;
+            int branch_end = -1;
+            for (std::size_t h = 3; h < helper.size(); ++h) {
+                if (helper[h].op.op == 76)
+                    branch_end = (std::max)(branch_end, helper[h].op.arg);
+                if (helper[h].address >= branch_end) append(direct_spell(helper, h, helper[2].op.arg));
+            }
+        }
+    }
+    return result;
+}
+
 std::optional<ArcholosMagic> read_archolos_magic() {
     using namespace minimap::services;
     const auto index = [](const char* name) { return parser->GetIndex(zSTRING(name)); };
@@ -119,6 +258,14 @@ struct CombatScriptInfo {
     std::array<unsigned, SPL_MAX_SPELL> spell_damage_types{};
 #else
     std::optional<ArcholosMagic> archolos_magic;
+    SpellSelector dynamic_spells;
+    struct SpellPreviewData {
+        int damage_symbol = -1;
+        unsigned types{};
+        std::string name;
+        int rune = -1;
+    };
+    std::unordered_map<int, SpellPreviewData> preview_spell_data;
     struct ScriptedRunes {
         int guild;
         bool requires_magic;
@@ -284,6 +431,29 @@ CombatScriptInfo read_combat_script_info() {
     charge(SPL_THUNDERBALL, "SPELL_LOGIC_THUNDERBALL", 0x86cade69u);
 #else
     info.archolos_magic = read_archolos_magic();
+    info.dynamic_spells = read_spell_selector();
+    const int spell_names = index("SPELLFXINSTANCENAMES");
+    const int damage_member = index("C_SPELL.DAMAGE_PER_LEVEL"), type_member = index("C_SPELL.DAMAGETYPE");
+    for (const auto& preview : info.dynamic_spells.previews) {
+        if (info.preview_spell_data.contains(preview.spell)) continue;
+        const auto suffix = map_script::literal_string(spell_names, unsigned(preview.spell));
+        if (suffix.empty()) continue;
+        auto* spell = map_script::symbol_at(index(("SPELL_" + suffix).c_str()));
+        CombatScriptInfo::SpellPreviewData data;
+        const auto fields = [&](auto first, int member, auto last) {
+            if (last.op != minimap::treasure::assign) return;
+            if (member == damage_member && first.op == minimap::treasure::push_var) data.damage_symbol = first.value;
+            if (member == type_member) {
+                const int types = first.op == minimap::treasure::push_int ? first.value : script_int(first.value, 0);
+                if (types > 0) data.types = unsigned(types);
+            }
+        };
+        if (!spell || spell->type != zPAR_TYPE_INSTANCE ||
+            !minimap::treasure::inspect(map_script::instructions(spell), fields) || data.damage_symbol < 0 || !data.types) continue;
+        data.name = map_script::literal_string(index(("NAME_SPL_" + suffix).c_str()));
+        data.rune = index(("ITRU_" + suffix).c_str());
+        info.preview_spell_data.emplace(preview.spell, std::move(data));
+    }
     const int selector = index("B_SELECTSPELL");
     const bool stock = matches_script(selector, 3151, 0x2869f2bbu);
     if (stock) {
@@ -475,7 +645,7 @@ std::optional<InventoryRune> read_inventory_rune(int instance, const CombatScrip
         field = op;
     }
     if (op.op != 60 || !(mainflag & ITM_CAT_RUNE) || (flags & ITM_FLAG_MULTI) ||
-        spell_id < 0 || spell_id >= SPL_MAX_SPELL || name.empty() ||
+        spell_id < 0 || name.empty() ||
         (!info.hidden_returning_spell.empty() && rune_label(name) == info.hidden_returning_spell)) return {};
 
     // shortcut: only explicit damage constants are previewed without a live rune or spell.
@@ -487,7 +657,7 @@ std::optional<InventoryRune> read_inventory_rune(int instance, const CombatScrip
         const auto label = std::ranges::find(info.rune_damage_labels, rune_label(text), &CombatScriptInfo::RuneDamageLabel::text);
         unsigned types = label != info.rune_damage_labels.end() && std::has_single_bit(label->types) ? label->types : 0;
 #ifdef BETTERMAP_G1
-        if (info.spell_damage_types[spell_id]) types = info.spell_damage_types[spell_id];
+        if (spell_id < SPL_MAX_SPELL && info.spell_damage_types[spell_id]) types = info.spell_damage_types[spell_id];
 #else
         if (!types && instance == info.thunderstorm_rune) types = info.thunderstorm_types;
 #endif
@@ -610,13 +780,14 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
     }
     if (!combat_script_info) return;
     const auto& info = *combat_script_info;
-    const auto append_inventory_rune = [&](int instance) {
+    const auto append_inventory_rune = [&](int instance, int expected_spell = -1, int expected_damage = -1) {
         if (instance < 0) return;
         auto it = inventory_runes.find(instance);
         if (it == inventory_runes.end())
             it = inventory_runes.emplace(instance, read_inventory_rune(instance, info)).first;
         const auto& rune = it->second;
-        if (!rune || shown(rune->spell_id)) return;
+        if (!rune || shown(rune->spell_id) || (expected_spell >= 0 && rune->spell_id != expected_spell) ||
+            (expected_damage >= 0 && rune->damage_symbol != expected_damage)) return;
         MapNpcDamage damage;
         damage.total = script_int(rune->damage_symbol, 0);
         if (damage.total <= 0) return;
@@ -679,6 +850,27 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
             break;
         }
         for (int item : loadout.items) append_inventory_rune(item);
+    }
+    for (const auto& preview : info.dynamic_spells.previews) {
+        if (shown(preview.spell)) continue;
+        const auto spell = info.preview_spell_data.find(preview.spell);
+        if (spell == info.preview_spell_data.end()) continue;
+        const bool matches = std::ranges::all_of(preview.conditions, [&](const auto& condition) {
+            int value = -1;
+            if (condition.field == -1) value = npc.guild;
+            else if (condition.field == -2) value = entry.id.instance;
+            else if (std::size_t(condition.field) < std::size(npc.aiscriptvars)) value = npc.aiscriptvars[condition.field];
+            return std::ranges::find(condition.values, value) != condition.values.end();
+        });
+        if (!matches) continue;
+        append_inventory_rune(spell->second.rune, preview.spell, spell->second.damage_symbol);
+        if (shown(preview.spell) || spell->second.name.empty()) continue;
+        MapNpcDamage damage;
+        damage.total = script_int(spell->second.damage_symbol, 0);
+        if (damage.total <= 0) continue;
+        damage.types = spell->second.types;
+        entry.attacks.push_back({spell->second.name, damage, true});
+        shown_spells.push_back(preview.spell);
     }
     if (!info.archolos_magic) return;
     const auto& magic = *combat_script_info->archolos_magic;
