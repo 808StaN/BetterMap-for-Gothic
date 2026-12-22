@@ -205,6 +205,8 @@ struct NpcMarker {
 };
 std::vector<NpcMarker> npc_markers;
 std::optional<MapNpcId> hovered_npc;
+MapRect npc_group_hover{};
+int npc_group_first{};
 ULONGLONG npc_hover_since{};
 std::vector<MapNpcService> hovered_services;
 WorldMapRoute route;
@@ -1268,6 +1270,8 @@ void read_pointer(int width, int height, SearchLayout search, MapRect mode_butto
             item_search.selected = std::clamp(item_search.selected, item_search.first, (std::max)(0, last_visible));
             search = search_layout(font);
         } else move_search_selection(-wheel, search.rows);
+    } else if (wheel && shift && hovered_npc && npc_group_hover.contains(cursor)) {
+        npc_group_first = (std::max)(0, npc_group_first - wheel * 3);
     } else if (wheel && filter < 0 && !on_mode_button && !on_controls && camera.viewport.contains(cursor)) {
         first_click.reset();
         camera.zoom_at(cursor, std::pow(wheel_zoom, wheel), camera.maximum_zoom(overview_level));
@@ -1942,8 +1946,11 @@ void update_npc_hover(ULONGLONG now, bool over_ui) {
     std::optional<MapNpcId> hit;
     const auto& port = camera.viewport;
     if (!over_ui && !left_down && !right_down && port.contains(cursor)) {
-        if (const auto* marker = marker_at(cursor)) hit = marker->id;
-        if (npc_destination && show_destination_pin()) {
+        const bool over_group = hovered_npc && GetAsyncKeyState(VK_SHIFT) < 0 &&
+            npc_group_hover.contains(cursor) && hovered_npc_group();
+        if (over_group) hit = hovered_npc;
+        else if (const auto* marker = marker_at(cursor)) hit = marker->id;
+        if (!over_group && npc_destination && show_destination_pin()) {
             const auto* npc = selected_npc();
             const auto tip = camera.project(*destination);
             if (npc && map_npc_category_visible(npc->hostile()) && port.contains(tip) && destination_pin_contains(tip, cursor))
@@ -1952,6 +1959,8 @@ void update_npc_hover(ULONGLONG now, bool over_ui) {
     }
     if (hit != hovered_npc) {
         hovered_npc = hit;
+        npc_group_hover = {};
+        npc_group_first = 0;
         npc_hover_since = now;
         hovered_services.clear();
         if (hit && !live)
@@ -2099,6 +2108,7 @@ void append_npc_combat(std::vector<std::string>& rows, const MapNpc& npc) {
 struct NpcTooltipLine {
     std::string text;
     int indent{};
+    bool heading{};
 };
 
 void append_npc_protection(std::vector<NpcTooltipLine>& lines, const MapNpc& npc, zCFont* font, int width) {
@@ -2177,6 +2187,11 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
 
     constexpr int distance_gap = 3;
     const auto* group = hovered_npc_group();
+    const bool expanded = group && !live && GetAsyncKeyState(VK_SHIFT) < 0;
+    if (!expanded) {
+        npc_group_hover = {};
+        npc_group_first = 0;
+    }
     bool show_stats = !live;
     std::string group_names;
     if (group) {
@@ -2184,19 +2199,18 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
         for (const auto id : group->others) {
             const auto* member = displayed_npc(id);
             if (member) names.insert(member->name);
-            show_stats = show_stats && member && npc->id.instance >= 0 &&
-                member->id.instance == npc->id.instance && member->name == npc->name;
+            show_stats = show_stats && member && member->name == npc->name && member->guild == npc->guild;
         }
         for (const auto name : names) {
             if (!group_names.empty()) group_names += ", ";
             group_names += name;
         }
     }
-    const bool show_combat = show_stats && GetAsyncKeyState(VK_SHIFT) < 0;
+    const bool show_combat = expanded || (show_stats && GetAsyncKeyState(VK_SHIFT) < 0);
     const std::string_view label = group ? std::string_view{group_names} : std::string_view{npc->name};
     std::vector<std::string> attributes;
     if (group) attributes.push_back(std::string(tr("Quantity")) + ": " + std::to_string(group->others.size() + 1));
-    if (show_stats) {
+    if (show_stats && !expanded) {
         if (!npc->guild.empty()) attributes.push_back(npc->guild);
         if (npc->max_hp > 0)
             attributes.push_back((show_combat ? std::to_string(npc->hp) + "/" : "") + std::to_string(npc->max_hp) + " HP");
@@ -2206,7 +2220,7 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     if (live) std::snprintf(details, sizeof(details), "%s", tr("Last seen"));
     const auto portrait = live ? saved_portrait_texture(hovered_portrait_key()) : map_npc_portrait_texture(npc->id);
     const double width_ratio = portrait ? portrait->uv.width() : 0;
-    int portrait_size = portrait ? npc_portrait_display_size(width_ratio) : 0;
+    int portrait_size = portrait && !expanded ? npc_portrait_display_size(width_ratio) : 0;
     const auto& port = camera.viewport;
     const int font_height = font->GetFontY();
     const int available_width = (std::min)(24 * font_height, int(port.width()) - 2 - 2 * tooltip_horizontal_padding);
@@ -2229,11 +2243,12 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     const int remaining = available_height - (std::max)(portrait_size, font_height + details_height) - service_height;
     const auto extra_line_limit = std::size_t((std::max)(0, remaining - combat_gap) / font_height);
     std::vector<std::string> combat_rows;
-    if (show_stats && extra_line_limit) {
+    if (!expanded && !live && (show_stats || group) && extra_line_limit) {
         if (show_combat) append_npc_combat(combat_rows, *npc);
         else combat_rows.emplace_back(tr("Shift - more details"));
     }
     std::vector<NpcTooltipLine> combat_lines;
+    int total_group_lines = 0;
     for (const auto& row : combat_rows) {
         for (auto line : wrap_map_text(*font, row, available_width)) {
             if (combat_lines.size() == extra_line_limit) break;
@@ -2241,7 +2256,29 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
         }
         if (combat_lines.size() == extra_line_limit) break;
     }
-    if (show_combat && combat_lines.size() < extra_line_limit) {
+    if (expanded && extra_line_limit) {
+        int number = 0;
+        const auto append_member = [&](const MapNpc& member) {
+            const auto append = [&](const std::string& text, bool heading = false) {
+                for (auto line : wrap_map_text(*font, text, available_width))
+                    combat_lines.push_back({std::string(line), 0, heading});
+            };
+            append(std::to_string(++number) + ". " + member.name, true);
+            if (member.max_hp > 0) append(std::to_string(member.hp) + "/" + std::to_string(member.max_hp) + " HP");
+            combat_rows.clear();
+            append_npc_combat(combat_rows, member);
+            for (const auto& row : combat_rows) append(row);
+            append_npc_protection(combat_lines, member, font, available_width);
+        };
+        append_member(*npc);
+        for (const auto id : group->others)
+            if (const auto* member = displayed_npc(id)) append_member(*member);
+        total_group_lines = int(combat_lines.size());
+        npc_group_first = std::clamp(npc_group_first, 0,
+            (std::max)(0, total_group_lines - int(extra_line_limit)));
+        combat_lines.erase(combat_lines.begin(), combat_lines.begin() + npc_group_first);
+        combat_lines.resize((std::min)(combat_lines.size(), extra_line_limit));
+    } else if (show_combat && combat_lines.size() < extra_line_limit) {
         append_npc_protection(combat_lines, *npc, font, available_width);
         combat_lines.resize((std::min)(combat_lines.size(), extra_line_limit));
     }
@@ -2269,7 +2306,7 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     }
     int content_width = details_width;
     for (const auto line : lines) content_width = (std::max)(content_width, text_width(font, line));
-    int inner_width = portrait_width + (std::min)(content_width, text_limit);
+    int inner_width = expanded ? available_width : portrait_width + (std::min)(content_width, text_limit);
     for (int i = 0; i < services; ++i)
         inner_width = (std::max)(inner_width, (std::min)(available_width, icon_column + text_width(font, hovered_services[i].label)));
     for (const auto& line : combat_lines)
@@ -2279,11 +2316,15 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     const int header = 2 * tooltip_vertical_padding + (std::max)(text_height, portrait_size);
     const int height = header + footer;
     constexpr int cursor_gap = 15;
-    const int left = std::clamp(int(cursor.x) + cursor_gap + width < port.right ?
-        int(cursor.x) + cursor_gap : int(cursor.x) - cursor_gap - width, int(port.left) + 1, int(port.right) - width - 1);
-    const int top = std::clamp(int(cursor.y) + cursor_gap + height < port.bottom ?
-        int(cursor.y) + cursor_gap : int(cursor.y) - cursor_gap - height, int(port.top) + 1, int(port.bottom) - height - 1);
+    const Point anchor = expanded ? camera.project(npc->on_map()) : cursor;
+    const int left = std::clamp(int(anchor.x) + cursor_gap + width < port.right ?
+        int(anchor.x) + cursor_gap : int(anchor.x) - cursor_gap - width, int(port.left) + 1, int(port.right) - width - 1);
+    const int top = std::clamp(int(anchor.y) + cursor_gap + height < port.bottom ?
+        int(anchor.y) + cursor_gap : int(anchor.y) - cursor_gap - height, int(port.top) + 1, int(port.bottom) - height - 1);
     const MapRect card{double(left), double(top), double(left + width), double(top + height)};
+    if (expanded)
+        npc_group_hover = {(std::min)(card.left, anchor.x - cursor_gap), (std::min)(card.top, anchor.y - cursor_gap),
+            (std::max)(card.right, anchor.x + cursor_gap), (std::max)(card.bottom, anchor.y + cursor_gap)};
     zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_NONE);
     fill(card, brass);
     fill({card.left + 1, card.top + 1, card.right - 1, card.bottom - 1}, shadow);
@@ -2299,6 +2340,13 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
     }
     if (show_combat && !combat_lines.empty())
         fill({start, combat_y - 7.0, double(right), combat_y - 6.0}, brass);
+    if (total_group_lines > int(combat_lines.size())) {
+        const double track = combat_lines.size() * font_height;
+        const double thumb = (std::max)(4.0, track * combat_lines.size() / total_group_lines);
+        const double thumb_top = combat_y + (track - thumb) * npc_group_first /
+            (total_group_lines - int(combat_lines.size()));
+        fill({double(right + 1), thumb_top, double(right + 3), thumb_top + thumb}, brass);
+    }
     zrenderer->SetAlphaBlendFunc(zRND_ALPHA_FUNC_BLEND);
     if (portrait_size) {
         const double x = card.left + tooltip_horizontal_padding, y = std::floor(card.top + (header - portrait_size) / 2.0);
@@ -2320,7 +2368,7 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
         draw_text(font, int(start) + icon_column, services_y + i * font_height, hovered_services[i].label, ivory, right);
     for (std::size_t i = 0; i < combat_lines.size(); ++i)
         draw_text(font, int(start) + combat_lines[i].indent, combat_y + int(i) * font_height,
-            combat_lines[i].text, show_combat ? ivory : gold, right);
+            combat_lines[i].text, show_combat && !combat_lines[i].heading ? ivory : gold, right);
 }
 
 void draw_checkbox(double x, double y, bool checked) {
