@@ -129,12 +129,19 @@ struct CombatScriptInfo {
     int orc_shaman = -1, orc_shaman_rune = -1;
     int always_magic = -1, water_mage_guild = -1;
     std::array<int, 2> water_mage_armor{-1, -1};
+    int thunderstorm_rune = -1;
+    unsigned thunderstorm_types{};
+    int seeker_guild = -1, seeker_flags = -1, seeker_legend_field = -1, seeker_legend = -1;
+    std::array<int, 3> seeker_elites{-1, -1, -1};
+    std::vector<int> special_seekers;
+    ArcholosMagic::Rune seeker_deathball{-1, -1, {}}, seeker_energyball{-1, -1, {}};
 #endif
 };
 struct InventoryRune {
     int spell_id, damage_symbol;
     unsigned types;
     std::string name;
+    std::string type_label;
 };
 std::optional<CombatScriptInfo> combat_script_info;
 std::unordered_map<int, std::array<int, ITM_TEXT_MAX>> rune_damage_sources;
@@ -279,6 +286,49 @@ CombatScriptInfo read_combat_script_info() {
     info.archolos_magic = read_archolos_magic();
     const int selector = index("B_SELECTSPELL");
     const bool stock = matches_script(selector, 3151, 0x2869f2bbu);
+    if (stock) {
+        const int thunderstorm = index("SPELL_THUNDERSTORM");
+        const int field = index("C_SPELL.DAMAGETYPE");
+        int types{};
+        const bool parsed = minimap::treasure::inspect(map_script::instructions(map_script::symbol_at(thunderstorm)),
+            [&](auto first, int member, auto last) {
+                if (member == field && last.op == minimap::treasure::assign)
+                    types = first.op == minimap::treasure::push_int ? first.value : script_int(first.value, 0);
+            });
+        if (parsed && types > 0) {
+            info.thunderstorm_rune = index("ITRU_THUNDERSTORM");
+            info.thunderstorm_types = unsigned(types);
+        }
+    }
+    // shortcut: preview stock New Balance seeker branches only for verified script packs.
+    if (matches_script(selector, 9412, 0x296d0781u) || matches_script(selector, 9412, 0x7a3f4386u) ||
+        matches_script(selector, 9412, 0x8abef485u)) {
+        info.seeker_guild = script_int(index("GIL_DMT"));
+        info.seeker_flags = script_int(index("NPC_FLAG_XARADRIM"));
+        info.seeker_legend_field = script_int(index("AIV_BONUSLP"));
+        info.seeker_legend = script_int(index("NPC_LEGEND"));
+        info.seeker_elites = {index("DMT_1270_DEMENTOR"), index("DMT_1271_DEMENTOR"), index("DMT_1272_DEMENTOR")};
+        info.seeker_deathball = {script_int(index("SPL_DEATHBALL")), index("SPL_DAMAGE_DEATHBALL"),
+            map_script::literal_string(index("NAME_SPL_DEATHBALL"))};
+        info.seeker_energyball = {script_int(index("SPL_ENERGYBALL")), index("SPL_DAMAGE_ENERGYBALL"),
+            map_script::literal_string(index("NAME_SPL_ENERGYBALL"))};
+        auto code = map_script::instructions(map_script::symbol_at(selector)).first(9412);
+        minimap::services::Instruction op;
+        const int npc_class = index("C_NPC");
+        auto* npc_symbol = map_script::symbol_at(npc_class);
+        while (!code.empty()) {
+            if (!minimap::services::next_instruction(code, op)) {
+                info.seeker_guild = -1;
+                break;
+            }
+            if (op.op != 67) continue;
+            auto* instance = map_script::symbol_at(op.arg);
+            if (!instance || instance->type != zPAR_TYPE_INSTANCE) continue;
+            auto* parent = instance->parent;
+            while (parent && parent->type == zPAR_TYPE_PROTOTYPE) parent = parent->parent;
+            if (parent && parent == npc_symbol) info.special_seekers.push_back(op.arg);
+        }
+    }
     // shortcut: scripted loadouts are recognized only for the two verified local selectors.
     if (stock || matches_script(selector, 3291, 0x563d388eu)) {
         info.magic_user_field = script_int(index("AIV_MAGICUSER"));
@@ -369,6 +419,9 @@ MapNpcDamage rune_damage(oCItem* item, const CombatScriptInfo& info, std::option
     const auto& label = *labels[slot];
     if (std::has_single_bit(label.types)) damage.types = label.types;
     damage.type_label = label.display_type;
+#ifndef BETTERMAP_G1
+    if (!damage.types && item->GetInstance() == info.thunderstorm_rune) damage.types = info.thunderstorm_types;
+#endif
     if (rows[min] && rows[max] && item->count[*rows[max]] >= damage.total &&
         label.types == labels[max]->types && label.display_type == labels[max]->display_type) {
         damage.maximum = item->count[*rows[max]];
@@ -435,8 +488,11 @@ std::optional<InventoryRune> read_inventory_rune(int instance, const CombatScrip
         unsigned types = label != info.rune_damage_labels.end() && std::has_single_bit(label->types) ? label->types : 0;
 #ifdef BETTERMAP_G1
         if (info.spell_damage_types[spell_id]) types = info.spell_damage_types[spell_id];
+#else
+        if (!types && instance == info.thunderstorm_rune) types = info.thunderstorm_types;
 #endif
-        return InventoryRune{spell_id, counts[row], types, std::move(name)};
+        return InventoryRune{spell_id, counts[row], types, std::move(name),
+            label == info.rune_damage_labels.end() ? std::string{} : label->display_type};
     }
     return {};
 }
@@ -565,13 +621,15 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         damage.total = script_int(rune->damage_symbol, 0);
         if (damage.total <= 0) return;
         damage.types = rune->types;
+        damage.type_label = rune->type_label;
         entry.attacks.push_back({rune->name, damage, false, spell_charge_levels(info, rune->spell_id, damage)});
         shown_spells.push_back(rune->spell_id);
     };
 #ifdef BETTERMAP_G1
     const char* packed = npc.inventory2.packString[INV_RUNE].ToChar();
 #else
-    const char* packed = info.scripted_runes.empty() ? nullptr : npc.inventory2.packString.ToChar();
+    const bool returning_seeker = info.seeker_guild >= 0 && npc.guild == info.seeker_guild;
+    const char* packed = !returning_seeker && info.scripted_runes.empty() ? nullptr : npc.inventory2.packString.ToChar();
 #endif
     std::string_view items = packed ? packed : "";
     while (!items.empty()) {
@@ -587,6 +645,23 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         items.remove_prefix(comma == items.npos ? items.size() : comma + 1);
     }
 #ifndef BETTERMAP_G1
+    if (returning_seeker && npc.variousFlags != info.seeker_flags) {
+        const bool elite = std::ranges::find(info.seeker_elites, entry.id.instance) != info.seeker_elites.end();
+        const bool ordinary = std::ranges::find(info.special_seekers, entry.id.instance) == info.special_seekers.end();
+        if (elite || ordinary) {
+            const bool legendary = std::size_t(info.seeker_legend_field) < std::size(npc.aiscriptvars) &&
+                npc.aiscriptvars[info.seeker_legend_field] == info.seeker_legend;
+            const auto& spell = elite || legendary ? info.seeker_deathball : info.seeker_energyball;
+            const int amount = script_int(spell.damage_symbol, 0);
+            if (spell.spell_id >= 0 && !shown(spell.spell_id) && amount > 0 && !spell.name.empty()) {
+                MapNpcDamage damage;
+                damage.total = amount;
+                damage.types = oEDamageType_Magic;
+                entry.attacks.push_back({spell.name, damage});
+                shown_spells.push_back(spell.spell_id);
+            }
+        }
+    }
     // Slot 43 is the monster ID in the verified selector.
     if (info.orc_shaman >= 0 && npc.aiscriptvars[43] == info.orc_shaman)
         append_inventory_rune(info.orc_shaman_rune);
