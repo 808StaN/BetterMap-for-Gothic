@@ -355,6 +355,48 @@ bool hidden_spell(oCItem* item, std::string_view name, const CombatScriptInfo& i
     return rune_label(title && *title ? title : name) == info.hidden_returning_spell;
 }
 
+#ifdef BETTERMAP_G1
+bool has_four_spell_levels(int symbol, int debug, int log_category, int next_level, int cast, int invest) {
+    using namespace minimap::services;
+    auto* function = map_script::symbol_at(symbol);
+    auto code = map_script::instructions(function);
+    if (code.empty() || next_level < 0 || cast < 0 || invest < 0) return false;
+    const auto size = code.size();
+    int start{};
+    function->GetStackPos(start, 0);
+    const auto address = [&] { return start + int(size - code.size()); };
+    Instruction op;
+    const auto read = [&](unsigned expected) {
+        return next_instruction(code, op) && op.op == expected;
+    };
+    const auto operand_is = [&](unsigned expected, int arg) {
+        return read(expected) && op.arg == arg;
+    };
+
+    if (!read(65)) return false;
+    const int invested_mana = op.arg;
+    if (!read(9) || !next_instruction(code, op)) return false;
+    if (op.op == 65 && log_category >= 0 && op.arg == log_category) {
+        if (debug < 0 || !read(65) || !operand_is(61, debug) || !next_instruction(code, op)) return false;
+    }
+
+    // shortcut: recognize the standard three proportional mana thresholds and cast tail, without evaluating Daedalus.
+    int cast_cost = -1;
+    for (const int step : {8, 5, 3}) {
+        if (op.op != 64 || op.arg != 10 || !operand_is(64, step) || !read(65)) return false;
+        if (step == 8) cast_cost = op.arg;
+        if (op.arg != cast_cost || !read(2) || !read(3) || !operand_is(65, invested_mana) ||
+            !read(16) || !next_instruction(code, op)) return false;
+    }
+    if (script_int(cast_cost, 0) < 3 || op.op != 11 || !read(11) || !read(76)) return false;
+    const int after_level = op.arg;
+    if (!operand_is(65, next_level) || !read(60) || address() != after_level ||
+        !operand_is(65, cast_cost) || !operand_is(65, invested_mana) || !read(18) || !read(76)) return false;
+    const int after_cast = op.arg;
+    return operand_is(65, cast) && read(60) && address() == after_cast &&
+        operand_is(65, invest) && read(60) && read(60);
+}
+#else
 bool matches_script(int symbol, std::size_t length, std::uint32_t expected) {
     const auto code = map_script::instructions(map_script::symbol_at(symbol));
     if (code.size() < length) return false;
@@ -362,6 +404,7 @@ bool matches_script(int symbol, std::size_t length, std::uint32_t expected) {
     for (auto byte : code.first(length)) fingerprint = (fingerprint ^ byte) * 16777619u;
     return fingerprint == expected;
 }
+#endif
 
 CombatScriptInfo read_combat_script_info() {
     if (!parser) return {};
@@ -448,15 +491,19 @@ CombatScriptInfo read_combat_script_info() {
             info.spell_damage_types[id] = unsigned(types);
     }
 
-    // shortcut: four charge levels are verified for these stock scripts only.
-    const auto charge = [&](int id, const char* logic, std::uint32_t hash) {
-        info.four_level_spells[id] = matches_script(index(logic), 132, hash);
+    int debug_address = -1;
+    if (auto* debug = map_script::symbol_at(index("PRINTDEBUGNPC")); !map_script::instructions(debug).empty())
+        debug->GetStackPos(debug_address, 0);
+    const int log_category = index("PD_MAGIC"), next_level = index("SPL_NEXTLEVEL");
+    const int cast = index("SPL_SENDCAST"), invest = index("SPL_RECEIVEINVEST");
+    const auto charge = [&](int id, const char* logic) {
+        info.four_level_spells[id] = has_four_spell_levels(index(logic), debug_address, log_category, next_level, cast, invest);
     };
-    charge(SPL_WINDFIST, "SPELL_LOGIC_WINDFIST", 0x0bdfe122u);
-    charge(SPL_STORMFIST, "SPELL_LOGIC_STORMFIST", 0x9b0573e0u);
-    charge(SPL_FIREBALL, "SPELL_LOGIC_FIREBALL", 0x1484ad22u);
-    charge(SPL_FIRESTORM, "SPELL_LOGIC_FIRESTORM", 0x1d33a81u);
-    charge(SPL_THUNDERBALL, "SPELL_LOGIC_THUNDERBALL", 0x86cade69u);
+    charge(SPL_WINDFIST, "SPELL_LOGIC_WINDFIST");
+    charge(SPL_STORMFIST, "SPELL_LOGIC_STORMFIST");
+    charge(SPL_FIREBALL, "SPELL_LOGIC_FIREBALL");
+    charge(SPL_FIRESTORM, "SPELL_LOGIC_FIRESTORM");
+    charge(SPL_THUNDERBALL, "SPELL_LOGIC_THUNDERBALL");
 #else
     info.archolos_magic = read_archolos_magic();
     info.dynamic_spells = read_spell_selector();
