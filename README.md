@@ -72,11 +72,13 @@ Indoors, you can dim the surrounding terrain to make rooms and passages easier t
 
 ### Find a character
 
-Open **Find a character** or press **Ctrl + F** on the map. Type part of a name, then click a result or press **Enter** to plan a route in your current world. Hover over a marker to see character details. Use the **Non-enemies** and **Enemies** filters to reduce clutter.
+Open **Find a character** or press **Ctrl + F** on the map. Type part of a name, then click a result or press **Enter** to plan a route in your current world. Use the **Non-enemies** and **Enemies** filters to reduce clutter.
+
+Hover over a character marker to see their portrait, guild, health, and available trade and training options. Hold **Shift** to show expanded stats, including attack damage, spells, and protection.
 
 | Search by name | Inspect a character |
 | :---: | :---: |
-| [![Character search results with distances and a route shortcut](docs/screenshots/Gothic2_CharacterSearch.jpg)](docs/screenshots/Gothic2_CharacterSearch.jpg) | [![A character marker displaying a portrait, name and distance](docs/screenshots/Gothic2_CharacterInfo.jpg)](docs/screenshots/Gothic2_CharacterInfo.jpg) |
+| [![Character search results with distances and a route shortcut](docs/screenshots/Gothic2_CharacterSearch.jpg)](docs/screenshots/Gothic2_CharacterSearch.jpg) | [![Bennet's tooltip showing his portrait, guild, health, trade, smithing lesson, and expanded stats](docs/screenshots/Gothic2_BennetCharacterDetails.jpg)](docs/screenshots/Gothic2_BennetCharacterDetails.jpg) |
 
 ### Mark places worth revisiting
 
