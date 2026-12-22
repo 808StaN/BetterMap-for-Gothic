@@ -47,6 +47,16 @@ struct ArcholosMagic {
     std::vector<int> special_casters;
 };
 
+struct ArcholosMageLoadout {
+    int water_field, ship_choice_field, water_guild, fire_guild, ship_world, current_world, chapter;
+    ArcholosMagic::Rune concussion, ice_lance, water_fist, lightning, fireball, pyrokinesis;
+};
+
+ArcholosMagic::Rune read_archolos_rune(const char* item, const char* spell, const char* damage) {
+    const auto index = [](const char* name) { return parser->GetIndex(zSTRING(name)); };
+    return {script_int(index(spell)), index(damage), map_script::item_name(index(item))};
+}
+
 struct SpellSelector {
     struct Condition {
         int field; // -1: guild, -2: instance, otherwise AIVAR index
@@ -243,15 +253,11 @@ std::optional<ArcholosMagic> read_archolos_magic() {
     }
     if (special_casters.empty()) return {};
 
-    const auto rune = [&](const char* item, const char* spell, const char* damage) {
-        return ArcholosMagic::Rune{script_int(index(spell)), index(damage),
-            map_script::item_name(index(item))};
-    };
     return ArcholosMagic{user_field, always, water_guild,
-        rune("ITRU_CONCUSSIONBOLT", "SPL_CONCUSSIONBOLT", "SPL_DAMAGE_CONCUSSIONBOLT"),
-        rune("ITRU_DEATHBALL", "SPL_DEATHBALL", "SPL_DAMAGE_DEATHBALL"),
-        rune("ITRU_ICELANCE", "SPL_ICELANCE", "SPL_DAMAGE_ICELANCE"),
-        rune("ITRU_INSTANTFIREBALL", "SPL_INSTANTFIREBALL", "SPL_DAMAGE_INSTANTFIREBALL"),
+        read_archolos_rune("ITRU_CONCUSSIONBOLT", "SPL_CONCUSSIONBOLT", "SPL_DAMAGE_CONCUSSIONBOLT"),
+        read_archolos_rune("ITRU_DEATHBALL", "SPL_DEATHBALL", "SPL_DAMAGE_DEATHBALL"),
+        read_archolos_rune("ITRU_ICELANCE", "SPL_ICELANCE", "SPL_DAMAGE_ICELANCE"),
+        read_archolos_rune("ITRU_INSTANTFIREBALL", "SPL_INSTANTFIREBALL", "SPL_DAMAGE_INSTANTFIREBALL"),
         std::move(special_casters)};
 }
 #endif
@@ -279,6 +285,7 @@ struct CombatScriptInfo {
     std::array<unsigned, SPL_MAX_SPELL> spell_damage_types{};
 #else
     std::optional<ArcholosMagic> archolos_magic;
+    std::optional<ArcholosMageLoadout> archolos_mages;
     SpellSelector dynamic_spells;
     struct SpellPreviewData {
         int damage_symbol = -1;
@@ -476,6 +483,19 @@ CombatScriptInfo read_combat_script_info() {
         info.preview_spell_data.emplace(preview.spell, std::move(data));
     }
     const int selector = index("B_SELECTSPELL");
+    // shortcut: the current Archolos mage branches are verified for this selector; other builds use the existing readers.
+    if (matches_script(selector, 12052, 0x9816635bu)) {
+        info.archolos_mages = ArcholosMageLoadout{
+            script_int(index("AIV_WATERMAGE")), script_int(index("AIV_Q603WATERMAGE")),
+            script_int(index("GIL_KDW")), script_int(index("GIL_KDF")),
+            script_int(index("ARCHOLOS_ULRYK_ZEN")), index("CURRENTLEVEL"), index("KAPITEL"),
+            read_archolos_rune("ITRU_CONCUSSIONBOLT", "SPL_CONCUSSIONBOLT", "SPL_DAMAGE_CONCUSSIONBOLT"),
+            read_archolos_rune("ITRU_ICELANCE", "SPL_ICELANCE", "SPL_DAMAGE_ICELANCE"),
+            read_archolos_rune("ITRU_WATERFIST", "SPL_WATERFIST", "SPL_DAMAGE_WATERFIST"),
+            read_archolos_rune("ITRU_LIGHTNINGFLASH", "SPL_LIGHTNINGFLASH", "SPL_DAMAGE_LIGHTNINGFLASH"),
+            read_archolos_rune("ITRU_INSTANTFIREBALL", "SPL_INSTANTFIREBALL", "SPL_DAMAGE_INSTANTFIREBALL"),
+            read_archolos_rune("ITRU_PYROKINESIS", "SPL_PYROKINESIS", "SPL_DAMAGE_FIRESTORM")};
+    }
     const bool stock = matches_script(selector, 3151, 0x2869f2bbu);
     if (stock) {
         const int thunderstorm = index("SPELL_THUNDERSTORM");
@@ -760,7 +780,8 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
                 spell->spellType != combat_script_info->harmful_spell)) return;
 #ifndef BETTERMAP_G1
         // shortcut: Archolos defaults to one point even without a damage script; use explicit script data to distinguish true one-point attacks.
-        if (damage.total == 1 && !from_rune.total && combat_script_info && combat_script_info->archolos_magic) return;
+        if (damage.total == 1 && !from_rune.total && combat_script_info &&
+            (combat_script_info->archolos_magic || combat_script_info->archolos_mages)) return;
 #endif
         damage.types = spell->damageType ? unsigned(spell->damageType) : from_rune.types;
         damage.maximum = from_rune.maximum;
@@ -894,21 +915,43 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
         entry.attacks.push_back({spell->second.name, damage, true});
         shown_spells.push_back(preview.spell);
     }
-    if (!info.archolos_magic) return;
-    const auto& magic = *combat_script_info->archolos_magic;
-    // shortcut: Preview the standard Archolos mage loadout; scripted encounters need their own verified rules.
-    if (std::size_t(magic.user_field) >= std::size(npc.aiscriptvars) || npc.aiscriptvars[magic.user_field] != magic.always ||
-        std::ranges::find(magic.special_casters, entry.id.instance) != magic.special_casters.end()) return;
-    for (const auto* rune : {&magic.concussion, &magic.death_ball,
-            npc.guild == magic.water_guild ? &magic.ice_lance : &magic.fireball}) {
-        if (rune->spell_id < 0 || rune->name.empty() || shown(rune->spell_id)) continue;
+    const auto append_archolos_rune = [&](const ArcholosMagic::Rune& rune, bool base_damage = false) {
+        if (rune.spell_id < 0 || rune.name.empty() || shown(rune.spell_id)) return;
         MapNpcDamage damage;
-        damage.total = script_int(rune->damage_symbol, 0);
-        if (damage.total <= 0) continue;
-        // All four spells in the verified Archolos loadout use DAM_MAGIC, including Fireball.
+        damage.total = script_int(rune.damage_symbol, 0);
+        if (damage.total <= 0) return;
+        // The verified Archolos mage spells use DAM_MAGIC, including Fireball.
         damage.types = oEDamageType_Magic;
-        entry.attacks.push_back({rune->name, damage});
-        shown_spells.push_back(rune->spell_id);
+        entry.attacks.push_back({rune.name, damage, base_damage});
+        shown_spells.push_back(rune.spell_id);
+    };
+    if (info.archolos_mages) {
+        const auto& mages = *info.archolos_mages;
+        const bool water_mage = std::size_t(mages.water_field) < std::size(npc.aiscriptvars) &&
+            npc.aiscriptvars[mages.water_field] == 1;
+        const bool on_ship = mages.ship_world >= 0 && script_int(mages.current_world) == mages.ship_world;
+        // Some water mages belong to GIL_KDF; the selector distinguishes them by AIV_WATERMAGE.
+        if (water_mage) {
+            append_archolos_rune(mages.ice_lance);
+            if (on_ship && std::size_t(mages.ship_choice_field) < std::size(npc.aiscriptvars)) {
+                const int choice = npc.aiscriptvars[mages.ship_choice_field];
+                if (choice == 0 || choice == 1) append_archolos_rune(mages.water_fist);
+                if (choice != 1) append_archolos_rune(mages.lightning);
+            }
+        } else if (!on_ship && (npc.guild == mages.fire_guild || npc.guild == mages.water_guild)) {
+            const int chapter = script_int(mages.chapter);
+            if (chapter == 6) append_archolos_rune(mages.pyrokinesis, true);
+            else if (chapter >= 0) append_archolos_rune(mages.fireball);
+            append_archolos_rune(mages.concussion);
+        }
+    } else if (info.archolos_magic) {
+        const auto& magic = *info.archolos_magic;
+        // shortcut: Preview the standard Archolos mage loadout; scripted encounters need their own verified rules.
+        if (std::size_t(magic.user_field) >= std::size(npc.aiscriptvars) || npc.aiscriptvars[magic.user_field] != magic.always ||
+            std::ranges::find(magic.special_casters, entry.id.instance) != magic.special_casters.end()) return;
+        append_archolos_rune(magic.concussion);
+        append_archolos_rune(magic.death_ball);
+        append_archolos_rune(npc.guild == magic.water_guild ? magic.ice_lance : magic.fireball);
     }
 #endif
 }
