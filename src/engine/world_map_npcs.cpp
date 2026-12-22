@@ -51,6 +51,7 @@ struct SpellSelector {
     struct Condition {
         int field; // -1: guild, -2: instance, otherwise AIVAR index
         std::vector<int> values;
+        bool negated{};
     };
     struct Preview {
         std::vector<Condition> conditions;
@@ -95,7 +96,7 @@ SpellSelector read_spell_selector() {
     const auto is = [](Instruction op, unsigned opcode, int operand) {
         return operand >= 0 && op.op == opcode && op.arg == operand;
     };
-    struct Scope { int end; std::optional<SpellSelector::Condition> condition; };
+    struct Scope { int end; std::vector<SpellSelector::Condition> conditions; };
     std::vector<Scope> scopes;
     SpellSelector result;
     std::unordered_map<int, int> functions;
@@ -132,20 +133,41 @@ SpellSelector read_spell_selector() {
         const char* name = symbol ? symbol->name.ToChar() : nullptr;
         return name && std::string_view(name).starts_with("SPL_") ? script_int(arg.arg) : -1;
     };
-    // shortcut: recognize simple actor predicates and direct one-level tactics; skip unsupported selectors.
+    // shortcut: read actor comparisons joined by AND and instance alternatives; skip unsupported selectors.
     for (std::size_t n = 0; n < code.size(); ++n) {
         const auto op = code[n].op;
         std::erase_if(scopes, [&](const Scope& scope) { return scope.end <= code[n].address; });
         if (op.op == 76 && n >= 4) {
-            std::optional<SpellSelector::Condition> condition;
-            const auto value = code[n - 4].op, actor = code[n - 3].op, member = code[n - 2].op;
-            if (code[n - 1].op.op == 16 && value.op == 65 && is(actor, 80, self) &&
-                (is(member, 65, guild) || is(member, 245, aivar))) {
-                condition = SpellSelector::Condition{member.op == 245 ? int(member.index) : -1, {script_int(value.arg)}};
-            } else {
+            std::vector<SpellSelector::Condition> conditions;
+            auto end = n;
+            const auto read_condition = [&](auto&& recurse, int depth) -> bool {
+                if (end < 4 || depth <= 0) return false;
+                const auto comparison = code[end - 1].op.op;
+                if (comparison == 12) {
+                    --end;
+                    return recurse(recurse, depth - 1) && recurse(recurse, depth - 1);
+                }
+                if (comparison != 16 && comparison != 17) return false;
+                const auto value = code[end - 4].op, actor = code[end - 3].op, member = code[end - 2].op;
+                if (value.op == 65 && is(actor, 80, self) &&
+                    (is(member, 65, guild) || is(member, 245, aivar))) {
+                    const int expected = script_int(value.arg);
+                    if (expected < 0) return false;
+                    conditions.push_back({member.op == 245 ? int(member.index) : -1, {expected}, comparison == 17});
+                    end -= 4;
+                    return true;
+                }
+                if (end < 5 || code[end - 5].op.op != 67 || !is(value, 62, instance) ||
+                    !is(actor, 67, self) || !is(member, 62, instance)) return false;
+                conditions.push_back({-2, {code[end - 5].op.arg}, comparison == 17});
+                end -= 5;
+                return true;
+            };
+            if (!read_condition(read_condition, 8)) {
+                conditions.clear();
                 // Instance alternatives are consecutive Hlp_GetInstanceID equality checks joined with OR.
                 std::vector<int> ids;
-                auto end = n;
+                end = n;
                 if (end >= 5 && code[end - 1].op.op == 12 && code[end - 2].op.op == 16 &&
                     is(code[end - 3].op, 62, index("NPC_ISPLAYER")) && is(code[end - 4].op, 67, other))
                     end -= 5;
@@ -158,17 +180,16 @@ SpellSelector read_spell_selector() {
                     ids.push_back(code[end - 5].op.arg);
                     end -= 5;
                 }
-                if (ids.size() == alternatives + 1) condition = SpellSelector::Condition{-2, std::move(ids)};
+                if (ids.size() == alternatives + 1) conditions.push_back({-2, std::move(ids)});
             }
-            scopes.push_back({op.arg, std::move(condition)});
+            scopes.push_back({op.arg, std::move(conditions)});
         }
-        if (scopes.empty() || std::ranges::any_of(scopes, [](const Scope& s) { return !s.condition; })) continue;
+        if (scopes.empty() || std::ranges::any_of(scopes, [](const Scope& s) { return s.conditions.empty(); })) continue;
         const auto append = [&](int spell) {
-            if (spell < 0 || std::ranges::any_of(scopes, [](const Scope& s) {
-                return std::ranges::find(s.condition->values, -1) != s.condition->values.end();
-            })) return;
+            if (spell < 0) return;
             auto& preview = result.previews.emplace_back(SpellSelector::Preview{{}, spell});
-            for (const auto& scope : scopes) preview.conditions.push_back(*scope.condition);
+            for (const auto& scope : scopes)
+                preview.conditions.insert(preview.conditions.end(), scope.conditions.begin(), scope.conditions.end());
         };
         append(direct_spell(code, n, self));
         if (n < 2 || op.op != 61 || !is(code[n - 2].op, 67, self) || !is(code[n - 1].op, 67, other)) continue;
@@ -860,7 +881,8 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
             if (condition.field == -1) value = npc.guild;
             else if (condition.field == -2) value = entry.id.instance;
             else if (std::size_t(condition.field) < std::size(npc.aiscriptvars)) value = npc.aiscriptvars[condition.field];
-            return std::ranges::find(condition.values, value) != condition.values.end();
+            const bool listed = std::ranges::find(condition.values, value) != condition.values.end();
+            return value >= 0 && listed != condition.negated;
         });
         if (!matches) continue;
         append_inventory_rune(spell->second.rune, preview.spell, spell->second.damage_symbol);
