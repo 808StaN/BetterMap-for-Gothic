@@ -272,6 +272,7 @@ struct CombatScriptInfo {
     };
     bool has_immunity_marker{}, stock_wind_fist{};
     bool separate_melee_protection{}, piercing_protection{};
+    int monster_id_field = -1, fire_lizard_id = -1;
     int item_count_field = -1, harmful_spell = -1;
     int item_spell_field = -1, item_description_field = -1, item_text_field = -1;
     int item_mainflag_field = -1, item_flags_field = -1;
@@ -444,6 +445,8 @@ CombatScriptInfo read_combat_script_info() {
     if (!parser) return {};
     const auto index = [](const char* name) { return parser->GetIndex(zSTRING(name)); };
     CombatScriptInfo info;
+    info.monster_id_field = script_int(index("AIV_MM_REAL_ID"));
+    info.fire_lizard_id = script_int(index("ID_FIREWARAN"));
     info.item_count_field = index("C_ITEM.COUNT");
     info.item_spell_field = index("C_ITEM.SPELL");
     info.item_description_field = index("C_ITEM.DESCRIPTION");
@@ -828,8 +831,13 @@ void sample_npc_combat(oCNpc& npc, MapNpc& entry) {
     constexpr unsigned melee_types = oEDamageType_Blunt | oEDamageType_Edge | oEDamageType_Point;
     const bool natural_attack = npc.GetWeaponMode() == NPC_WEAPON_FIST;
 #endif
+    // Fire lizards deal fire damage through the unarmed hit path rather than a spell.
+    const bool fire_lizard_attack = entry.base_damage.types == oEDamageType_Fire && combat_script_info &&
+        combat_script_info->fire_lizard_id >= 0 &&
+        std::size_t(combat_script_info->monster_id_field) < std::size(npc.aiscriptvars) &&
+        npc.aiscriptvars[combat_script_info->monster_id_field] == combat_script_info->fire_lizard_id;
     if (!entry.has_weapon && natural_attack &&
-        entry.base_damage.types && !(entry.base_damage.types & ~melee_types) &&
+        entry.base_damage.types && (fire_lizard_attack || !(entry.base_damage.types & ~melee_types)) &&
         std::ranges::all_of(entry.base_damage.by_type, [](int amount) { return amount == 0; }))
         entry.base_damage.total = (std::max)(0, entry.strength);
 
