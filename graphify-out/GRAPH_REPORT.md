@@ -1,7 +1,7 @@
 # Graph Report - Gothic Minimap - union plugin  (2026-12-22)
 
 ## Corpus Check
-- 96 files · ~154,869 words
+- 96 files · ~154,862 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 10 file(s) not represented in the graph (top: .bat 4, (none) 1, .vm 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `197d17d1`
+- Built from commit: `afb7defc`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -188,14 +188,14 @@
 ## Surprising Connections (you probably didn't know these)
 - `main()` --calls--> `world_map_detail_level()`  [INFERRED]
   tests/map_preview_tests.cpp → src/map/world_map.hpp
-- `main()` --calls--> `plant_instance()`  [INFERRED]
-  tests/map_preview_tests.cpp → src/map/item_search.hpp
-- `main()` --calls--> `map_window()`  [INFERRED]
-  tests/map_preview_tests.cpp → src/map/hud_layout.cpp
 - `main()` --calls--> `save_disk_tile()`  [INFERRED]
   tests/tile_disk_cache_tests.cpp → src/engine/tile_disk_cache.cpp
 - `main()` --calls--> `exploration_bit()`  [INFERRED]
   tests/map_preview_tests.cpp → src/map/exploration.hpp
+- `main()` --calls--> `exploration_radius_meters()`  [INFERRED]
+  tests/map_preview_tests.cpp → src/map/exploration.hpp
+- `main()` --calls--> `explored_bands()`  [INFERRED]
+  tests/map_preview_tests.cpp → src/map/exploration.cpp
 
 ## Import Cycles
 - None detected.
@@ -747,7 +747,7 @@ Nodes (4): CompassLabels, all, none, north_only
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Vec3` connect `Vec3` to `GroundItem`, `EnclosedFloorSurvey`, `.add_mesh`, `world_map_route.cpp`, `preview.cpp`, `InteriorPlan`, `hud_layout.cpp`, `world_map_items.cpp`, `world_map_autorun.cpp`, `MapNpc`, `Vec3`, `WorldMapInterior`, `WorldMapInteriorTileRequest`, `upload_world_map_argb`, `interior_map.cpp`, `Sample`, `Triangle`, `world_map.cpp`, `OceanCrop`, `engine/exploration.cpp`, `TerrainRequest`, `WorldMapRoute`, `world_map_interior.cpp`, `union_hud_probe.cpp`, `interior_plan.hpp`, `bsp_capture.cpp`, `NpcLocation`, `redraw_terrain`, `NpcDestination`, `time_point`, `refresh_map_npcs`, `Capture`, `main`, `map_preview_tests.cpp`?**
-  _High betweenness centrality (0.104) - this node is a cross-community bridge._
+  _High betweenness centrality (0.111) - this node is a cross-community bridge._
 - **Are the 93 inferred relationships involving `main()` (e.g. with `sun_blocker_name()` and `cropped_level()`) actually correct?**
   _`main()` has 93 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `pixels`, `texture`, `last_seen` to the rest of the system?**
@@ -755,7 +755,7 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `TileModels` be split into smaller, more focused modules?**
   _Cohesion score 0.09333333333333334 - nodes in this community are weakly interconnected._
 - **Why does `span` connect `texture.cpp` to `TileModels`, `World`, `route_stroke.hpp`, `.add_mesh`, `preview.cpp`, `world_map_items.cpp`, `Vec3`, `upload_world_map_argb`, `engine/world_map.hpp`, `npc_services.hpp`, `OceanCrop`, `tile_disk_cache.cpp`, `update_world_map`, `texture_for`, `Texel`, `interior_plan.hpp`, `TileKey`, `tile_disk_cache.hpp`, `bsp_capture.cpp`, `uint64_t`, `WorldMapTileId`, `map/exploration.cpp`, `world_map_npcs.hpp`, `world_map_pins.hpp`, `TileValidation`, `Capture`, `map/world_map.hpp`?**
-  _High betweenness centrality (0.049) - this node is a cross-community bridge._
+  _High betweenness centrality (0.060) - this node is a cross-community bridge._
 - **Are the 59 inferred relationships involving `log_line()` (e.g. with `begin_union_hud_load()` and `capture_minimap_frame()`) actually correct?**
   _`log_line()` has 59 INFERRED edges - model-reasoned connections that need verification._
 - **Should `GroundItem` be split into smaller, more focused modules?**

@@ -2290,7 +2290,7 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
             const auto& member = *profile.representative;
             auto title = std::to_string(++number) + ". " + member.name;
             if (profile.count > 1)
-                title += (item_search.page == 1251 ? " x" : " \xD7") + std::to_string(profile.count);
+                title += " x" + std::to_string(profile.count);
             append(combat_lines, title, true);
             if (member.max_hp > 0)
                 append(combat_lines, std::to_string(member.hp) + "/" + std::to_string(member.max_hp) + " HP");
