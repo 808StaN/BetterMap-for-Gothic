@@ -2109,6 +2109,7 @@ struct NpcTooltipLine {
     std::string text;
     int indent{};
     bool heading{};
+    bool operator==(const NpcTooltipLine&) const = default;
 };
 
 void append_npc_protection(std::vector<NpcTooltipLine>& lines, const MapNpc& npc, zCFont* font, int width) {
@@ -2257,22 +2258,45 @@ void draw_npc_tooltip(zCFont* font, ULONGLONG now) {
         if (combat_lines.size() == extra_line_limit) break;
     }
     if (expanded && extra_line_limit) {
-        int number = 0;
-        const auto append_member = [&](const MapNpc& member) {
-            const auto append = [&](const std::string& text, bool heading = false) {
-                for (auto line : wrap_map_text(*font, text, available_width))
-                    combat_lines.push_back({std::string(line), 0, heading});
-            };
-            append(std::to_string(++number) + ". " + member.name, true);
-            if (member.max_hp > 0) append(std::to_string(member.hp) + "/" + std::to_string(member.max_hp) + " HP");
+        struct Profile {
+            const MapNpc* representative;
+            std::vector<NpcTooltipLine> stats;
+            int count = 1;
+        };
+        std::vector<Profile> profiles;
+        const auto append = [&](std::vector<NpcTooltipLine>& lines, const std::string& text, bool heading = false) {
+            for (auto line : wrap_map_text(*font, text, available_width))
+                lines.push_back({std::string(line), 0, heading});
+        };
+        const auto collect_member = [&](const MapNpc& member) {
+            std::vector<NpcTooltipLine> stats;
             combat_rows.clear();
             append_npc_combat(combat_rows, member);
-            for (const auto& row : combat_rows) append(row);
-            append_npc_protection(combat_lines, member, font, available_width);
+            for (const auto& row : combat_rows) append(stats, row);
+            append_npc_protection(stats, member, font, available_width);
+            const auto match = std::ranges::find_if(profiles, [&](const auto& profile) {
+                const auto& first = *profile.representative;
+                return first.name == member.name && first.guild == member.guild &&
+                    first.max_hp == member.max_hp && profile.stats == stats;
+            });
+            if (match == profiles.end()) profiles.push_back({&member, std::move(stats)});
+            else ++match->count;
         };
-        append_member(*npc);
+        collect_member(*npc);
         for (const auto id : group->others)
-            if (const auto* member = displayed_npc(id)) append_member(*member);
+            if (const auto* member = displayed_npc(id)) collect_member(*member);
+        int number = 0;
+        for (auto& profile : profiles) {
+            const auto& member = *profile.representative;
+            auto title = std::to_string(++number) + ". " + member.name;
+            if (profile.count > 1)
+                title += (item_search.page == 1251 ? " x" : " \xD7") + std::to_string(profile.count);
+            append(combat_lines, title, true);
+            if (member.max_hp > 0)
+                append(combat_lines, std::to_string(member.hp) + "/" + std::to_string(member.max_hp) + " HP");
+            combat_lines.insert(combat_lines.end(), std::make_move_iterator(profile.stats.begin()),
+                std::make_move_iterator(profile.stats.end()));
+        }
         total_group_lines = int(combat_lines.size());
         npc_group_first = std::clamp(npc_group_first, 0,
             (std::max)(0, total_group_lines - int(extra_line_limit)));
